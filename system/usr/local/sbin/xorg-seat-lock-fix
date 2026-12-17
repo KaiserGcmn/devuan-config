@@ -1,0 +1,504 @@
+#!/usr/bin/python3 -I
+"""Fix the Xorg exit hang caused by Devuan's libseat patch.
+
+Devuan's xorg-server carries debian/patches/0001-Support-libseat.patch. Its
+enable_seat() callback calls xf86VTEnter() on the first seat enable too,
+although the server never left the VT before. xf86VTEnter() ends with
+input_unlock(), so from start-up on the input lock counter is one below the
+real lock depth (input_mutex_count == -1 while the mutex is free).
+
+At exit xf86VTLeave() takes the input lock and InputThreadFini() calls
+input_force_unlock(), which trusts the counter and leaves the mutex held
+once. The input thread then blocks in input_lock(), the main thread waits
+for it in pthread_join() forever, and xinit kills X after 10 seconds
+("Ending X sessions ... failed!" at shutdown, stale /tmp/.X0-lock).
+Still present in Devuan's 2:21.1.26-1devuan1.
+
+The source-level fix is: on the first enable, take the input lock before
+xf86VTEnter() releases it. This tool applies exactly that to the installed
+/usr/lib/xorg/Xorg binary:
+
+  enable_seat:  mov CONST(%rip),%rax        ->  call STUB ; 2-byte nop
+  STUB (dead alignment padding after a function):
+      cmpl $0,seat_active(%rip)   ; first enable only
+      jne  1f
+      cmpl $0,input_mutex_count(%rip)
+      jg   1f                     ; only if nothing holds the lock yet
+      sub  $8,%rsp
+      call input_lock
+      add  $8,%rsp
+   1: mov  CONST(%rip),%rax       ; the replaced instruction
+      ret
+
+Only the exact known code shape is patched; anything else is left alone and
+reported. An APT hook runs "apply --hook" after every dpkg run, so the fix
+comes back after xserver-xorg-core updates. The running X server keeps the
+old code until the next login.
+
+Usage: xorg-seat-lock-fix status | apply [--hook] | revert
+       xorg-seat-lock-fix apply --file IN --out OUT   (test on a copy)
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import syslog
+import tempfile
+
+XORG = "/usr/lib/xorg/Xorg"
+STATE_DIR = "/var/lib/xorg-seat-lock-fix"
+STATE_FILE = os.path.join(STATE_DIR, "state.json")
+BACKUP = os.path.join(STATE_DIR, "Xorg.stock")
+OBJDUMP = "/usr/bin/objdump"
+NM = "/usr/bin/nm"
+
+ENABLE_STRING = b"seatd_libseat enable\n\0"
+SEAT_FLAGS_CONST = 0x0000000100000001  # active = TRUE, vt_active = TRUE
+STUB_SIZE = 39
+MIN_CAVE = 48
+
+
+class Unmatched(Exception):
+    """The binary does not have the exact code shape this fix expects."""
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_segments(data):
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise Unmatched("not a little-endian ELF64 file")
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    segs = []
+    for i in range(phnum):
+        p_type, p_flags, p_offset, p_vaddr, _, p_filesz, _, _ = \
+            struct.unpack_from("<IIQQQQQQ", data, phoff + i * phentsize)
+        if p_type == 1:  # PT_LOAD
+            segs.append((p_vaddr, p_offset, p_filesz, p_flags))
+    return segs
+
+
+def v2o(segs, vaddr, size=1):
+    for v, o, sz, _ in segs:
+        if v <= vaddr and vaddr + size <= v + sz:
+            return o + (vaddr - v)
+    raise Unmatched(f"address {vaddr:#x} is not in the file")
+
+
+def is_exec(segs, vaddr):
+    return any(v <= vaddr < v + sz and flags & 1 for v, _, sz, flags in segs)
+
+
+def o2v(segs, off):
+    for v, o, sz, _ in segs:
+        if o <= off < o + sz:
+            return v + (off - o)
+    raise Unmatched(f"file offset {off:#x} is not mapped")
+
+
+def rel32(data, off):
+    return struct.unpack_from("<i", data, off)[0]
+
+
+def dynsyms(path):
+    out = subprocess.run([NM, "-D", "--defined-only", path],
+                         capture_output=True, text=True, check=True).stdout
+    syms = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2].split("@")[0]] = int(parts[0], 16)
+    for name in ("LogMessage", "xf86VTEnter", "input_lock", "input_unlock"):
+        if name not in syms:
+            raise Unmatched(f"symbol {name} not found")
+    return syms
+
+
+def disassemble(path, start, stop):
+    out = subprocess.run(
+        [OBJDUMP, "-d", "--no-show-raw-insn", f"--start-address={start:#x}",
+         f"--stop-address={stop:#x}", path],
+        capture_output=True, text=True, check=True).stdout
+    insns = []
+    for line in out.splitlines():
+        m = re.match(r"^\s+([0-9a-f]+):\s+(.*?)\s*$", line)
+        if m:
+            insns.append((int(m.group(1), 16), m.group(2)))
+    return insns
+
+
+def find_site(data, segs, syms):
+    """Locate enable_seat's store of the seat flags; return its details."""
+    str_off = data.find(ENABLE_STRING)
+    if str_off < 0 or data.find(ENABLE_STRING, str_off + 1) >= 0:
+        raise Unmatched("enable_seat log string not found exactly once")
+    str_va = o2v(segs, str_off)
+
+    leas = []
+    for m in re.finditer(re.escape(b"\x48\x8d\x35"), data):
+        off = m.start()
+        try:
+            va = o2v(segs, off)
+        except Unmatched:
+            continue
+        if is_exec(segs, va) and va + 7 + rel32(data, off + 3) == str_va:
+            leas.append(va)
+    if len(leas) != 1:
+        raise Unmatched(f"{len(leas)} references to the enable_seat string")
+    lea = leas[0]
+
+    # The LogMessage call follows within the prologue.
+    call = None
+    for va in range(lea + 7, lea + 64):
+        off = v2o(segs, va)
+        if data[off] == 0xE8 and va + 5 + rel32(data, off + 1) == syms["LogMessage"]:
+            call = va
+            break
+    if call is None:
+        raise Unmatched("LogMessage call not found after the string")
+
+    site = call + 5
+    s = v2o(segs, site, 19)
+    store_off = s + 7
+    enter_off = s + 14
+    if data[store_off:store_off + 3] != b"\x48\x89\x05":
+        raise Unmatched("no 'mov %rax,flags(%rip)' after the site")
+    active = site + 14 + rel32(data, store_off + 3)
+    if data[enter_off] != 0xE8 or \
+            site + 19 + rel32(data, enter_off + 1) != syms["xf86VTEnter"]:
+        raise Unmatched("xf86VTEnter call does not follow the flag store")
+
+    head = data[s:s + 3]
+    if head == b"\x48\x8b\x05":
+        const_va = site + 7 + rel32(data, s + 3)
+        value, = struct.unpack_from("<Q", data, v2o(segs, const_va, 8))
+        if value != SEAT_FLAGS_CONST:
+            raise Unmatched(f"unexpected seat flag constant {value:#x}")
+        return {"site": site, "active": active, "const": const_va,
+                "patched": False, "stub": None}
+    if data[s] == 0xE8 and data[s + 5:s + 7] == b"\x66\x90":
+        stub = site + 5 + rel32(data, s + 1)
+        return {"site": site, "active": active, "const": None,
+                "patched": True, "stub": stub}
+    raise Unmatched("enable_seat site has an unknown shape")
+
+
+def find_counter(data, segs, syms):
+    """input_lock: endbr64; sub $8,%rsp; lea mutex,%rdi; call; addl $1,count."""
+    off = v2o(segs, syms["input_lock"], 32)
+    body = data[off:off + 32]
+    if body[:8] != b"\xf3\x0f\x1e\xfa\x48\x83\xec\x08" or \
+            body[8:11] != b"\x48\x8d\x3d" or body[15] != 0xE8 or \
+            body[20:22] != b"\x83\x05" or body[26] != 0x01:
+        raise Unmatched("input_lock has an unknown shape")
+    return syms["input_lock"] + 27 + rel32(data, off + 22)
+
+
+def build_stub(stub, active, count, input_lock, const):
+    def r32(target, next_ip):
+        value = target - next_ip
+        if not -2**31 <= value < 2**31:
+            raise Unmatched("rel32 out of range")
+        return struct.pack("<i", value)
+
+    code = b"\x83\x3d" + r32(active, stub + 7) + b"\x00"       # cmpl $0,active
+    code += b"\x75\x16"                                         # jne +22
+    code += b"\x83\x3d" + r32(count, stub + 16) + b"\x00"      # cmpl $0,count
+    code += b"\x7f\x0d"                                         # jg +13
+    code += b"\x48\x83\xec\x08"                                 # sub $8,%rsp
+    code += b"\xe8" + r32(input_lock, stub + 27)                # call input_lock
+    code += b"\x48\x83\xc4\x08"                                 # add $8,%rsp
+    code += b"\x48\x8b\x05" + r32(const, stub + 38)            # mov const,%rax
+    code += b"\xc3"                                             # ret
+    assert len(code) == STUB_SIZE
+    return code
+
+
+def find_cave(path, segs):
+    """Dead padding: nops after ret/jmp, ending at a function entry, never
+    the target of a branch or a rip-relative reference."""
+    text = [s for s in segs if s[3] & 1]
+    insns = []
+    for v, _, sz, _ in text:
+        insns += disassemble(path, v, v + sz)
+    targets = set()
+    for _, ins in insns:
+        m = re.search(r"\b([0-9a-f]+) <", ins) or re.search(r"# ([0-9a-f]+)", ins)
+        if m:
+            targets.add(int(m.group(1), 16))
+    term = re.compile(r"^(ret|jmp\s)")
+    i = 0
+    while i < len(insns) - 1:
+        if term.match(insns[i][1]):
+            j = i + 1
+            while j < len(insns) and re.match(r"^(nop|xchg\s+%ax,%ax|data16|cs nop)", insns[j][1]):
+                j += 1
+            if j < len(insns) and j > i + 1 and insns[j][1] == "endbr64":
+                start, end = insns[i + 1][0], insns[j][0]
+                stub = (start + 15) & ~15
+                if end - stub >= STUB_SIZE and end - start >= MIN_CAVE and \
+                        not any(start <= t < end for t in targets):
+                    return stub, start, end
+            i = j
+        else:
+            i += 1
+    raise Unmatched("no usable padding for the stub")
+
+
+def verify(path, info, stub, syms, count):
+    site = disassemble(path, info["site"], info["site"] + 7)
+    if len(site) != 2 or not site[0][1].startswith(f"call   {stub:x} ") or \
+            not site[1][1].startswith("xchg   %ax,%ax"):
+        raise Unmatched(f"patched site does not disassemble as expected: {site}")
+    cave_start, cave_end = info["cave"]
+    cave = disassemble(path, cave_start, cave_end)
+    if any(ins != "nop" for va, ins in cave if not stub <= va < stub + STUB_SIZE) or \
+            [va for va, _ in cave if stub <= va < stub + STUB_SIZE][:1] != [stub]:
+        raise Unmatched("padding around the stub does not decode cleanly")
+    body = [ins for va, ins in cave if stub <= va < stub + STUB_SIZE]
+    expect = [
+        rf"^cmpl\s+\$0x0,0x[0-9a-f]+\(%rip\)\s+# {info['active']:x}\b",
+        rf"^jne\s+{stub + 31:x}\b",
+        rf"^cmpl\s+\$0x0,0x[0-9a-f]+\(%rip\)\s+# {count:x}\b",
+        rf"^jg\s+{stub + 31:x}\b",
+        r"^sub\s+\$0x8,%rsp$",
+        rf"^call\s+{syms['input_lock']:x} <input_lock",
+        r"^add\s+\$0x8,%rsp$",
+        rf"^mov\s+0x[0-9a-f]+\(%rip\),%rax\s+# {info['const']:x}\b",
+        r"^ret$",
+    ]
+    if len(body) != len(expect) or not all(re.match(e, b) for e, b in zip(expect, body)):
+        raise Unmatched(f"stub does not disassemble as expected: {body}")
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, STATE_FILE)
+
+
+def write_atomic(path, data, like):
+    st = os.stat(like)
+    fd, tmp = tempfile.mkstemp(prefix=".xorg-seat-lock-fix.", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.chmod(tmp, st.st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def patch_bytes(path):
+    """Return (patched bytes, details) for the binary at path."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    segs = load_segments(data)
+    syms = dynsyms(path)
+    info = find_site(data, segs, syms)
+    count = find_counter(data, segs, syms)
+    if info["patched"]:
+        return None, info
+    stub, cave_start, cave_end = find_cave(path, segs)
+    code = build_stub(stub, info["active"], count, syms["input_lock"], info["const"])
+    so = v2o(segs, stub, STUB_SIZE)
+    if any(b not in (0x90, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x40, 0x44, 0x80)
+           for b in data[so:so + STUB_SIZE]):
+        raise Unmatched("chosen padding contains non-nop bytes")
+    data[so:so + STUB_SIZE] = code
+    # Plain one-byte nops around the stub, so the padding still decodes
+    # cleanly from its start (no prefix byte of a cut multi-byte nop left).
+    for va in range(cave_start, cave_end):
+        if not stub <= va < stub + STUB_SIZE:
+            data[v2o(segs, va)] = 0x90
+    site_off = v2o(segs, info["site"], 7)
+    data[site_off:site_off + 7] = b"\xe8" + struct.pack("<i", stub - (info["site"] + 5)) + b"\x66\x90"
+    info.update(stub=stub, cave=(cave_start, cave_end), count=count)
+    return bytes(data), info
+
+
+def log(msg, hook):
+    if hook:
+        syslog.openlog("xorg-seat-lock-fix")
+        syslog.syslog(syslog.LOG_NOTICE, msg)
+    print(msg)
+
+
+def cmd_status():
+    with open(XORG, "rb") as f:
+        data = f.read()
+    state = load_state()
+    try:
+        segs = load_segments(data)
+        info = find_site(data, segs, dynsyms(XORG))
+        shape = "patched" if info["patched"] else "stock (exit hang present)"
+    except Unmatched as e:
+        shape = f"unknown shape, not patched: {e}"
+    print(f"{XORG}: {shape}")
+    print(f"sha256 {sha256(data)}")
+    if state:
+        print(f"last action: {state.get('last')}")
+    if os.geteuid() == 0:
+        for line in running_servers():
+            print(line)
+    return 0
+
+
+def running_servers():
+    """Report the code and input lock counter of every running Xorg."""
+    lines = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        exe = f"/proc/{pid}/exe"
+        try:
+            if os.readlink(exe).removesuffix(" (deleted)") != XORG:
+                continue
+        except OSError:  # kernel thread or already gone
+            continue
+        try:
+            with open(exe, "rb") as f:
+                data = f.read()
+            segs = load_segments(data)
+            syms = dynsyms(exe)
+            code = "patched" if find_site(data, segs, syms)["patched"] else "stock"
+            count_va = find_counter(data, segs, syms)  # in .bss, not in the file
+            base = None
+            with open(f"/proc/{pid}/maps") as f:
+                for m in f:
+                    parts = m.split(maxsplit=5)
+                    if len(parts) == 6 and parts[2] == "00000000" and \
+                            parts[5].strip().removesuffix(" (deleted)") == XORG:
+                        base = int(parts[0].split("-")[0], 16)
+                        break
+            if base is None:
+                raise Unmatched("no mapping of the binary")
+            with open(f"/proc/{pid}/mem", "rb") as f:
+                f.seek(base + count_va)
+                count, = struct.unpack("<i", f.read(4))
+            verdict = "balanced" if count >= 0 else "exit will hang"
+            lines.append(f"running Xorg pid {pid}: {code} code, input lock counter "
+                         f"{count} ({verdict})")
+        except (OSError, Unmatched, subprocess.CalledProcessError) as e:
+            lines.append(f"running Xorg pid {pid}: cannot inspect: {e}")
+    return lines
+
+
+def cmd_apply(hook, in_path=None, out_path=None):
+    test = in_path is not None
+    path = in_path or XORG
+    with open(path, "rb") as f:
+        current = sha256(f.read())
+    state = {} if test else load_state()
+    if not test and current in (state.get("patched_sha256"), state.get("seen_sha256")):
+        return 0
+    try:
+        patched, info = patch_bytes(path)
+    except (Unmatched, OSError, subprocess.CalledProcessError) as e:
+        if not test:
+            state.update(last=f"left alone: {e}", seen_sha256=current)
+            save_state(state)
+        log(f"{path} left unpatched: {e}", hook)
+        return 0 if hook else 1
+    if patched is None:
+        if not test:
+            state.pop("seen_sha256", None)
+            state.update(patched_sha256=current, last="already patched")
+            save_state(state)
+        log(f"{path} is already patched", hook and not test)
+        return 0
+    if test:
+        with open(out_path, "wb") as f:
+            f.write(patched)
+        verify(out_path, info, info["stub"], dynsyms(out_path), info["count"])
+        print(f"site {info['site']:#x}  stub {info['stub']:#x} in padding "
+              f"{info['cave'][0]:#x}-{info['cave'][1]:#x}  active {info['active']:#x}  "
+              f"count {info['count']:#x}\nwrote and verified {out_path}")
+        return 0
+
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    tmp_check = os.path.join(STATE_DIR, "Xorg.check")
+    try:
+        with open(tmp_check, "wb") as f:
+            f.write(patched)
+        verify(tmp_check, info, info["stub"], dynsyms(tmp_check), info["count"])
+    except (Unmatched, OSError, subprocess.CalledProcessError) as e:
+        log(f"{XORG} left unpatched: verification failed: {e}", hook)
+        return 0 if hook else 1
+    finally:
+        if os.path.exists(tmp_check):
+            os.unlink(tmp_check)
+    shutil.copy2(XORG, BACKUP)
+    write_atomic(XORG, patched, XORG)
+    state = {"stock_sha256": current, "patched_sha256": sha256(patched),
+             "last": f"patched: stub at {info['stub']:#x}"}
+    save_state(state)
+    log(f"patched {XORG} (exit hang fix, stub at {info['stub']:#x}); "
+        "takes effect at the next X start", hook)
+    return 0
+
+
+def cmd_revert():
+    state = load_state()
+    with open(XORG, "rb") as f:
+        current = sha256(f.read())
+    if current != state.get("patched_sha256"):
+        print(f"{XORG} is not the binary this tool patched; nothing to revert")
+        return 1
+    with open(BACKUP, "rb") as f:
+        stock = f.read()
+    if sha256(stock) != state.get("stock_sha256"):
+        print(f"{BACKUP} does not match the recorded stock binary")
+        return 1
+    write_atomic(XORG, stock, XORG)
+    os.unlink(BACKUP)
+    os.unlink(STATE_FILE)
+    print(f"restored the stock {XORG}; remove /etc/apt/apt.conf.d/80xorg-seat-lock-fix "
+          "too, or the next dpkg run patches it again")
+    return 0
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "status":
+        return cmd_status()
+    if len(argv) >= 2 and argv[1] == "apply":
+        args = argv[2:]
+        if args[:1] == ["--file"] and len(args) == 4 and args[2] == "--out":
+            return cmd_apply(False, args[1], args[3])
+        if args in ([], ["--hook"]):
+            if os.geteuid() != 0:
+                print("apply needs root")
+                return 1
+            return cmd_apply(args == ["--hook"])
+    if argv[1:] == ["revert"]:
+        if os.geteuid() != 0:
+            print("revert needs root")
+            return 1
+        return cmd_revert()
+    print(__doc__.split("Usage: ")[1].strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

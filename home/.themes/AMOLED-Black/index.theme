@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=AMOLED Black
+Comment=Pure black, compact GTK theme with white-gray accents; derived from Graphite
+
+[X-GNOME-Metatheme]
+GtkTheme=AMOLED-Black
+IconTheme=breeze-dark
+CursorTheme=Adwaita

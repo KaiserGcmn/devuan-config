@@ -1,0 +1,16 @@
+#!/bin/sh
+# Floorp with Intel CCS image compression turned off (2026-12-16).
+#
+# Mesa 25.0's Intel Vulkan driver fails to create the dma-buf image that
+# WebGPU in Firefox/Floorp uses to hand frames to the screen when a CCS
+# (compressed) format is picked: "create_image() failed: ERROR_UNKNOWN" and
+# "Disable SharedTexture for SwapChain" in ~/.local/state/dwm-session/session.log.
+# Floorp then copies every WebGPU frame through the CPU (a WebGPU game
+# ran at ~31 fps). Without CCS the shared image works: on a test page the copy
+# thread went from 66 % to 6 % CPU and the page held 60 fps. Video hardware
+# decoding (VA-API) works the same either way.
+#
+# dmenu and the .desktop files start "floorp" through PATH, where ~/.local/bin
+# comes first. Delete this file once a newer Mesa no longer shows the error.
+export INTEL_DEBUG=noccs
+exec /usr/bin/floorp "$@"

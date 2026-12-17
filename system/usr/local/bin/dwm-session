@@ -1,0 +1,141 @@
+#!/bin/sh
+# Xsession provides the PAM/elogind session and, normally, its D-Bus bus.
+set -u
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    exec dbus-run-session -- "$0" "$@"
+fi
+export XDG_CURRENT_DESKTOP=dwm XDG_SESSION_DESKTOP=dwm DESKTOP_SESSION=dwm
+export XDG_SESSION_TYPE=x11 GTK_USE_PORTAL=0 QT_QPA_PLATFORMTHEME=gtk3
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# dwm does not reparent windows. Without this, Java/Swing apps (Arduino IDE) keep their first
+# size and the rest of the window stays grey. Set here so every Java app works, not one wrapper.
+export _JAVA_AWT_WM_NONREPARENTING=1
+unset SESSION_MANAGER
+state="${XDG_STATE_HOME:-$HOME/.local/state}/dwm-session"
+mkdir -p "$state"
+exec >>"$state/session.log" 2>&1
+printf '\ndwm session %s\n' "$(date -Is)"
+children= wm=
+start() {
+    if command -v "$1" >/dev/null 2>&1; then
+        "$@" &
+        children="$children $!"
+    fi
+}
+# "pulseaudio --start" daemonizes, so the daemon is not one of $children.
+# Stop it while the session still owns XDG_RUNTIME_DIR: elogind removes
+# /run/user/UID when the last session closes, and a daemon that exits after
+# that logs "pa_get_runtime_dir: Failed to create secure directory".
+stop_pulseaudio() {
+    command -v pulseaudio >/dev/null 2>&1 || return 0
+    pulseaudio --check 2>/dev/null || return 0
+    pulseaudio --kill 2>/dev/null || return 0
+    tries=0
+    while [ "$tries" -lt 30 ] && pulseaudio --check 2>/dev/null; do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+}
+# Like start, but restarts the command when it exits: the screen lock must not
+# stop working because its helper crashed. After 5 quick exits in a row it says
+# so on the screen and goes on trying once a minute. Ends with this session.
+keep() {
+    if ! command -v "$1" >/dev/null; then
+        printf 'dwm-session: %s is not installed\n' "$1"
+        return 0
+    fi
+    (
+        pid=
+        trap 'kill "$pid" 2>/dev/null; exit 0' HUP INT TERM
+        quick=0
+        while kill -0 "$$"; do
+            began=$(date +%s)
+            "$@" &
+            pid=$!
+            wait "$pid"
+            status=$?
+            if [ $(( $(date +%s) - began )) -lt 10 ]; then quick=$((quick + 1)); else quick=0; fi
+            if [ "$quick" -lt 5 ]; then pause=2; else pause=60; fi
+            printf 'dwm-session: %s %s exited (%s), starting again in %s s\n' \
+                "$(date '+%F %T')" "$1" "$status" "$pause"
+            if [ "$quick" -eq 5 ]; then
+                notify-send -a dwm-session -u critical -i dialog-warning "$1 keeps stopping" \
+                    "Last exit status: $status. It is tried again every minute. Details: $state/session.log" &
+            fi
+            sleep "$pause" &
+            pid=$!
+            wait "$pid"
+        done
+    ) &
+    children="$children $!"
+}
+cleanup() {
+    trap - EXIT HUP INT TERM
+    for child in $wm $children; do kill "$child" 2>/dev/null || :; done
+    stop_pulseaudio
+}
+trap cleanup EXIT
+trap 'exit 0' HUP INT TERM
+# Keep the login screen, desktop and locker on the same physical key map.
+if [ -r /etc/default/keyboard ]; then
+    . /etc/default/keyboard
+    setxkbmap -model "${XKBMODEL:-pc105}" -layout "${XKBLAYOUT:-tr}" \
+        -variant "${XKBVARIANT:-}" -option '' -option "${XKBOPTIONS:-}"
+fi
+# Publish the display to D-Bus activated applications.
+dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP \
+    XDG_SESSION_DESKTOP DESKTOP_SESSION XDG_SESSION_TYPE || :
+# Complete the PAM-started keyring before desktop applications request secrets.
+# DWM does not run GNOME's autostart entry. This never supplies a password;
+# Its encrypted keyring must still be unlocked by PAM or the user.
+if [ -x /usr/bin/gnome-keyring-daemon ]; then
+    /usr/bin/timeout --kill-after=1s 5s /usr/bin/gnome-keyring-daemon \
+        --start --components=secrets >/dev/null || :
+fi
+# Disable automatic idle locking; explicit and elogind lock requests still work.
+xset s 0 0
+xset -dpms
+# Tested packaged xss-lock manages elogind Lock and the sleep inhibitor.
+keep xss-lock --transfer-sleep-lock -- /usr/local/libexec/dwm-lock
+# Everything else that stays running (bar, tray, notifications, sounds, ...) is
+# listed in /etc/dwm/services.conf. dwm-services starts each helper when what it
+# needs is up (dwm's tray, PulseAudio) and restarts any that ends.
+keep dwm-services run --session-pid "$$"
+# dwm runs /etc/dwm/autostart.sh for the things done once at login.
+/usr/local/bin/dwm &
+wm=$!
+read -r session_uptime session_idle < /proc/uptime
+printf 'dwm launched %s uptime=%s pid=%s\n' "$(date -Is)" "$session_uptime" "$wm"
+# dwm already runs, so this does not block the window manager. The audio helpers
+# wait for it (after = sound): their clients autospawned extra "pulseaudio
+# --start" runs while the first was still starting ("Daemon already running").
+# The timeout keeps a hung start from holding up the session.
+if command -v pulseaudio >/dev/null 2>&1; then
+    /usr/bin/timeout 15s pulseaudio --start || :
+fi
+# Convert the notification and volume sounds ahead of time, so the first one
+# after login is not played the slow way. The USB and charger sounds are
+# converted by usb-sounds itself.
+start dwm-sound --preload -- "$HOME/customsounds/Notificationrecieved.mp3" \
+    "$HOME/customsounds/Soundleveltest.mp3"
+# The session ends when dwm is quit. If dwm crashes it is started again: the windows
+# stay open, and dwm finds their tags and places on the X server (recover.h).
+quick=0
+began=$(date +%s)
+while :; do
+    wait "$wm"
+    status=$?
+    case $status in
+        0 | 129 | 130 | 143) break ;;       # quit, or told to end (HUP, INT, TERM)
+    esac
+    printf 'dwm-session: %s dwm ended with status %s\n' "$(date '+%F %T')" "$status"
+    /usr/bin/timeout 5 xset q >/dev/null || break       # the X server is gone as well
+    if [ $(( $(date +%s) - began )) -lt 10 ]; then quick=$((quick + 1)); else quick=0; fi
+    [ "$quick" -lt 5 ] || break
+    sleep 0.5
+    began=$(date +%s)
+    /usr/local/bin/dwm &
+    wm=$!
+    notify-send -a dwm-session -u critical -i dialog-warning 'dwm crashed and was started again' \
+        "Your windows are still open. Details: $state/session.log" &
+done

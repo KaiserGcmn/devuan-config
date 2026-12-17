@@ -1,0 +1,165 @@
+--- a/src/rxvt.h
++++ b/src/rxvt.h
+@@ -1019,6 +1019,8 @@
+   unsigned int    s_charset;    /* saved character set number [0..3]         */
+   char            s_charset_char;
+   rend_t          s_rstyle;     /* saved rendition style                     */
++  bool            s_faint;      /* saved SGR 2 (faint) state                 */
++  unsigned int    s_faint_fg;   /* saved undimmed foreground colour          */
+ };
+ 
+ enum selection_op_t
+@@ -1243,6 +1245,11 @@
+   uint16_t        rgb24_seqno[RGB24_CUBE_SIZE];   // which one is older?
+   uint16_t        rgb24_sequence;
+ 
++  // SGR 2 (faint): while set, the foreground is drawn as a dimmed copy of
++  // faint_fg (the colour last selected by SGR), placed in the 24-bit cube.
++  bool            faint;
++  unsigned int    faint_fg;
++
+   static vector<rxvt_term *> termlist; // a vector of all running rxvt_term's
+ 
+ #if ENABLE_FRILLS || ISO_14755
+@@ -1378,6 +1385,8 @@
+   void process_color_seq (int report, int color, const char *str, string_term &st);
+   void process_xterm_seq (int op, char *str, string_term &st);
+   unsigned int map_rgb24_color (unsigned int r, unsigned int g, unsigned int b, unsigned int a);
++  unsigned int faint_color (unsigned int fg, unsigned int bg);
++  void set_faint (bool on) noexcept;
+   int privcases (int mode, unsigned long bit);
+   void process_terminal_mode (int mode, int priv, unsigned int nargs, const int *arg);
+   void process_sgr_mode (unsigned int nargs, const int *arg);
+--- a/src/command.C
++++ b/src/command.C
+@@ -3418,6 +3418,34 @@
+   return idx;
+ }
+ 
++/*
++ * SGR 2 (faint): blend the foreground 40 % over the background (the
++ * default dim_opacity of kitty) and return a cube slot with that colour.
++ */
++unsigned int
++rxvt_term::faint_color (unsigned int fg, unsigned int bg)
++{
++  rgba f, b;
++  pix_colors_focused[fg].get (f);
++  pix_colors_focused[bg].get (b);
++
++  unsigned int r  = ((unsigned int)f.r * 2 + (unsigned int)b.r * 3) / 5 >> 8;
++  unsigned int g  = ((unsigned int)f.g * 2 + (unsigned int)b.g * 3) / 5 >> 8;
++  unsigned int bl = ((unsigned int)f.b * 2 + (unsigned int)b.b * 3) / 5 >> 8;
++
++  return map_rgb24_color (r, g, bl, 0xff);
++}
++
++void
++rxvt_term::set_faint (bool on) noexcept
++{
++  if (faint == on)
++    return;
++
++  faint = on;
++  scr_color (faint_fg, Color_fg);
++}
++
+ void
+ rxvt_term::process_color_seq (int report, int color, const char *str, string_term &st)
+ {
+@@ -3937,7 +3965,7 @@
+ 
+   if (nargs == 0)
+     {
+-      scr_rendition (0, ~RS_None);
++      scr_rendition (0, ~RS_None);  // also clears faint
+       return;
+     }
+ 
+@@ -3952,7 +3980,9 @@
+           case 1:
+             rendset = 1, rendstyle = RS_Bold;
+             break;
+-          //case 2: // low intensity
++          case 2: // low intensity (faint)
++            set_faint (true);
++            continue;
+           case 3:
+             rendset = 1, rendstyle = RS_Italic;
+             break;
+@@ -3978,9 +4008,11 @@
+           //case 19: // ninth alt font
+           //case 20: // gothic
+           case 21: // disable bold, faint, sometimes doubly underlined (iso 8613)
++            set_faint (false);
+             rendset = 0, rendstyle = RS_Bold;
+             break;
+-          case 22: // bold off (vt220)
++          case 22: // normal intensity: bold and faint off
++            set_faint (false);
+             rendset = 0, rendstyle = RS_Bold;
+             break;
+           case 23: // disable italic
+--- a/src/screen.C
++++ b/src/screen.C
+@@ -262,6 +262,8 @@
+ 
+       memset (charsets, 'B', sizeof (charsets));
+       rstyle = DEFAULT_RSTYLE;
++      faint = false;
++      faint_fg = Color_fg;
+       screen.flags = Screen_DefaultFlags;
+       screen.cur.row = screen.cur.col = 0;
+       screen.charset = 0;
+@@ -514,6 +516,8 @@
+         s->s_cur.row = screen.cur.row;
+         s->s_cur.col = screen.cur.col;
+         s->s_rstyle = rstyle;
++        s->s_faint = faint;
++        s->s_faint_fg = faint_fg;
+         s->s_charset = screen.charset;
+         s->s_charset_char = charsets[screen.charset];
+         break;
+@@ -524,6 +528,8 @@
+         screen.cur.col = s->s_cur.col;
+         screen.flags &= ~Screen_WrapNext;
+         rstyle = s->s_rstyle;
++        faint = s->s_faint;
++        faint_fg = s->s_faint_fg;
+         screen.charset = s->s_charset;
+         charsets[screen.charset] = s->s_charset_char;
+         set_font_style ();
+@@ -622,9 +628,18 @@
+     color = fgbg;
+ 
+   if (fgbg == Color_fg)
+-    rstyle = SET_FGCOLOR (rstyle, color);
++    {
++      faint_fg = color;
++      if (faint)
++        color = faint_color (color, GET_BASEBG (rstyle));
++      rstyle = SET_FGCOLOR (rstyle, color);
++    }
+   else
+-    rstyle = SET_BGCOLOR (rstyle, color);
++    {
++      rstyle = SET_BGCOLOR (rstyle, color);
++      if (faint) // dim against the new background
++        rstyle = SET_FGCOLOR (rstyle, faint_color (faint_fg, color));
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -637,7 +652,11 @@
+   if (set)
+     rstyle |= style;
+   else if (style == ~RS_None)
+-    rstyle = DEFAULT_RSTYLE;
++    {
++      rstyle = DEFAULT_RSTYLE;
++      faint = false;
++      faint_fg = Color_fg;
++    }
+   else
+     rstyle &= ~style;
+ }

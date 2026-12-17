@@ -1,0 +1,57 @@
+#!/bin/sh
+# Do-not-disturb for dunst, bound to Alt+N in dwm.
+# While it is on, ordinary notifications wait in dunst's queue and appear
+# when it is turned off. Volume/brightness feedback, battery and charger
+# alerts and critical notifications carry a higher override_pause_level in
+# dunstrc and still show. slstatus shows a DND panel while the marker exists.
+set -u
+export LC_ALL=C
+LEVEL=60
+STATE="${XDG_RUNTIME_DIR:-$HOME/.cache}/dwm-dnd"
+DUNSTCTL=${DWM_DND_DUNSTCTL:-dunstctl}
+DUNSTIFY=${DWM_DND_DUNSTIFY:-dunstify}
+
+notice() {
+    "$DUNSTIFY" -a dwm-dnd -u low -t 1500 \
+        -h string:x-dunst-stack-tag:dwm-dnd "Do not disturb" "$1" >/dev/null 2>&1 || :
+}
+
+turn_on() {
+    "$DUNSTCTL" set-pause-level "$LEVEL" || exit 1
+    umask 077
+    : >"$STATE"
+    notice "Turned on. Only alerts get through."
+}
+
+# notif-center's panel holds pop-ups at level 50 while it is open (it owns this bus name).
+panel_open() {
+    gdbus call --session --timeout 2 --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner local.notifcenter.Panel 2>/dev/null | grep -q true
+}
+
+turn_off() {
+    rm -f "$STATE"
+    # With the panel open, go straight to its level: held pop-ups must not flash up.
+    off=${DWM_DND_OFF_LEVEL:-}
+    if [ -z "$off" ]; then
+        if panel_open; then off=50; else off=0; fi
+    fi
+    "$DUNSTCTL" set-pause-level "$off" || exit 1
+    notice "Turned off. Held notifications follow."
+}
+
+# On means at least LEVEL: notif-center holds pop-ups at a lower level (50)
+# while its panel is open, which is not do-not-disturb.
+paused() {
+    level=$("$DUNSTCTL" get-pause-level 2>/dev/null) || level=0
+    case "$level" in ''|*[!0-9]*) level=0;; esac
+    [ "$level" -ge "$LEVEL" ]
+}
+
+case "${1:-toggle}" in
+    on) turn_on;;
+    off) turn_off;;
+    toggle) if paused; then turn_off; else turn_on; fi;;
+    status) if paused; then echo on; else echo off; fi;;
+    *) echo "usage: dwm-dnd [toggle|on|off|status]" >&2; exit 2;;
+esac

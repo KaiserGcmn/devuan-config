@@ -1,0 +1,154 @@
+#!/usr/bin/python3
+"""Start XSecureLock for this dwm session (called by xss-lock on lock/suspend)."""
+
+import os
+import resource
+import subprocess
+
+
+# This local core was reviewed against this exact Debian package revision.
+# After a distribution update use its maintained binary until the patch is
+# reviewed and rebuilt. Authentication helpers always come from Debian.
+AUDITED_XSECURELOCK_VERSION = '1.9.0-1'
+
+
+_locker_cache_key = None
+_locker_cache_result = '/usr/bin/xsecurelock'
+
+
+def choose_locker():
+    global _locker_cache_key, _locker_cache_result
+    local = '/usr/local/bin/xsecurelock-power'
+    if not os.access(local, os.X_OK):
+        return '/usr/bin/xsecurelock'
+    try:
+        # dpkg updates status atomically; also watch the actual package binary.
+        # Recheck the package revision whenever either file changes.
+        cache_key = tuple(
+            (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+            for info in (os.stat('/var/lib/dpkg/status'),
+                         os.stat('/usr/bin/xsecurelock'))
+        )
+        if cache_key == _locker_cache_key:
+            return _locker_cache_result
+        result = subprocess.run(
+            ['/usr/bin/dpkg-query', '-W',
+             '-f=${db:Status-Status} ${Version}', 'xsecurelock'],
+            capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode != 0:
+            return '/usr/bin/xsecurelock'
+        audited = result.stdout.strip() == 'installed ' + AUDITED_XSECURELOCK_VERSION
+        _locker_cache_result = local if audited else '/usr/bin/xsecurelock'
+        _locker_cache_key = cache_key
+        if not audited:
+            print('Using Debian locker: local build needs package-version review',
+                  flush=True)
+        return _locker_cache_result
+    except (OSError, subprocess.TimeoutExpired):
+        return '/usr/bin/xsecurelock'
+
+
+def lock_command(session_id, unit):
+    # Start with a clean environment: inherited debug/auth/key-command options
+    # must not change the lock's authentication or execute extra commands.
+    home = os.path.expanduser('~')
+    runtime = f'/run/user/{os.getuid()}'
+    locker = choose_locker()
+    auth_ui = '/usr/libexec/xsecurelock/auth_x11'
+    # The plain lock screen (desktop-patches/lock-plain, styled like the login
+    # screen) is a pair: saver-lock-plain draws the screen and the power
+    # buttons, auth_x11_plain draws the password panel over its centre. Use it
+    # only whole, and only with the local core (power buttons, audited panel).
+    plain = ('/usr/local/libexec/saver-lock-plain',
+             '/usr/local/libexec/auth_x11_plain')
+    if (locker == '/usr/local/bin/xsecurelock-power'
+            and all(os.access(path, os.X_OK) for path in plain)):
+        saver, auth_ui = plain
+    else:
+        # Older HUD lock screen, kept as the fallback: auth_x11_panel (from
+        # desktop-patches/lock-auth-ui), then auth_x11_hud; both are audited
+        # for the same package revision as the core.
+        if locker == '/usr/local/bin/xsecurelock-power':
+            for local_ui in ('/usr/local/libexec/auth_x11_panel',
+                             '/usr/local/libexec/auth_x11_hud'):
+                if os.access(local_ui, os.X_OK):
+                    auth_ui = local_ui
+                    break
+        # saver-lock-clock runs saver-lock-style and fills its empty centre
+        # box with a clock until authentication starts.
+        saver = '/usr/local/libexec/saver-lock-clock'
+        if not os.access(saver, os.X_OK):
+            saver = '/usr/local/libexec/saver-lock-style'
+    environment = {
+        'HOME': home,
+        'PATH': '/usr/bin:/bin',
+        'LANG': os.environ.get('LANG', 'C.UTF-8'),
+        'DISPLAY': os.environ['DISPLAY'],
+        'XAUTHORITY': os.environ.get('XAUTHORITY', home + '/.Xauthority'),
+        'XDG_RUNTIME_DIR': runtime,
+        'DBUS_SESSION_BUS_ADDRESS': os.environ.get('DBUS_SESSION_BUS_ADDRESS', ''),
+        'XDG_SESSION_ID': session_id,
+        'XDG_SESSION_TYPE': 'x11',
+        'XSECURELOCK_AUTH': auth_ui,
+        'XSECURELOCK_AUTHPROTO': '/usr/libexec/xsecurelock/authproto_pam',
+        'XSECURELOCK_PAM_SERVICE': 'dwm-fingerprint',
+        # Fingerprint PAM requires a local authentication request.
+        'XSECURELOCK_NO_PAM_RHOST': '1',
+        'XSECURELOCK_FPRINT_TIMEOUT': '10',
+        'LC_MESSAGES': 'en_US.UTF-8',
+        # Visual theme uses the packaged authentication helper's settings.
+        'XSECURELOCK_FONT': 'Maple Mono:style=Regular:size=13',
+        'XSECURELOCK_BACKGROUND_COLOR': '#000000',
+        'XSECURELOCK_AUTH_BACKGROUND_COLOR': '#000000',
+        'XSECURELOCK_AUTH_FOREGROUND_COLOR': '#d6d6d6',
+        'XSECURELOCK_AUTH_WARNING_COLOR': '#ff3654',
+        'XSECURELOCK_SHOW_HOSTNAME': '0',
+        'XSECURELOCK_SHOW_USERNAME': '1',
+        'XSECURELOCK_SHOW_DATETIME': '1',
+        # One keyboard layout (tr): the "Keyboard: ..." line under the panel is noise.
+        'XSECURELOCK_SHOW_KEYBOARD_LAYOUT': '0',
+        'XSECURELOCK_DATETIME_FORMAT': '%H:%M  |  %d.%m.%Y',
+        'XSECURELOCK_PASSWORD_PROMPT': 'asterisks',
+        # The prompt is visible for seconds before blanking; a random offset
+        # only pushes it over the frame captions. Keep the layout fixed.
+        'XSECURELOCK_BURNIN_MITIGATION': '0',
+        # Count inactivity even while the password prompt is displayed.
+        'XSECURELOCK_BLANK_TIMEOUT': '12',
+        'XSECURELOCK_BLANK_WHILE_AUTH': '1',
+        'XSECURELOCK_BLANK_DPMS_STATE': 'off',
+        'XSECURELOCK_GLOBAL_SAVER': '/usr/libexec/xsecurelock/saver_multiplex',
+        'XSECURELOCK_SAVER': saver,
+        'XSECURELOCK_STYLE_IMAGE': home + '/.local/share/xsecurelock-style/background.png',
+    }
+    # Only fixed hardware actions are allowed while locked. No inherited key
+    # commands, notification popups, media browsing or arbitrary user scripts.
+    for key, action in {
+        'XF86AudioRaiseVolume': 'volume-up',
+        'XF86AudioLowerVolume': 'volume-down',
+        'XF86AudioMute': 'volume-mute',
+        'XF86AudioMicMute': 'mic-mute',
+        'XF86MonBrightnessUp': 'brightness-up',
+        'XF86MonBrightnessDown': 'brightness-down',
+    }.items():
+        environment['XSECURELOCK_KEY_' + key + '_COMMAND'] = (
+            '/usr/local/libexec/dwm-lock-controls ' + action)
+    sleep_fd = os.environ.get('XSS_SLEEP_LOCK_FD')
+    if sleep_fd is not None:
+        fd = int(sleep_fd)
+        if fd < 3:
+            raise RuntimeError('Invalid sleep inhibitor descriptor')
+        os.fstat(fd)
+        os.set_inheritable(fd, True)
+        environment['XSS_SLEEP_LOCK_FD'] = sleep_fd
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return locker, environment
+
+if __name__ == '__main__':
+    locker, environment = lock_command(os.environ.get('XDG_SESSION_ID', ''), None)
+    # No notify command: authentication starts at the first key press, not at
+    # lock time. Started at once, the fingerprint request (10 s) expired long
+    # before the user came back and the prompt stayed password-only until the
+    # 5 min authentication timeout.
+    os.execve(locker, [locker], environment)

@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+"""DWM helpers for Devuan; no systemd dependency or blocking desktop startup."""
+import argparse
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+
+def dwm_pid():
+    for path in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if path.stat().st_uid == os.getuid() and path.read_text().strip() == "dwm":
+                return int(path.parent.name)
+        except OSError:
+            pass
+    return None
+
+
+def end_with_parent():
+    """In the child: stop it too if this program is killed, or it would keep its lock."""
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)      # PR_SET_PDEATHSIG
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--restore-audio", action="store_true", help="Restore only at the start of a new login")
+    args = parser.parse_args()
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    os.umask(0o077)
+    lock = (runtime / "dwm-session-extras.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    wake, wakeup = socket.socketpair()
+    wakeup.setblocking(False)
+    signal.set_wakeup_fd(wakeup.fileno())
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, lambda *_: None)         # it wakes the loop below
+    audio = "/usr/local/libexec/audio-mute-state"
+    audio_worker = None
+    wm = dwm_pid()
+    if wm is None:
+        return 0
+
+    command = [audio, "watch"]
+    # Sleeps until a signal, the end of dwm or of the audio worker, or a check.
+    events = selectors.DefaultSelector()
+    events.register(wake, selectors.EVENT_READ, "signal")
+    events.register(os.pidfd_open(wm), selectors.EVENT_READ, "session")
+    # Same schedule as the rice's user timer; checks never reset hardware.
+    started = time.monotonic()
+    next_check, next_worker = started + 120, None
+    worker_handle = None
+
+    def start_worker(*options):
+        nonlocal audio_worker, worker_handle, started
+        audio_worker = subprocess.Popen([*command, *options], preexec_fn=end_with_parent)
+        worker_handle = os.pidfd_open(audio_worker.pid)
+        events.register(worker_handle, selectors.EVENT_READ, "audio")
+        started = time.monotonic()
+
+    try:
+        # Event checkpoints survive audio shutting down before the session.
+        start_worker(*(["--restore"] if args.restore_audio else []))
+        while True:
+            due = min(next_check, next_worker or next_check)
+            ready = {key.data for key, _ in events.select(max(0, due - time.monotonic()))}
+            if ready & {"signal", "session"}:
+                break
+            now = time.monotonic()
+            if "audio" in ready:
+                events.unregister(worker_handle)
+                os.close(worker_handle)
+                pause = 1 if now - started > 60 else 30
+                print(f"dwm-session-extras: audio-mute-state ended ({audio_worker.wait()}), "
+                      f"starting it again in {pause} s", file=sys.stderr, flush=True)
+                next_worker = now + pause
+            if next_worker is not None and now >= next_worker:
+                next_worker = None
+                start_worker()
+            if now >= next_check:
+                try:
+                    subprocess.run(
+                        ["/usr/bin/nice", "-n", "10", "/usr/bin/ionice", "-c", "3",
+                         "/usr/local/bin/expertbook-usbc-watch"], timeout=20, check=False,
+                    )
+                except (subprocess.TimeoutExpired, OSError) as error:
+                    # One slow or missing check must not end the loop (and the audio worker).
+                    print(f"dwm-session-extras: usbc check: {error}", file=sys.stderr, flush=True)
+                next_check = time.monotonic() + 300
+    finally:
+        if audio_worker is not None and audio_worker.poll() is None:
+            audio_worker.terminate()
+            try:
+                audio_worker.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                audio_worker.kill()
+                audio_worker.wait()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

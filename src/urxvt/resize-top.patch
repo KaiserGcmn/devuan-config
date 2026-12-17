@@ -1,0 +1,68 @@
+--- a/src/screen.C
++++ b/src/screen.C
+@@ -305,7 +305,55 @@
+           copy_line (swap_buf [row], prev_swap_buf [row]);
+         }
+ 
+-      int p    = MOD (term_start + prev_nrow, prev_total_rows);  // previous row
++      // Local change: keep the primary screen anchored at the top (like
++      // kitty) instead of at the bottom row. A shorter window first drops
++      // the blank rows below the cursor and the last written line; lines
++      // go to the scrollback only when the content does not fit. A taller
++      // window pulls lines back from the scrollback only when the screen
++      // is full (so shrink + grow is a round trip); otherwise it gets
++      // blank rows at the bottom. src_nrow is the number of old screen
++      // rows (from the top) that end at the new bottom row. The secondary
++      // screen keeps the stock behaviour (apps redraw it).
++      int src_nrow = prev_nrow;
++
++      if (current_screen == PRIMARY)
++        {
++          int used = screen.cur.row + 1;
++
++          for (int row = prev_nrow; row-- > used; )
++            if (prev_row_buf [MOD (term_start + row, prev_total_rows)].l > 0)
++              {
++                used = row + 1;
++                break;
++              }
++
++          int pull = used == prev_nrow ? -top_row : 0; // top_row <= 0
++
++          src_nrow = max (used, nrow - pull);
++
++          if (src_nrow > prev_nrow)
++            {
++              // Extend the old screen downwards with blank rows. They come
++              // from unused scrollback slots of the ring buffer or, when the
++              // scrollback is full, from its oldest lines.
++              int extra  = min (src_nrow - prev_nrow, (int)saveLines);
++              int unused = saveLines + top_row;
++
++              src_nrow = prev_nrow + extra;
++
++              if (extra > unused)
++                top_row += extra - unused;
++
++              for (int row = prev_nrow; row < src_nrow; row++)
++                {
++                  line_t &l = prev_row_buf [MOD (term_start + row, prev_total_rows)];
++                  l.l = 0; // the line buffers have prev_ncol columns,
++                  l.f = 0; // so do not blank them with the new ncol
++                }
++            }
++        }
++
++      int p    = MOD (term_start + src_nrow, prev_total_rows);  // previous row
+       int pend = MOD (term_start + top_row  , prev_total_rows);
+       int q    = total_rows; // rewrapped row
+ 
+@@ -396,7 +444,7 @@
+ #endif
+         {
+           // wing, instead of wrap
+-          screen.cur.row += nrow - prev_nrow;
++          screen.cur.row += nrow - src_nrow;
+ 
+           do
+             {

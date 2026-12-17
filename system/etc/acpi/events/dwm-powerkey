@@ -1,0 +1,5 @@
+# Power key: short press locks, a long hold is left to the hardware power-off.
+# Matches acpid's input-layer event only (the ACPI netlink copy of the same
+# press, "button/power LNXPWRBN:00 ...", arrives later and is ignored).
+event=button/power PBTN.*
+action=/usr/local/libexec/dwm-powerkey

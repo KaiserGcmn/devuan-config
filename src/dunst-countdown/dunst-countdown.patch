@@ -1,0 +1,260 @@
+diff -ruN a/src/draw.c b/src/draw.c
+--- a/src/draw.c	2025-03-05 13:31:42.000000000 +0300
++++ b/src/draw.c	2026-12-17 17:07:37.439260790 +0300
+@@ -925,6 +925,41 @@
+         }
+ }
+ 
++static void render_countdown(cairo_t *c, struct colored_layout *cl, int width, int height, double scale)
++{
++        const struct notification *n = cl->n;
++        if (!notification_has_countdown(n))
++                return;
++
++        double frac = (double)(time_monotonic_now() - n->start) / (double)n->timeout;
++        frac = CLAMP(frac, 0.0, 1.0);
++
++        double bar_h = settings.countdown_bar_height * scale;
++        double bar_y = height * scale - bar_h;
++        double bar_w = width * scale;
++
++        // track: the frame colour, faint
++        cairo_set_source_rgba(c, COLOR(cl, frame.r), COLOR(cl, frame.g), COLOR(cl, frame.b),
++                              0.28 * COLOR(cl, frame.a));
++        cairo_rectangle(c, 0, bar_y, bar_w, bar_h);
++        cairo_fill(c);
++
++        if (frac <= 0)
++                return;
++
++        // fill: the highlight gradient spread over the whole width, revealed left to right
++        if (COLOR(cl, highlight) != NULL) {
++                cairo_matrix_t matrix;
++                cairo_matrix_init_scale(&matrix, 1.0 / bar_w, 1.0);
++                cairo_pattern_set_matrix(COLOR(cl, highlight->pattern), &matrix);
++                cairo_set_source(c, COLOR(cl, highlight->pattern));
++        } else {
++                cairo_set_source_rgba(c, COLOR(cl, frame.r), COLOR(cl, frame.g), COLOR(cl, frame.b), COLOR(cl, frame.a));
++        }
++        cairo_rectangle(c, 0, bar_y, bar_w * frac, bar_h);
++        cairo_fill(c);
++}
++
+ static struct dimensions layout_render(cairo_surface_t *srf,
+                                        struct colored_layout *cl,
+                                        struct colored_layout *cl_next,
+@@ -942,6 +977,7 @@
+         cairo_t *c = cairo_create(content);
+ 
+         render_content(c, cl, bg_width, bg_height, scale);
++        render_countdown(c, cl, bg_width, bg_height, scale);
+ 
+         /* adding frame */
+         if (corners & (C_TOP | _C_FIRST))
+diff -ruN a/src/notification.c b/src/notification.c
+--- a/src/notification.c	2025-03-05 13:31:42.000000000 +0300
++++ b/src/notification.c	2026-12-17 17:07:37.439399769 +0300
+@@ -49,6 +49,12 @@
+ };
+ 
+ /* see notification.h */
++bool notification_has_countdown(const struct notification *n)
++{
++        return settings.countdown_bar_height > 0 && n->countdown_bar
++                && n->timeout > 0 && !(n->progress >= 0 && settings.progress_bar);
++}
++
+ void notification_print(const struct notification *n)
+ {
+         //TODO: use logging info for this
+@@ -454,6 +460,7 @@
+ 
+         n->transient = false;
+         n->progress = -1;
++        n->countdown_bar = true;
+         n->word_wrap = true;
+         n->ellipsize = PANGO_ELLIPSIZE_MIDDLE;
+         n->alignment = PANGO_ALIGN_LEFT;
+diff -ruN a/src/notification.h b/src/notification.h
+--- a/src/notification.h	2025-03-05 13:31:42.000000000 +0300
++++ b/src/notification.h	2026-12-17 17:07:37.439469054 +0300
+@@ -95,6 +95,7 @@
+         /* Hints */
+         bool transient;     /**< timeout albeit user is idle */
+         int progress;       /**< percentage (-1: undefined) */
++        int countdown_bar;  /**< draw the timeout countdown bar (rule: countdown_bar) */
+         int history_ignore; /**< push to history or free directly */
+         int skip_display;   /**< insert notification into history, skipping initial waiting and display */
+ 
+@@ -273,5 +274,11 @@
+ 
+ void notification_keep_original(struct notification *n);
+ 
++/**
++ * Whether the countdown bar (time left until the timeout) is drawn for \p n.
++ * Notifications with a progress bar keep only their progress bar.
++ */
++bool notification_has_countdown(const struct notification *n);
++
+ #endif
+ /* vim: set ft=c tabstop=8 shiftwidth=8 expandtab textwidth=0: */
+diff -ruN a/src/queues.c b/src/queues.c
+--- a/src/queues.c	2025-03-05 13:31:42.000000000 +0300
++++ b/src/queues.c	2026-12-17 17:07:37.440495148 +0300
+@@ -579,11 +579,15 @@
+                 gint64 timeout_ts = n->start + n->timeout;
+ 
+                 if (n->timeout > 0 && n->locked == 0) {
+-                        if (timeout_ts > time)
++                        if (timeout_ts > time) {
+                                 wakeup_time = MIN(wakeup_time, timeout_ts);
+-                        else
++                                // the countdown bar moves 20 times a second
++                                if (notification_has_countdown(n))
++                                        wakeup_time = MIN(wakeup_time, time + 50000);
++                        } else {
+                                 // while we're processing or while locked, the notification already timed out
+                                 return time;
++                        }
+                 }
+ 
+                 if (settings.show_age_threshold >= 0) {
+diff -ruN a/src/rules.c b/src/rules.c
+--- a/src/rules.c	2025-03-05 13:31:42.000000000 +0300
++++ b/src/rules.c	2026-12-17 17:07:37.439605850 +0300
+@@ -51,6 +51,7 @@
+         RULE_APPLY(markup, MARKUP_NULL);
+         RULE_APPLY(icon_position, -1);
+         RULE_APPLY(override_pause_level, -1);
++        RULE_APPLY(countdown_bar, -1);
+ 
+         if (COLOR_VALID(r->fg)) {
+                 if (save && !COLOR_VALID(n->original->fg)) n->original->fg = n->colors.fg;
+diff -ruN a/src/rules.h b/src/rules.h
+--- a/src/rules.h	2025-03-05 13:31:42.000000000 +0300
++++ b/src/rules.h	2026-12-17 17:07:37.439654323 +0300
+@@ -58,6 +58,7 @@
+         enum behavior_fullscreen fullscreen;
+         bool enabled;
+         int progress_bar_alignment;
++        gint countdown_bar;
+         char *set_stack_tag; // this has to be the last modifying rule
+ };
+ 
+diff -ruN a/src/settings_data.h b/src/settings_data.h
+--- a/src/settings_data.h	2025-03-05 13:31:42.000000000 +0300
++++ b/src/settings_data.h	2026-12-17 17:07:37.439746577 +0300
+@@ -169,7 +169,8 @@
+         .min_icon_size   = -1,
+         .max_icon_size   = -1,
+         .fullscreen      = FS_NULL,
+-        .override_pause_level = -1
++        .override_pause_level = -1,
++        .countdown_bar   = -1
+ };
+ 
+ 
+@@ -696,6 +697,17 @@
+                 .rule_offset = offsetof(struct rule, history_ignore),
+         },
+         {
++                .name = "countdown_bar",
++                .section = "*",
++                .description = "Whether the timeout countdown bar is drawn for this notification (needs countdown_bar_height > 0).",
++                .type = TYPE_CUSTOM,
++                .default_value = "*",
++                .value = NULL,
++                .parser = string_parse_enum,
++                .parser_data = boolean_enum_data,
++                .rule_offset = offsetof(struct rule, countdown_bar),
++        },
++        {
+                 .name = "word_wrap",
+                 .section = "*",
+                 .description = "Wrap long lines of text",
+@@ -1160,6 +1172,16 @@
+                 .parser = NULL,
+                 .parser_data = NULL,
+         },
++        {
++                .name = "countdown_bar_height",
++                .section = "global",
++                .description = "Height of the bar along the bottom edge that fills up until the notification times out (0 = off)",
++                .type = TYPE_INT,
++                .default_value = "0",
++                .value = &settings.countdown_bar_height,
++                .parser = NULL,
++                .parser_data = NULL,
++        },
+         {
+                 .name = "icon_corner_radius",
+                 .section = "global",
+diff -ruN a/src/settings.h b/src/settings.h
+--- a/src/settings.h	2025-03-05 13:31:42.000000000 +0300
++++ b/src/settings.h	2026-12-17 17:07:37.439828702 +0300
+@@ -165,6 +165,7 @@
+         int progress_bar_max_width;
+         int progress_bar_frame_width;
+         int progress_bar_corner_radius;
++        int countdown_bar_height;
+         int icon_corner_radius;
+         enum corner_pos corners;
+         enum corner_pos icon_corners;
+diff -ruN a/src/x11/x.c b/src/x11/x.c
+--- a/src/x11/x.c	2025-03-05 13:31:42.000000000 +0300
++++ b/src/x11/x.c	2026-12-17 17:07:37.441018445 +0300
+@@ -366,6 +366,10 @@
+                                 }
+                                 break;
+                         }
++                        /* The name of the root window is the status text of dwm, which
++                         * changes every second. It says nothing about the focus. */
++                        if (ev.xproperty.atom == XA_WM_NAME)
++                                break;
+                         /* Explicitly fallthrough. Other PropertyNotify events, e.g. catching
+                          * _NET_WM get handled in the Focus(In|Out) section */
+                         /* fall through */
+diff -ruN a/test/queues.c b/test/queues.c
+--- a/test/queues.c	2025-03-05 13:31:42.000000000 +0300
++++ b/test/queues.c	2026-12-17 17:07:37.441656033 +0300
+@@ -598,6 +598,32 @@
+         PASS();
+ }
+ 
++TEST test_datachange_countdown(void)
++{
++        const int height = settings.countdown_bar_height;
++        struct notification *n;
++        queues_init();
++
++        n = test_notification("n1", 15);
++        queues_notification_insert(n);
++        queues_update(STATUS_NORMAL, 0);
++        n->start = 0;
++
++        settings.countdown_bar_height = 0;
++        ASSERT_EQm("Without a countdown bar nothing changes before the timeout.",
++               n->timeout, queues_get_next_datachange(0));
++
++        settings.countdown_bar_height = 3;
++        ASSERT_EQm("The countdown bar moves 20 times a second.",
++               50000, queues_get_next_datachange(0));
++        ASSERT_EQm("The notification already timed out.",
++               n->timeout, queues_get_next_datachange(n->timeout));
++
++        settings.countdown_bar_height = height;
++        queues_teardown();
++        PASS();
++}
++
+ TEST test_queue_stacking(void)
+ {
+         settings.stack_duplicates = true;
+@@ -1133,6 +1159,7 @@
+         RUN_TEST(test_datachange_agethreshold_at_second);
+         RUN_TEST(test_datachange_queues);
+         RUN_TEST(test_datachange_ttl);
++        RUN_TEST(test_datachange_countdown);
+         RUN_TEST(test_queue_history_clear);
+         RUN_TEST(test_queue_history_overfull);
+         RUN_TEST(test_queue_history_pushall);

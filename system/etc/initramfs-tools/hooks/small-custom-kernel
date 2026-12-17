@@ -1,0 +1,24 @@
+#!/bin/sh
+# Keep the initramfs of the self-built kernel small (about 14 MB, not 108).
+#
+# MODULES=dep (see initramfs.conf) has already copied the drivers for the disk,
+# the root file system and the keyboard. The package hooks then ask for more:
+# network cards and three graphics drivers with their firmware (live-boot),
+# RAID and LVM. This laptop needs none of them to mount the root, and udev loads
+# the graphics driver from the disk right after that. Hooks in /etc run last, so
+# emptying the list here drops those requests before they are copied.
+# Debian's kernel is left alone. If the list is ever missing, nothing is dropped.
+
+PREREQ=""
+case "$1" in
+prereqs) echo "$PREREQ"; exit 0 ;;
+esac
+
+case "$version" in
+*-custom) ;;
+*) exit 0 ;;
+esac
+
+if [ -f "$__MODULES_TO_ADD" ]; then
+	: > "$__MODULES_TO_ADD"
+fi

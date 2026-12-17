@@ -1,0 +1,50 @@
+# dwm for this desktop
+
+Source of `/usr/local/bin/dwm` since 2026-12-17. It is dwm 6.8 with a system tray and
+status panels. Before that day the installed binary had no source and was changed byte by byte.
+
+| File | What is in it |
+|---|---|
+| config.h | colours, fonts, sizes, tags, layouts, keys and mouse buttons. Most changes need only this file |
+| panels.h | CPU, RAM, battery, date and time panels: drawing, icons, colour by load |
+| systray.h | system tray: place, order, showing and hiding of icons |
+| recover.h | keeps tags, order, floating places and views on the X server (_DWM_RECOVER), so a dwm started after a crash restores them |
+| dwm.c | the window manager. Differs from upstream in drawbar, the calls to the two files above, `autostart`, and a few fixes from upstream's git |
+| drw.c, drw.h, util.c, util.h | unchanged from dwm 6.8 |
+| build.sh | `./build.sh` builds, `./build.sh install` also installs (next login) and keeps the old binary as `previous` |
+| compare.py | runs two builds in hidden displays and compares the screens pixel by pixel |
+
+Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libxrender-dev, libfontconfig-dev (all installed).
+
+## Changing something
+
+1. Edit config.h (or panels.h) and run `./build.sh`.
+2. Compare with the installed one; only what you meant to change may differ:
+
+       for p in windows tray monitors; do ./compare.py /usr/local/bin/dwm ./dwm -p $p -o /tmp/dwm-$p & done; wait
+
+3. `./build.sh install`, then log out and in. Never restart a running dwm: the session ends with it.
+
+## Things other programs rely on
+
+- The bar window has the class ("dwm", "dwm"); notif-center and quick-settings look for it.
+- A tray icon that docks with `0x51534231` in `data.l[3]` is placed first (quick-tray); all others are added on the right.
+- The status text is the root window's name, with `|` between panels (slstatus, see panels.h). `DND` comes from dwm-dnd.
+- When dwm ends it must not destroy the tray window, or the programs with an icon end with X errors.
+- /etc/dwm/autostart.sh runs once at start.
+- A left click on a status panel runs `bar-panel NAME X` (`panelcmd` in config.h): the first word of the panel's
+  text in small letters and the middle of the panel on the screen. A new panel needs a line in VIEWS of bar-panel.
+- The mouse wheel on the title or the panels runs `dwm-volume wheel-up` or `wheel-down`.
+
+## Compared with the binary before 2026-12-17
+
+Same look: in 157 compared screens the only differences are the fixes below. Same keys, except the last point.
+
+- The first layout label after login was "TILE"; it is "tile" now, like after every change.
+- The tray is laid out only when an icon or the bar changes. It was done at every status text, which woke
+  each program with an icon 2 to 3 times a second.
+- An icon that asks to be hidden is hidden. An icon that docks again is not counted twice.
+- Programs get the real XEMBED message (upstream sends it under a wrong name).
+- The tray moves to another monitor at once, not with the next status text.
+- Alt+7, 8 and 9 are free for other programs. They belonged to tags that do not exist: Alt+7 went back to the
+  previous tag like Alt+Tab, the Shift and Ctrl forms did nothing.

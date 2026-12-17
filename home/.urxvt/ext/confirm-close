@@ -1,0 +1,242 @@
+#! perl
+# confirm-close: ask before closing a window that still runs a program.
+#
+# dwm's kill-client (Alt+Q) sends WM_DELETE_WINDOW. When only the shell is in
+# the foreground the window closes at once; otherwise a full-window dialog asks
+# first. Ported 2026-12-14 from the kitty confirm_close kitten:
+#   Left/Right/Tab/h/l and mouse hover move the selection, the selected button
+#   is filled cobalt, Enter confirms, y/n choose directly, Esc cancels and a
+#   click chooses.
+# Loaded through URxvt.perl-ext-common in ~/.Xresources.
+
+use strict;
+use warnings;
+use POSIX ();
+
+# 256-colour palette indices (renditions use index + 2), see ~/.Xresources.
+my %C = (
+   bg     => 16,   # #0a0c0f
+   text   => 15,   # #dcdfe2 message
+   dim    => 7,    # #a9bbc5 unselected label
+   hint   => 8,    # #5c6670 key hint
+   frame  => 237,  # #3a3a3a unselected border
+   accent => 75,   # #6fafef selected border (kitty: #6baaee)
+   fill   => 25,   # #0d5ea2 selected fill   (kitty: #3760a3)
+   white  => 15,
+   y      => 2,    # #8ac5a5
+   n      => 1,    # #e5646e
+);
+my @CHOICES = (['y', 'Yes'], ['n', 'No']);
+
+sub rs {
+   my ($fg, $bg, @flags) = @_;
+   my $r = urxvt::SET_COLOR (urxvt::DEFAULT_RSTYLE(), $fg + 2, $bg + 2);
+   $r |= $_ for @flags;
+   $r
+}
+
+sub on_child_start {
+   my ($self, $pid) = @_;
+   $self->{shell} = $pid;
+   ()
+}
+
+# Command line of the foreground job, or undef when the shell itself is idle.
+sub running {
+   my ($self) = @_;
+   my $pgrp = POSIX::tcgetpgrp ($self->{term}->pty_fd);
+   return undef if !defined $pgrp || $pgrp <= 0 || !$self->{shell} || $pgrp == $self->{shell};
+   my $cmd = '';
+   if (open my $fh, '<', "/proc/$pgrp/cmdline") {
+      local $/;
+      $cmd = <$fh> // '';
+      close $fh;
+   }
+   $cmd =~ s/\0+\z//;
+   $cmd =~ s/\0/ /g;
+   $cmd = "process $pgrp" if $cmd eq '';
+   $cmd
+}
+
+sub on_wm_delete_window {
+   my ($self) = @_;
+   return 1 if $self->{ov};                 # dialog already open
+   my $prog = $self->running;
+   return () unless defined $prog;          # idle shell: close normally
+   $self->{prog} = $prog;
+   $self->{idx}  = 0;                        # default: Yes (as in kitty)
+   $self->draw;
+   1
+}
+
+sub close_dialog {
+   my ($self) = @_;
+   delete $self->{ov};
+   delete $self->{boxes};
+   $self->{term}->want_refresh;
+}
+
+sub finish {
+   my ($self, $letter) = @_;
+   if ($letter eq 'y') {
+      $self->{term}->destroy;
+   } else {
+      $self->close_dialog;
+   }
+}
+
+sub cut {
+   my ($term, $s, $w) = @_;
+   return $s if $term->strwidth ($s) <= $w;
+   while (length $s && $term->strwidth ("$s…") > $w) { chop $s }
+   "$s…"
+}
+
+sub draw {
+   my ($self) = @_;
+   my $term = $self->{term};
+   my ($cols, $rows) = ($term->ncol, $term->nrow);
+
+   if (!$self->{ov} || $self->{ov_size} ne "$cols x $rows") {
+      $self->{ov} = $term->overlay (0, 0, $cols, $rows, rs ($C{text}, $C{bg}), 0);
+      $self->{ov_size} = "$cols x $rows";
+   }
+   my $ov = $self->{ov};
+   my $blank = rs ($C{text}, $C{bg});
+   $ov->set (0, $_, ' ' x $cols, [($blank) x $cols]) for 0 .. $rows - 1;
+
+   my $put = sub {
+      my ($x, $y, @parts) = @_;         # parts: [text, rend]
+      return if $y < 0 || $y >= $rows;
+      my ($text, @rend) = ('');
+      for (@parts) {
+         my ($t, $r) = @$_;
+         $text .= $t;
+         push @rend, ($r) x length $t;
+      }
+      my $room = $cols - $x;
+      return if $room <= 0;
+      if (length $text > $room) {
+         $text = substr $text, 0, $room;
+         splice @rend, $room;
+      }
+      $ov->set ($x, $y, $term->special_encode ($text), \@rend);
+   };
+
+   my $wrap = $cols - 4 < 10 ? 10 : $cols - 4;
+   my @lines = map { cut ($term, $_, $wrap) }
+      ('Are you sure you want to close this window?', "It is running: $self->{prog}");
+
+   my @bw = map { length ($_->[1]) + 4 } @CHOICES;
+   my $gap = 3;
+   my $total = $bw[0] + $bw[1] + $gap;
+   my ($gap_rows, $hint_rows) = (1, 2);
+   $hint_rows = 0 if @lines + $gap_rows + 3 + $hint_rows > $rows;
+   $gap_rows  = 0 if @lines + $gap_rows + 3 > $rows;
+   splice @lines, ($rows - 3 > 0 ? $rows - 3 : 0) if @lines + 3 > $rows;
+   my $block = @lines + $gap_rows + 3 + $hint_rows;
+   my $top = int (($rows - $block) / 2);
+   $top = 0 if $top < 0;
+
+   for my $i (0 .. $#lines) {
+      my $l = $lines[$i];
+      $put->(int (($cols - $term->strwidth ($l)) / 2), $top + $i, [$l, rs ($C{text}, $C{bg}, urxvt::RS_Bold())]);
+   }
+
+   my $y = $top + @lines + $gap_rows;
+   my $x = int (($cols - $total) / 2);
+   $x = 0 if $x < 0;
+   $self->{boxes} = [];
+   for my $i (0 .. $#CHOICES) {
+      my ($letter, $label) = @{ $CHOICES[$i] };
+      my $sel   = $i == $self->{idx};
+      my $inner = $bw[$i] - 2;
+      my $border = $sel ? rs ($C{accent}, $C{bg}, urxvt::RS_Bold()) : rs ($C{frame}, $C{bg});
+      my $padl = int (($inner - length ($label) - 2) / 2);
+      my $padr = $inner - length ($label) - 2 - $padl;
+      my @body;
+      if ($sel) {
+         my $f = rs ($C{white}, $C{fill}, urxvt::RS_Bold());
+         @body = ([' ' x ($padl + 1), $f],
+                  [substr ($label, 0, 1), rs ($C{white}, $C{fill}, urxvt::RS_Bold(), urxvt::RS_Uline())],
+                  [substr ($label, 1) . ' ' x ($padr + 1), $f]);
+      } else {
+         my $d = rs ($C{dim}, $C{bg});
+         @body = ([' ' x ($padl + 1), $d],
+                  [substr ($label, 0, 1), rs ($C{$letter}, $C{bg}, urxvt::RS_Bold())],
+                  [substr ($label, 1) . ' ' x ($padr + 1), $d]);
+      }
+      $put->($x, $y,     ['╭' . ('─' x $inner) . '╮', $border]);
+      $put->($x, $y + 1, ['│', $border], @body, ['│', $border]);
+      $put->($x, $y + 2, ['╰' . ('─' x $inner) . '╯', $border]);
+      push @{ $self->{boxes} }, [$x, $x + $bw[$i] - 1, $y, $y + 2, $i];
+      $x += $bw[$i] + $gap;
+   }
+
+   if ($hint_rows) {
+      my $hint = '←/→ select   Enter confirm   Y/N   Esc cancel';
+      $hint = '←/→  Enter  Esc' if $term->strwidth ($hint) > $cols;
+      $put->(int (($cols - $term->strwidth ($hint)) / 2), $y + 4, [$hint, rs ($C{hint}, $C{bg})]);
+   }
+   $term->want_refresh;
+}
+
+sub on_key_press {
+   my ($self, $event, $keysym, $octets) = @_;
+   return () unless $self->{ov};
+   my $k = lc ($octets // '');
+   if    ($keysym == 0xff51 || $keysym == 0xff53 || $keysym == 0xff09 || $keysym == 0xfe20
+          || $k eq 'h' || $k eq 'l') {           # Left Right Tab Shift-Tab h l
+      $self->{idx} = 1 - $self->{idx};
+      $self->draw;
+   }
+   elsif ($keysym == 0xff0d || $keysym == 0xff8d) { # Return, KP_Enter
+      $self->finish ($CHOICES[$self->{idx}][0]);
+   }
+   elsif ($keysym == 0xff1b) {                    # Escape
+      $self->finish ('n');
+   }
+   elsif ($k eq 'y' || $k eq 'n') {
+      $self->finish ($k);
+   }
+   1                                              # swallow every key while open
+}
+
+sub on_key_release { $_[0]{ov} ? 1 : () }
+
+sub box_at {
+   my ($self, $event) = @_;
+   for (@{ $self->{boxes} || [] }) {
+      my ($x0, $x1, $y0, $y1, $i) = @$_;
+      return $i if $event->{col} >= $x0 && $event->{col} <= $x1
+                && $event->{row} >= $y0 && $event->{row} <= $y1;
+   }
+   undef
+}
+
+sub on_motion_notify {
+   my ($self, $event) = @_;
+   return () unless $self->{ov};
+   my $i = $self->box_at ($event);
+   if (defined $i && $i != $self->{idx}) {
+      $self->{idx} = $i;
+      $self->draw;
+   }
+   1
+}
+
+sub on_button_press {
+   my ($self, $event) = @_;
+   return () unless $self->{ov};
+   my $i = $self->box_at ($event);
+   $self->finish ($CHOICES[$i][0]) if defined $i && $event->{button} == 1;
+   1
+}
+
+sub on_button_release { $_[0]{ov} ? 1 : () }
+
+sub on_size_change {
+   my ($self) = @_;
+   $self->draw if $self->{ov};
+   ()
+}

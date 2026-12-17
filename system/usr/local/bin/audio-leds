@@ -1,0 +1,121 @@
+#!/usr/bin/python3
+"""Keep the two mute indicators in sync with PulseAudio's default devices."""
+from pathlib import Path
+from contextlib import contextmanager
+import fcntl, os, select, signal, subprocess, sys, time
+
+os.environ['LC_ALL']='C'
+PACTL='/usr/bin/pactl'
+LEDS={'sink':Path('/sys/class/leds/platform::mute/brightness'),
+      'source':Path('/sys/class/leds/platform::micmute/brightness')}
+# Audio events remain immediate. In between, only the LED files are read, in
+# case something else changed a LED; no program is started for that.
+FALLBACK_INTERVAL=60.0
+RETRY_INTERVAL=2.0
+MAX_RETRY_INTERVAL=30.0  # failed syncs and audio restarts back off up to this
+running=True
+def stop(*_):
+    global running
+    running=False
+
+@contextmanager
+def wakeup_pipe():
+    # A signal wakes select immediately without a one-second polling timer.
+    reader,writer=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC)
+    previous=None
+    try:
+        previous=signal.set_wakeup_fd(writer)
+        yield reader
+    finally:
+        if previous is not None: signal.set_wakeup_fd(previous)
+        os.close(reader)
+        os.close(writer)
+
+wanted={}
+def verify():
+    """The LEDs still show what the last sync() set."""
+    try: return len(wanted)==len(LEDS) and all(
+        LEDS[kind].read_text().strip()==value for kind,value in wanted.items())
+    except OSError: return False
+
+problems={}
+def report(kind,problem):
+    # Say when something starts to fail and when it works again, not every retry.
+    if problems.get(kind)!=problem:
+        print('audio-leds:',kind+':',problem or 'works again',file=sys.stderr,flush=True)
+        problems[kind]=problem
+
+def sync():
+    ok=True
+    for kind,path in LEDS.items():
+        try:
+            p=subprocess.run([PACTL,'get-'+kind+'-mute','@DEFAULT_'+kind.upper()+'@'],
+                capture_output=True,text=True,timeout=2)
+            state=p.stdout.strip()
+            if p.returncode or state not in ('Mute: yes','Mute: no'):
+                ok=False
+                report(kind,p.stderr.strip() or 'unexpected answer: '+state)
+                continue
+            desired=wanted[kind]='1' if state=='Mute: yes' else '0'
+            if path.read_text().strip()!=desired:
+                path.write_text(desired+'\n')
+            if kind in problems: report(kind,None)
+        except (OSError,subprocess.TimeoutExpired) as error:
+            ok=False
+            report(kind,str(error))
+    return ok
+
+def main():
+    if len(sys.argv)>1 and sys.argv[1]=='--once':
+        return 0 if sync() else 1
+    runtime=os.environ.get('XDG_RUNTIME_DIR')
+    if not runtime:
+        print('audio-leds: XDG_RUNTIME_DIR is unavailable',file=sys.stderr)
+        return 1
+    with open(Path(runtime)/'audio-leds.lock','w') as lock, wakeup_pipe() as wakeup:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: return 0
+        for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):
+            signal.signal(sig,stop)
+        restart=1.0
+        while running:
+            started=time.monotonic()
+            subscriber=subprocess.Popen([PACTL,'subscribe'],stdout=subprocess.PIPE)
+            pending=b''
+            retry=RETRY_INTERVAL
+            try:
+                synced=sync()
+                next_sync=time.monotonic()+(FALLBACK_INTERVAL if synced else retry)
+                retry=RETRY_INTERVAL if synced else min(retry*2,MAX_RETRY_INTERVAL)
+                while running and subscriber.poll() is None:
+                    ready=select.select([subscriber.stdout,wakeup],[],[],
+                        max(0,next_sync-time.monotonic()))[0]
+                    if wakeup in ready: os.read(wakeup,8192)
+                    if not running: break
+                    dirty=False
+                    if subscriber.stdout in ready:
+                        data=os.read(subscriber.stdout.fileno(),8192)
+                        if not data: break
+                        pending+=data
+                        lines=pending.split(b'\n');pending=lines.pop()
+                        dirty=any(any(b' on '+kind+b' ' in line for kind in (b'sink',b'source',b'server',b'card')) for line in lines)
+                    now=time.monotonic()
+                    if dirty or now>=next_sync:
+                        # Retain recovery if udev recreates a LED without an audio event.
+                        synced=(synced and not dirty and verify()) or sync()
+                        next_sync=time.monotonic()+(FALLBACK_INTERVAL if synced else retry)
+                        retry=RETRY_INTERVAL if synced else min(retry*2,MAX_RETRY_INTERVAL)
+            finally:
+                if subscriber.poll() is None:
+                    subscriber.terminate()
+                try: subscriber.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    subscriber.kill();subscriber.wait()
+                subscriber.stdout.close()
+            # A subscriber that dies at once (no audio server) is retried less and less often.
+            restart=1.0 if time.monotonic()-started>MAX_RETRY_INTERVAL else min(restart*2,MAX_RETRY_INTERVAL)
+            if running: time.sleep(restart)
+    return 0
+
+if __name__=='__main__':
+    raise SystemExit(main())

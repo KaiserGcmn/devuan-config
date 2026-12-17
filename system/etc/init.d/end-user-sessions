@@ -1,0 +1,48 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          end-user-sessions
+# Required-Start:
+# Required-Stop:
+# Default-Start:
+# Default-Stop:      0 6
+# Should-Stop:       greetd
+# Short-Description: End the X session before greetd stops
+# Description:       On SIGTERM greetd only signals the session command
+#                    (startx, which keeps waiting for xinit) and exits. Its
+#                    session worker dies with it, so elogind drops the login
+#                    session while Xorg still runs: Xorg loses its devices,
+#                    hangs in a VT switch and outlives sendsigs (10 s wait,
+#                    "Killing all remaining processes...failed"). Stopping
+#                    Xorg first, while the session is intact, ends it the
+#                    same way as a normal logout. insserv ignores
+#                    X-Stop-Before, so the order comes from Should-Stop:
+#                    greetd stops only after this script.
+### END INIT INFO
+
+. /lib/lsb/init-functions
+
+case "$1" in
+	start)
+		;;
+	stop)
+		pids=$(pgrep -x Xorg) || exit 0
+		log_daemon_msg "Ending X sessions" "Xorg"
+		kill -TERM $pids
+		# A normal logout takes well under a second; allow 10 s.
+		i=0
+		while pgrep -x Xorg >/dev/null && [ "$i" -lt 20 ]; do
+			sleep 0.5
+			i=$((i + 1))
+		done
+		if pgrep -x Xorg >/dev/null; then
+			log_end_msg 1
+		else
+			log_end_msg 0
+		fi
+		;;
+	*)
+		echo "Usage: $0 {start|stop}" >&2
+		exit 3
+		;;
+esac
+exit 0

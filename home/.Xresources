@@ -1,0 +1,74 @@
+! Standard cursor theme.
+Xcursor.theme: red-and-black
+Xcursor.size: 24
+
+! ---------------------------------------------------------------------------
+! urxvt (rxvt-unicode): the terminal since 2026-12-14 (dwm Alt+Return).
+! ---------------------------------------------------------------------------
+URxvt.termName:           rxvt-unicode-256color
+! JetBrains Mono has no Braille block (fastfetch logo); FreeMono supplies it.
+URxvt.font:               xft:Maple Mono:size=11,xft:JetBrains Mono:size=11,xft:FreeMono:size=11
+URxvt.boldFont:           xft:Maple Mono:bold:size=11,xft:JetBrains Mono:bold:size=11,xft:FreeMono:bold:size=11
+URxvt.italicFont:         xft:Maple Mono:italic:size=11,xft:JetBrains Mono:italic:size=11,xft:FreeMono:italic:size=11
+URxvt.boldItalicFont:     xft:Maple Mono:bold:italic:size=11,xft:JetBrains Mono:bold:italic:size=11,xft:FreeMono:bold:italic:size=11
+URxvt.letterSpace:        0
+URxvt.lineSpace:          0
+URxvt.internalBorder:     10
+URxvt.externalBorder:     0
+URxvt.scrollBar:          false
+URxvt.saveLines:          10000
+URxvt.scrollTtyOutput:    false
+URxvt.scrollWithBuffer:   true
+URxvt.scrollTtyKeypress:  true
+URxvt.cursorBlink:        true
+URxvt.cursorUnderline:    false
+URxvt.pointerBlank:       true
+URxvt.urgentOnBell:       false
+URxvt.visualBell:         false
+URxvt.fading:             0
+! Ctrl+Shift is for copy/paste, not for the ISO 14755 Unicode input mode.
+URxvt.iso14755:           false
+URxvt.iso14755_52:        false
+
+! Extensions: clickable links, copy to CLIPBOARD, Ctrl +/-/0 font size,
+! close confirmation, first output at the top, exact tile size (all in ~/.urxvt/ext).
+URxvt.perl-ext-common:    default,matcher,selection-to-clipboard,font-size,confirm-close,start-at-top,tile-fit
+URxvt.url-launcher:       /usr/bin/xdg-open
+URxvt.matcher.button:     1
+URxvt.matcher.rend.0:     Uline
+URxvt.colorUL:            #6baaee
+URxvt.keysym.Shift-Control-C: eval:selection_to_clipboard
+URxvt.keysym.Shift-Control-V: eval:paste_clipboard
+URxvt.keysym.C-S-plus:    font-size:increase
+URxvt.keysym.C-S-minus:   font-size:decrease
+URxvt.keysym.C-S-BackSpace: font-size:reset
+
+! Colours (rice palette: black, off-white, steel, ice to cobalt blue)
+URxvt.background:         #000000
+URxvt.foreground:         #d1d7dd
+URxvt.cursorColor:        #6baaee
+URxvt.cursorColor2:       #0e1015
+! urxvt recolours its mouse pointer to these two colours (default: foreground and
+! background), which turned the red-and-black cursor theme black and white. They are the
+! two colours of the text cursor in the theme, so it shows unchanged.
+URxvt.pointerColor:       #ff0000
+URxvt.pointerColor2:      #000000
+URxvt.highlightColor:     #1d355a
+URxvt.highlightTextColor: #e2e4e8
+URxvt.borderColor:        #000000
+URxvt.color0:             #0b0c0f
+URxvt.color8:             #5c6670
+URxvt.color1:             #e5646e
+URxvt.color9:             #f2888f
+URxvt.color2:             #8ac5a5
+URxvt.color10:            #b0dcc4
+URxvt.color3:             #e8a33d
+URxvt.color11:            #ffb02e
+URxvt.color4:             #508fec
+URxvt.color12:            #87b6f2
+URxvt.color5:             #9b92c0
+URxvt.color13:            #b4acd6
+URxvt.color6:             #a1cad8
+URxvt.color14:            #c4e0e9
+URxvt.color7:             #a9bbc5
+URxvt.color15:            #dcdfe2

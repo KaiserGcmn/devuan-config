@@ -1,0 +1,36 @@
+#! perl
+# start-at-top: keep the first output of a new window at the top.
+#
+# urxvt starts at 80x24. When dwm then makes the window taller, urxvt adds the
+# new rows above the cursor, so the shell's first output (fastfetch) would start
+# in the middle of the window. While the window is still empty, each resize puts
+# the cursor back to the top left. The hook removes itself once there is text.
+# Loaded through URxvt.perl-ext-common in ~/.Xresources.
+
+use strict;
+use warnings;
+
+sub blank {
+   my ($term) = @_;
+   for my $row ($term->top_row .. $term->nrow - 1) {
+      return 0 if $term->ROW_t ($row) =~ /\S/;
+   }
+   1
+}
+
+sub on_resize_all_windows {
+   my ($self) = @_;
+   my $term = $self->{term};
+   # The screen itself is resized after this hook (its rows are not valid
+   # here yet), so check and fix the cursor just after.
+   $self->{fix} = urxvt::timer->new->after (0)->cb (sub {
+      delete $self->{fix};
+      if (blank ($term)) {
+         my ($row) = $term->screen_cur;
+         $term->cmd_parse ("\e[H") if $row > 0;
+      } else {
+         $self->disable ('resize_all_windows');
+      }
+   });
+   ()
+}

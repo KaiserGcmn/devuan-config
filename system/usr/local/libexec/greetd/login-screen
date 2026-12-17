@@ -1,0 +1,78 @@
+#!/bin/sh
+# greetd greeter: the GTK login screen in cage, tuigreet if it cannot start.
+set -u
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=en_US:en
+# greetd starts the greeter again when the X session ends. At shutdown or
+# reboot that is end-user-sessions stopping Xorg just before greetd stops:
+# do not take over the screen then, wait until greetd ends the greeter.
+case "$(runlevel)" in
+    *' 0'|*' 6') exec sleep infinity ;;
+esac
+# Use the same keyboard map as the console (Turkish on this machine).
+if [ -r /etc/default/keyboard ]; then
+    . /etc/default/keyboard
+    export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-tr}"
+    export XKB_DEFAULT_MODEL="${XKBMODEL:-pc105}"
+    export XKB_DEFAULT_VARIANT="${XKBVARIANT:-}"
+    export XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
+fi
+runtime=
+cleanup() {
+    if [ -n "$runtime" ]; then
+        rm -rf -- "$runtime"
+        runtime=
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+notice() {
+    printf '%s\n' "login-screen: $*" >&2
+    logger -t login-screen -p daemon.warning -- "$*" || :
+}
+ui=/usr/local/libexec/greetd/login-ui
+if [ -x /usr/bin/cage ] && [ -x "$ui" ]; then
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
+        runtime=$(mktemp -d /tmp/login-screen.XXXXXXXX) || runtime=
+        if [ -z "$runtime" ]; then
+            notice "Cannot create a private runtime directory; using tuigreet."
+            break
+        fi
+        export XDG_RUNTIME_DIR="$runtime"
+        export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Cage
+        export GDK_BACKEND=wayland GTK_THEME=Adwaita:dark GTK_USE_PORTAL=0
+        # The greeter needs no session bus, accessibility bus or portals.
+        # Without an address GLib autolaunches a session bus through X11,
+        # which starts Xwayland, an accessibility bus and desktop portals.
+        export DBUS_SESSION_BUS_ADDRESS=disabled: NO_AT_BRIDGE=1
+        unset GTK_MODULES GTK_PATH LD_PRELOAD LD_LIBRARY_PATH DISPLAY WAYLAND_DISPLAY
+        # The UI's own messages stay on stderr (fd 3); cage's go to a file.
+        if /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
+            3>&2 2>"$runtime/cage.log"; then
+            status=0
+        else
+            status=$?
+        fi
+        if [ -s "$runtime/cage.log" ]; then
+            cat -- "$runtime/cage.log" >&2
+            logger -t login-screen -p daemon.warning --file "$runtime/cage.log" || :
+        fi
+        cleanup
+        if [ "$status" -eq 0 ]; then
+            exit 0
+        fi
+        notice "Attempt $attempt/3 exited with status $status."
+        if [ "$attempt" -lt 3 ]; then
+            sleep 1
+        fi
+        attempt=$((attempt + 1))
+    done
+    unset XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP GDK_BACKEND GTK_THEME GTK_USE_PORTAL \
+        DBUS_SESSION_BUS_ADDRESS NO_AT_BRIDGE
+    notice "The graphical login screen did not start; using tuigreet."
+else
+    notice "cage or $ui is missing; using tuigreet."
+fi
+exec /usr/local/libexec/greetd/tuigreet-capslock --time --remember --remember-user-session --user-menu --asterisks --xsessions /usr/share/xsessions --xsession-wrapper /usr/local/libexec/greetd/start-x --cmd '/usr/local/libexec/greetd/start-x /usr/local/bin/dwm-session' --theme 'border=gray;title=white;text=white;greet=gray;prompt=white;input=white;time=white;action=white;button=white;container=black' --width 70 --container-padding 1 --prompt-padding 1 --time-format '%d.%m.%Y / %H:%M'

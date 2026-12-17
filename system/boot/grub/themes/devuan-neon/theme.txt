@@ -1,0 +1,28 @@
+# Devuan Neon: solid black, no wallpaper; steel text, grey selection with a white edge.
+title-text: ""
+desktop-color: "#000000"
+terminal-font: "Unifont Regular 16"
++ boot_menu {
+  left = 8%
+  top = 34%
+  width = 84%
+  height = 25%
+  item_font = "Maple Mono Bold 28"
+  item_color = "#A9BBC5"
+  selected_item_color = "#E2E4E8"
+  item_height = 48
+  item_padding = 12
+  item_spacing = 8
+  menu_pixmap_style = "panel_*.png"
+  selected_item_pixmap_style = "select_*.png"
+}
++ label {
+  top = 64%
+  left = 8%
+  width = 84%
+  align = "left"
+  id = "__timeout__"
+  text = "Booting in %d seconds"
+  color = "#6F7E87"
+  font = "Maple Mono Bold 28"
+}

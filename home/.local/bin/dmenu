@@ -1,0 +1,5 @@
+#!/bin/sh
+# dmenu without case sensitivity: "voice" also finds VoiceCloner.
+# ~/.local/bin comes first in PATH (dwm's too), so dmenu_run and every other
+# menu end up here; the real dmenu is /usr/local/bin/dmenu.
+exec /usr/local/bin/dmenu -i "$@"

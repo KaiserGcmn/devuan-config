@@ -1,0 +1,57 @@
+#!/bin/sh
+# PulseAudio and pipewire-pulse use the same pactl interface.
+set -eu
+export LC_ALL=C
+umask 077
+exec 9>"${XDG_RUNTIME_DIR:-$HOME/.cache}/dwm-volume.lock"
+case "${1:-show}" in
+ up|down|mute|mic-mute|show) action=${1:-show}; flock -w 2 9;;
+ # One step at a time: a touchpad sends dozens of wheel steps in a second. Steps that
+ # come while one is being set are skipped, so the volume does not run on afterwards.
+ wheel-up|wheel-down) action=${1#wheel-}; flock -n 9 || exit 0;;
+ *) exit 2;;
+esac
+sink=@DEFAULT_SINK@
+case "$action" in
+ up) current=$(pactl get-sink-volume "$sink" | awk '/Volume:/ {gsub(/%/, "", $5); print $5; exit}')
+     # Steps up to 100 %; a level already above it (set in pavucontrol) is kept, not cut.
+     if [ "$current" -lt 100 ]; then
+         level=$((current + 5)); [ "$level" -le 100 ] || level=100
+     else
+         level=$current
+     fi
+     pactl set-sink-volume "$sink" "$level%"; pactl set-sink-mute "$sink" 0;;
+ down) pactl set-sink-volume "$sink" -5%;;
+ mute) pactl set-sink-mute "$sink" toggle;;
+ mic-mute)
+     pactl set-source-mute @DEFAULT_SOURCE@ toggle
+     state=$(pactl get-source-mute @DEFAULT_SOURCE@)
+     case "$state" in *yes) label='Microphone muted';; *) label='Microphone unmuted';; esac
+     dunstify -a dwm-volume -u low -t 1500 -h string:x-dunst-stack-tag:dwm-microphone "$label"
+     exit 0;;
+esac
+level=$(pactl get-sink-volume "$sink" | awk '/Volume:/ {gsub(/%/, "", $5); print $5; exit}')
+state=$(pactl get-sink-mute "$sink")
+label="Volume: $level%"; icon=audio-volume-high
+case "$state" in *yes) label='Volume muted'; level=0; icon=audio-volume-muted;; esac
+
+# Give audible feedback only for speaker level keys, after the level changed.
+# It starts before the on-screen notification, which is slower to send.
+# A separate nonblocking lock skips overlapping previews during key repeat.
+case "$action" in
+ up|down)
+     feedback_sound="${DWM_VOLUME_SOUND:-$HOME/customsounds/Soundleveltest.mp3}"
+     if [ "$level" -gt 0 ] && [ -r "$feedback_sound" ] && command -v dwm-sound >/dev/null 2>&1; then
+         (
+             # Do not let playback hold the volume/notification control lock.
+             exec 9>&-
+             flock -n 8 || exit 0
+             # dwm-sound stays alive for the length of the sound, so the lock
+             # above covers the whole playback.
+             exec dwm-sound --client Volume -- "$feedback_sound"
+         ) 8>"${XDG_RUNTIME_DIR:-$HOME/.cache}/dwm-volume-feedback.lock" \
+             </dev/null >/dev/null 2>&1 &
+     fi
+     ;;
+esac
+dunstify -a dwm-volume -u low -t 1500 -h string:x-dunst-stack-tag:dwm-volume -h "int:value:$level" -i "$icon" "$label"

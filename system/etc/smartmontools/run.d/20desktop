@@ -1,0 +1,34 @@
+#!/bin/sh
+# Shows smartd's disk warnings on the desktop: there is no mail program here, so the
+# mail it sends to root reaches nobody. smartd-runner calls this with SMARTD_* set.
+#
+# The warning is also kept in /var/lib/disk-warning/warning. update-watch shows it after
+# the next login and then once a day, until that file is removed.
+# Test: smartd -q onecheck with a configuration that has "-M test".
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+dir=/var/lib/disk-warning
+
+if [ "${SMARTD_FAILTYPE:-}" = EmailTest ]; then
+	urgency=normal
+	title='Disk warning test'
+	text='Disk warnings reach the desktop. Nothing is wrong.'
+else
+	urgency=critical
+	title='Disk problem'
+	message=$(printf '%s' "${SMARTD_MESSAGE:-smartd gave no details}" | tr -s '\n\t' '  ')
+	mkdir -p "$dir"
+	printf '%s  %s\n' "$(date '+%F %H:%M')" "$message" >> "$dir/warning"
+	text="$(printf '%s' "$message" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+Back up your files now. Details: sudo smartctl -a ${SMARTD_DEVICE:-/dev/nvme0}"
+fi
+
+# dunst carries the address of the user's session bus.
+if ! dunst=$(pgrep -x -o dunst); then
+	echo "nobody is logged in: the warning is shown after the next login"
+	exit 0
+fi
+user=$(stat -c %U "/proc/$dunst")
+bus=$(tr '\0' '\n' < "/proc/$dunst/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS="$bus" \
+	notify-send -u "$urgency" -a disk-warning -i drive-harddisk "$title" "$text"

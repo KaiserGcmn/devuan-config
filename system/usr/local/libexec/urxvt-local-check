@@ -1,0 +1,45 @@
+#!/bin/sh
+# Warn when rxvt-unicode is no longer the local build.
+#
+# The local package (version ending in .local<N>) adds SGR 2 faint text and
+# keeps the screen anchored at the top on resize; patches and build.sh are in
+# KIT. A Debian update of rxvt-unicode (a security fix, possibly installed by
+# unattended-upgrades) sorts above it and silently replaces it.
+#
+# Runs from apt after every dpkg run (DPkg::Post-Invoke in
+# /etc/apt/apt.conf.d/80urxvt-local-check, as root): prints the warning,
+# logs it and shows it in every running desktop session. Runs from
+# /etc/dwm/autostart.sh at login (as the user): shows it as a notification.
+# Exits 0 even when it warns, so a warning never fails an apt run.
+KIT=/home/USER/.local/src/desktop-patches/urxvt
+
+state=$(dpkg-query -W -f='${Status}|${Version}' rxvt-unicode 2>/dev/null) || exit 0
+case $state in
+	'install ok installed|'*) version=${state#*|} ;;
+	*) exit 0 ;;                    # not installed: nothing to check
+esac
+case $version in
+	*.local[0-9]*) exit 0 ;;
+esac
+
+title="urxvt local build replaced"
+body="rxvt-unicode $version replaced the local build (faint text, content kept at the top on resize). Rebuild it: sh $KIT/build.sh"
+
+notify() {
+	notify-send -u critical -a urxvt-local-check -i dialog-warning "$title" "$body"
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+	notify
+	exit 0
+fi
+
+echo "W: $body" >&2
+logger -t urxvt-local-check "$body"
+for dunst in $(pgrep -x dunst); do
+	user=$(stat -c %U "/proc/$dunst") || continue
+	env=$(tr '\0' '\n' < "/proc/$dunst/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|DISPLAY)=')
+	runuser -u "$user" -- env $env notify-send -u critical -a urxvt-local-check \
+		-i dialog-warning "$title" "$body"
+done
+exit 0

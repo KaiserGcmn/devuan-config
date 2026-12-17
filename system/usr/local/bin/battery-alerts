@@ -1,0 +1,326 @@
+#!/usr/bin/python3
+"""Notifications for a low battery and for the charger coming and going.
+
+The battery is warned about once at 20 % and again at 10 % (a critical alert
+that stays until it is clicked or the charger is connected). Plugging and
+unplugging the charger shows the charge level and an estimated time; the
+charger sounds themselves stay with usb-sounds, so these notifications are
+silent (see ~/.config/dunst/notification-sound).
+
+The helper sleeps on `udevadm monitor` for power_supply events and re-reads
+the battery once a minute, since the ACPI battery does not announce every
+percent.
+"""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+
+LOW, CRITICAL = 20, 10
+# A level is announced again only after the battery climbs this far above it.
+REARM_MARGIN = 3
+POLL_SECONDS = 60
+# A battery warning that could not be shown is tried again this soon.
+RETRY_SECONDS = 5
+# A charger change must persist this long: a wobbling plug says nothing.
+SETTLE_SECONDS = 1.5
+APP = 'battery-alerts'
+BATTERY_TAG = 'battery-power'
+CHARGER_TAG = 'battery-power-ac'
+ICONS = Path.home() / '.config/dunst/icons'
+
+
+def read_int(path):
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def read_state(root=Path('/sys/class/power_supply')):
+    """Return the system battery and charger state, or None without a battery."""
+    battery = None
+    online = False
+    for path in sorted(root.glob('*')):
+        try:
+            kind = (path / 'type').read_text().strip()
+        except OSError:
+            continue
+        if kind == 'Mains':
+            online = online or read_int(path / 'online') == 1
+        elif kind == 'Battery' and battery is None:
+            # Peripheral batteries (mice, headsets) report scope=Device.
+            try:
+                if (path / 'scope').read_text().strip() == 'Device':
+                    continue
+            except OSError:
+                pass
+            if read_int(path / 'present') == 0:
+                continue
+            battery = path
+    if battery is None:
+        return None
+    percent = read_int(battery / 'capacity')
+    if percent is None:
+        return None
+    try:
+        status = (battery / 'status').read_text().strip()
+    except OSError:
+        status = 'Unknown'
+    return {
+        'percent': max(0, min(100, percent)),
+        'status': status,
+        'online': online,
+        'limit': read_int(battery / 'charge_control_end_threshold'),
+        'now': read_int(battery / 'charge_now') or read_int(battery / 'energy_now'),
+        'full': read_int(battery / 'charge_full') or read_int(battery / 'energy_full'),
+        'rate': read_int(battery / 'current_now') or read_int(battery / 'power_now'),
+    }
+
+
+def minutes_left(state):
+    """Minutes to empty (discharging) or to the charge limit (charging)."""
+    now, full, rate = state['now'], state['full'], state['rate']
+    if not now or not full or not rate or rate < full // 100:
+        return None   # no reading, or too little current for a sane estimate
+    if state['status'] == 'Discharging':
+        return round(now * 60 / rate)
+    if state['status'] == 'Charging':
+        target = full * min(state['limit'] or 100, 100) // 100
+        return round(max(0, target - now) * 60 / rate) if target > now else None
+    return None
+
+
+def duration(minutes):
+    if minutes is None:
+        return None
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} h {minutes:02d} min' if hours else f'{minutes} min'
+
+
+def message(kind, state):
+    """Return (urgency, timeout ms, stack tag, icon, summary, body)."""
+    left = duration(minutes_left(state))
+    # Right after a plug change the battery can still report the old status;
+    # an estimate in the wrong direction is worse than none.
+    if kind == 'charge' and state['status'] != 'Charging':
+        left = None
+    if kind != 'charge' and state['status'] != 'Discharging':
+        left = None
+    if kind == 'charge':
+        limit = state['limit']
+        holding = limit and limit < 100 and (
+            state['percent'] >= limit or state['status'] in ('Not charging', 'Full'))
+        if holding:   # the gauge can read 79 % while the firmware already holds at 80 %
+            body = f'Holding at {limit} %'
+        elif state['status'] == 'Full':
+            body = 'Full'
+        else:
+            body = 'Charging'
+            if limit and limit < 100:
+                body += f' to {limit} %'
+            if left:
+                body += f' · {left}'
+        return 'low', 3000, CHARGER_TAG, 'battery-charging', 'Charger connected', body
+    if kind == 'discharge':
+        body = f'{left} left' if left else 'Running on battery'
+        return 'low', 3000, CHARGER_TAG, 'battery', 'Charger disconnected', body
+    # Plugged in but still draining: the charger is too weak for the load.
+    advice = 'Charger too weak' if state['online'] else 'Connect the charger'
+    body = f'{advice} · {left} left' if left else advice
+    if kind == 'critical':
+        return 'critical', 0, BATTERY_TAG, 'battery-low', 'Battery critical', body
+    return 'normal', 12000, BATTERY_TAG, 'battery-low', 'Battery low', body
+
+
+class Alerts:
+    """Decide what to announce from successive battery states."""
+    def __init__(self, low=LOW, critical=CRITICAL, margin=REARM_MARGIN):
+        self.low, self.critical, self.margin = low, critical, margin
+        self.online = None
+        self.level = None     # the most severe level already announced
+
+    def update(self, state):
+        events = []
+        if self.online is not None and state['online'] != self.online:
+            events.append('charge' if state['online'] else 'discharge')
+        self.online = state['online']
+        percent = state['percent']
+        # A weak charger under heavy load leaves the battery discharging while
+        # online: that must still warn.
+        if state['status'] == 'Charging' or (state['online'] and state['status'] != 'Discharging'):
+            self.level = None
+            return events
+        # Climbing back above a level (calibration jumps) re-arms it.
+        if self.level == 'critical' and percent >= self.critical + self.margin:
+            self.level = 'low'
+        if self.level == 'low' and percent >= self.low + self.margin:
+            self.level = None
+        if percent <= self.critical and self.level != 'critical':
+            self.level = 'critical'
+            events.append('critical')
+        elif percent <= self.low and self.level is None:
+            self.level = 'low'
+            events.append('low')
+        return events
+
+    def not_shown(self, kind):
+        """The warning did not reach the screen: let update() give it again."""
+        self.level = 'low' if kind == 'critical' else None
+
+
+class Notifier:
+    def __init__(self, icons=ICONS, command='dunstify'):
+        self.icons, self.command = icons, command
+        self.battery_id = None
+
+    def run(self, args):
+        try:
+            result = subprocess.run([self.command, *args], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f'battery-alerts: {error}', file=sys.stderr, flush=True)
+            return None
+        if result.returncode != 0:
+            print(f'battery-alerts: {self.command} failed ({result.returncode}): '
+                  f'{result.stderr.strip()}', file=sys.stderr, flush=True)
+            return None
+        return result.stdout.strip()
+
+    def show(self, kind, state):
+        """Show one notification. False when it did not get through."""
+        urgency, timeout, tag, icon, summary, body = message(kind, state)
+        if kind == 'charge' and self.battery_id:
+            # The charger answers the low battery alert: take it down.
+            self.run(['-C', self.battery_id])
+            self.battery_id = None
+        args = ['-a', APP, '-u', urgency, '-t', str(timeout),
+                '-h', f'string:x-dunst-stack-tag:{tag}',
+                '-h', f'int:value:{state["percent"]}']
+        path = self.icons / f'{icon}.svg'
+        if path.is_file():
+            args += ['-i', str(path)]
+        if tag == BATTERY_TAG:
+            args.append('-p')
+        printed = self.run([*args, summary, body])
+        if tag == BATTERY_TAG and printed and printed.isdigit():
+            self.battery_id = printed
+        return printed is not None
+
+
+def acquire_lock(runtime):
+    info = runtime.stat()
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise RuntimeError('A private user runtime directory is required')
+    fd = os.open(runtime / 'battery-alerts.lock',
+                 os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise RuntimeError('Invalid runtime lock')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def monitor(session_pid, notifier):
+    udev = session_fd = None
+    with selectors.DefaultSelector() as selector:
+        try:
+            if session_pid:
+                session_fd = os.pidfd_open(session_pid)
+                selector.register(session_fd, selectors.EVENT_READ, 'session')
+            udev = subprocess.Popen(
+                ['/usr/bin/udevadm', 'monitor', '--udev',
+                 '--subsystem-match=power_supply'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                env=dict(os.environ, LC_ALL='C'), bufsize=0)
+            selector.register(udev.stdout, selectors.EVENT_READ, 'udev')
+            alerts = Alerts()
+            settle = None    # when a power_supply event has had time to settle
+            next_poll = 0.0
+            while True:
+                now = time.monotonic()
+                deadline = next_poll if settle is None else min(next_poll, settle)
+                for key, _ in selector.select(max(0.0, deadline - now)):
+                    if key.data == 'session':
+                        return
+                    if not os.read(udev.stdout.fileno(), 65536):
+                        raise RuntimeError('power_supply event monitor stopped')
+                    settle = time.monotonic() + SETTLE_SECONDS
+                now = time.monotonic()
+                if (settle is not None and now >= settle) or now >= next_poll:
+                    settle, next_poll = None, now + POLL_SECONDS
+                    state = read_state()
+                    if state is not None:
+                        for kind in alerts.update(state):
+                            if not notifier.show(kind, state) and kind in ('low', 'critical'):
+                                alerts.not_shown(kind)
+                                next_poll = now + RETRY_SECONDS
+        finally:
+            if udev is not None:
+                udev.terminate()
+                try:
+                    udev.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    udev.kill()
+                    udev.wait()
+                udev.stdout.close()
+            if session_fd is not None:
+                os.close(session_fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
+    parser.add_argument('--session-pid', type=int,
+                        help='Exit when this desktop-session process exits')
+    parser.add_argument('--preview', choices=('low', 'critical', 'charge', 'discharge'),
+                        help='Show one notification with the current battery state')
+    args = parser.parse_args()
+    if args.preview:
+        state = read_state()
+        if state is None:
+            print('battery-alerts: no system battery found', file=sys.stderr)
+            return 1
+        Notifier().show(args.preview, state)
+        return 0
+    runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+    try:
+        lock = acquire_lock(runtime)
+    except BlockingIOError:
+        return 0
+
+    def terminate(signum, frame):
+        # A signal that lands while a finalizer runs (e.g. subprocess.Popen.__del__)
+        # cannot stop the program: Python prints "Exception ignored in ... __del__"
+        # and drops the SystemExit. Retry from a timer once the finalizer is done.
+        caller = frame
+        while caller is not None:
+            if caller.f_code.co_name == '__del__':
+                signal.setitimer(signal.ITIMER_REAL, 0.05)
+                return
+            caller = caller.f_back
+        raise SystemExit(0)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
+        signal.signal(sig, terminate)
+    try:
+        monitor(args.session_pid, Notifier())
+    finally:
+        os.close(lock)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError) as error:
+        print(f'battery-alerts: {error}', file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,520 @@
+#!/usr/bin/python3 -I
+"""Keep the helpers of the dwm session running.
+
+  dwm-services                 show every helper: state, pid, restarts, last exit
+  dwm-services restart NAME    restart a helper (for example after changing it)
+  dwm-services stop NAME       stop it until the next start, restart or login
+  dwm-services start NAME      start it again
+  dwm-services run --session-pid PID
+                               the supervisor itself, started by dwm-session
+
+The helpers are listed in /etc/dwm/services.conf. Each one is a separate process
+and does not depend on the supervisor: if the supervisor ends, they keep running
+and the next supervisor takes them over.
+
+A helper that ends is started again after 1 s, then 2 s, 4 s and so on (at most
+5 minutes) while it keeps ending. After 5 exits in 10 minutes a notification says
+so. Every exit, with its reason, and everything the helpers print goes to
+~/.local/state/dwm-session/services.log."""
+
+import argparse
+import collections
+import configparser
+import ctypes
+import fcntl
+import json
+import os
+from pathlib import Path
+import selectors
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+CONFIG = Path("/etc/dwm/services.conf")
+WINDOW = 600           # exits are counted over this many seconds
+WARN_AFTER = 5         # exits in WINDOW before the user is told
+MAX_DELAY = 300
+READY_TIMEOUT = 15     # longest wait for "after"; then the helper starts anyway
+READY_POLL = 0.2
+STOP_TIMEOUT = 8       # between SIGTERM and SIGKILL
+
+
+def runtime_dir():
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+
+
+def log_path():
+    state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(state) / "dwm-session/services.log"
+
+
+def log(text):
+    print(time.strftime("%F %T"), text, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- what "after" waits for
+def tray_ready():
+    """dwm owns the system tray selection once it is up."""
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
+    x.XDefaultScreen.argtypes = x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x.XInternAtom.restype = ctypes.c_ulong
+    x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x.XGetSelectionOwner.restype = ctypes.c_ulong
+    x.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    display = x.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        name = b"_NET_SYSTEM_TRAY_S%d" % x.XDefaultScreen(display)
+        return bool(x.XGetSelectionOwner(display, x.XInternAtom(display, name, 0)))
+    finally:
+        x.XCloseDisplay(display)
+
+
+def sound_ready():
+    """PulseAudio listens. Connecting here never starts a second daemon."""
+    with socket.socket(socket.AF_UNIX) as client:
+        try:
+            client.connect(str(runtime_dir() / "pulse/native"))
+        except OSError:
+            return False
+    return True
+
+
+READY = {"tray": tray_ready, "sound": sound_ready}
+
+
+# ---------------------------------------------------------------- processes
+def environment(pid):
+    entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    return dict(entry.split(b"=", 1) for entry in entries if b"=" in entry)
+
+
+def find(comm):
+    """Pidfd, pid and age of the oldest process with this name in this session."""
+    found = []
+    for folder in Path("/proc").glob("[0-9]*"):
+        try:
+            if folder.stat().st_uid != os.getuid() or (folder / "comm").read_text()[:-1] != comm:
+                continue
+            fields = (folder / "stat").read_text().rpartition(")")[2].split()
+            theirs = environment(folder.name)
+        except OSError:
+            continue           # it ended meanwhile
+        if fields[0] == "Z":
+            continue
+        ours = os.environb
+        if theirs.get(b"DISPLAY") != ours.get(b"DISPLAY") or (
+                theirs.get(b"XDG_SESSION_ID", ours.get(b"XDG_SESSION_ID"))
+                != ours.get(b"XDG_SESSION_ID")):
+            continue
+        found.append((int(fields[19]), int(folder.name)))
+    for ticks, pid in sorted(found):
+        try:
+            handle = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:                   # the pid could have been reused before pidfd_open
+            if Path(f"/proc/{pid}/comm").read_text()[:-1] == comm:
+                age = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf("SC_CLK_TCK")
+                return handle, pid, age
+        except OSError:
+            pass               # it ended meanwhile
+        os.close(handle)
+    return None
+
+
+def describe(status):
+    if status is None:
+        return "ended"         # not our child (taken over), so the status is unknown
+    if status >= 0:
+        return f"exit {status}"
+    try:
+        return f"killed by {signal.Signals(-status).name}"
+    except ValueError:
+        return f"killed by signal {-status}"
+
+
+def duration(seconds):
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min"
+
+
+class Service:
+    """States: waiting (for "after"), running, restarting (after an exit), stopping,
+    stopped (by the user), finished (clean exit, not restarted), "not needed" (its
+    command started no process), missing (not installed)."""
+
+    def __init__(self, name, options, boss):
+        self.name, self.boss = name, boss
+        # Several command lines: the first one that is installed is used.
+        self.commands = [shlex.split(line.replace("{session}", str(boss.session)))
+                         for line in options["command"].splitlines() if line.strip()]
+        self.after = options.get("after")
+        self.on_failure = options.get("restart", "always") == "on-failure"
+        # The command only starts this process and ends; the process is watched.
+        self.process = options.get("process")
+        if self.after and self.after not in READY:
+            raise ValueError(f"{name}: unknown after = {self.after}")
+        self.state, self.due = "waiting", 0.0
+        self.child = self.handle = self.pid = None
+        self.starting = False       # the running child is the starter of self.process
+        self.gone = None            # why self.process ended, until we know if it is needed
+        self.began = self.since = time.monotonic()
+        self.waiting_since = None
+        self.again = self.warned = False
+        self.exits = collections.deque()
+        self.restarts, self.last = 0, None
+
+    def command(self):
+        for argv in self.commands:
+            if shutil.which(argv[0]):
+                return argv
+        return None
+
+    def comm(self):
+        argv = self.command() or self.commands[0]
+        return (self.process or os.path.basename(argv[0]))[:15]
+
+    def set(self, state, delay=None):
+        self.state, self.since = state, time.monotonic()
+        self.due = None if delay is None else self.since + delay
+
+    # -------- start
+    def tick(self):
+        """Something is due: a start, a check, or the end of the patience."""
+        if self.state == "stopping":
+            log(f"{self.name}: did not stop within {STOP_TIMEOUT} s, killing it")
+            signal.pidfd_send_signal(self.handle, signal.SIGKILL)
+            self.due = None
+        else:
+            self.start()
+
+    def start(self):
+        if self.after and not READY[self.after]():
+            now = time.monotonic()
+            self.waiting_since = self.waiting_since or now
+            if now - self.waiting_since < READY_TIMEOUT:
+                self.state, self.due = "waiting", now + READY_POLL
+                return
+            log(f"{self.name}: no {self.after} after {READY_TIMEOUT} s, starting anyway")
+        self.waiting_since = None
+        # Somebody else may have started it: D-Bus starts dunst when a
+        # notification arrives, and an earlier supervisor leaves its helpers.
+        if self.take_over():
+            return
+        argv = self.command()
+        if argv is None:
+            log(f"{self.name}: not installed: " + " or ".join(c[0] for c in self.commands))
+            self.set("missing")
+            return
+        try:
+            self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL)
+        except OSError as error:
+            self.ended(f"cannot start: {error}")
+            return
+        self.starting = self.process is not None
+        self.watch(os.pidfd_open(self.child.pid), self.child.pid)
+
+    def take_over(self):
+        found = find(self.comm())
+        if found is None:
+            return False
+        self.child, self.starting = None, False
+        self.watch(*found)
+        log(f"{self.name}: already running (pid {self.pid}), watching it")
+        return True
+
+    def watch(self, handle, pid, age=0):
+        self.handle, self.pid, self.began = handle, pid, time.monotonic() - age
+        self.boss.selector.register(handle, selectors.EVENT_READ, self.exited)
+        self.set("running")
+
+    # -------- end
+    def exited(self):
+        self.boss.selector.unregister(self.handle)
+        os.close(self.handle)
+        status = self.child.wait() if self.child is not None else None
+        ran = time.monotonic() - self.began
+        starting, self.starting = self.starting, False
+        self.child = self.handle = self.pid = None
+        if self.state == "stopping":
+            self.set("stopped")
+            if self.again:
+                self.again = False
+                self.start()
+            return
+        if starting and status == 0:
+            gone, self.gone = self.gone, None
+            if self.take_over():
+                if gone:                        # it was needed, so that was a crash
+                    self.count(gone, "started again")
+            else:
+                self.set("not needed")          # until somebody asks to look again
+            return
+        if self.process and not starting:
+            # It also ends when the user changes the picture. The command knows
+            # whether it is needed; run it again before calling this a failure.
+            self.gone = f"{describe(status)} after {duration(ran)}"
+            self.set("restarting", self.delay(len(self.exits) + 1))
+            return
+        if status == 0 and self.on_failure:
+            log(f"{self.name}: closed by the user")
+            self.set("finished")
+            return
+        self.ended(f"{describe(status)} after {duration(ran)}")
+
+    @staticmethod
+    def delay(count):
+        return min(2 ** (count - 1), MAX_DELAY)
+
+    def ended(self, reason):
+        delay = self.delay(self.count(reason))
+        self.set("restarting", delay)
+        log(f"{self.name}: starting again in {delay} s")
+
+    def count(self, reason, note=None):
+        """Note an unwanted end. Returns how many there were lately."""
+        now = time.monotonic()
+        self.last = (time.time(), reason)
+        self.exits.append(now)
+        while self.exits[0] < now - WINDOW:
+            self.exits.popleft()
+        count = len(self.exits)
+        if count == 1:
+            self.warned = False
+        self.restarts += 1
+        log(f"{self.name}: {reason}" + (f", {note}" if note else ""))
+        if count >= WARN_AFTER and not self.warned and not self.boss.ending:
+            self.warned = True
+            self.boss.notify(f"{self.name} keeps stopping",
+                             f"{count} times in {WINDOW // 60} minutes, last: {reason}. "
+                             f"It is still being restarted. Details: {log_path()}")
+        return count
+
+    def stop(self, again=False):
+        self.again = again
+        if self.handle is None:
+            self.set("stopped")
+            if again:
+                self.start()
+            return
+        signal.pidfd_send_signal(self.handle, signal.SIGTERM)
+        self.set("stopping", STOP_TIMEOUT)
+
+    def report(self):
+        return {"name": self.name, "state": self.state, "pid": self.pid,
+                "age": time.monotonic() - (self.began if self.state == "running" else self.since),
+                "restarts": self.restarts, "last": self.last}
+
+
+# ---------------------------------------------------------------- supervisor
+class Supervisor:
+    def __init__(self, session, config):
+        self.session = session
+        self.selector = selectors.DefaultSelector()
+        self.ending = False
+        self.session_handle = os.pidfd_open(session) if session else None
+        parser = configparser.ConfigParser(interpolation=None)
+        with open(config) as source:
+            parser.read_file(source)
+        self.services = {name: Service(name, parser[name], self) for name in parser.sections()}
+
+    def notify(self, summary, body):
+        try:
+            message = subprocess.Popen(
+                ["notify-send", "-a", "dwm-services", "-u", "critical",
+                 "-i", "dialog-warning", summary, body], stdin=subprocess.DEVNULL)
+        except OSError as error:
+            log(f"cannot notify: {error}")
+            return
+        handle = os.pidfd_open(message.pid)
+
+        def done():
+            self.selector.unregister(handle)
+            os.close(handle)
+            if message.wait():
+                log(f"notify-send failed ({describe(message.returncode)})")
+        self.selector.register(handle, selectors.EVENT_READ, done)
+
+    def end(self):
+        self.ending = True
+        if self.session_handle is not None:      # it stays readable from now on
+            self.selector.unregister(self.session_handle)
+            self.session_handle = None
+
+    def on_signal(self, *_):
+        """Only there so that the signal does not end Python: it wakes the loop."""
+
+    def woken(self, wake):
+        wake.recv(64)
+        self.end()
+
+    def run(self):
+        wake, wakeup = socket.socketpair()
+        wake.setblocking(False)
+        wakeup.setblocking(False)
+        signal.set_wakeup_fd(wakeup.fileno())
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, self.on_signal)
+        self.selector.register(wake, selectors.EVENT_READ, lambda: self.woken(wake))
+        if self.session_handle is not None:
+            self.selector.register(self.session_handle, selectors.EVENT_READ, self.end)
+        path = runtime_dir() / "dwm-services.sock"
+        path.unlink(missing_ok=True)
+        with socket.socket(socket.AF_UNIX) as control:
+            control.bind(str(path))
+            control.listen()
+            self.selector.register(control, selectors.EVENT_READ, lambda: self.answer(control))
+            while not self.ending:
+                self.step()
+            path.unlink(missing_ok=True)
+        self.stop_all()
+
+    def step(self):
+        """Sleep until a helper ends, a command comes in or something is due."""
+        due = [s for s in self.services.values()
+               if s.due is not None and (not self.ending or s.state == "stopping")]
+        wait = max(0, min(s.due for s in due) - time.monotonic()) if due else None
+        for key, _ in self.selector.select(wait):
+            key.data()
+        for service in due:
+            if (service.due is not None and time.monotonic() >= service.due
+                    and (not self.ending or service.state == "stopping")):
+                service.tick()
+
+    def stop_all(self):
+        """The session is over: stop the helpers, all at the same time."""
+        log("session ended, stopping the helpers")
+        for service in self.services.values():
+            service.due = None
+            if service.handle is not None and not service.process:
+                service.stop()
+        while any(s.state == "stopping" for s in self.services.values()):
+            self.step()
+
+    def answer(self, control):
+        client, _ = control.accept()
+        with client:
+            client.settimeout(2)
+            try:
+                request = json.loads(client.recv(4096))
+                reply = self.handle(request["do"], request.get("name"))
+                client.sendall(json.dumps(reply).encode())
+            except (OSError, ValueError, KeyError) as error:
+                log(f"control request failed: {error!r}")
+
+    def handle(self, action, name):
+        if action == "status":
+            return [service.report() for service in self.services.values()]
+        service = self.services.get(name)
+        if service is None:
+            return {"error": f"no helper called {name}; there are: {', '.join(self.services)}"}
+        if action == "look":           # dwm-wallpaper has started a player
+            if service.handle is None:
+                service.gone = None
+                service.take_over()
+            return service.report()
+        if service.process:
+            return {"error": f"{name} has its own command: {service.commands[0][0]}"}
+        log(f"{name}: {action} requested")
+        if action == "start":
+            if service.handle is None:
+                service.start()
+        elif action in ("restart", "stop"):
+            service.stop(again=action == "restart")
+        return service.report()
+
+
+def run(session, config):
+    target = log_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with (runtime_dir() / "dwm-services.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("dwm-services: already running")
+        boss = Supervisor(session, config)
+        # The helpers write straight to the file (no pipe), so they do not
+        # depend on this process.
+        output = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.dup2(output, 1)
+        os.dup2(output, 2)
+        os.close(output)
+        log(f"dwm-services started (pid {os.getpid()}, session {session})")
+        boss.run()
+
+
+# ---------------------------------------------------------------- command line
+def ask(action, name=None):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(5)
+        try:
+            client.connect(str(runtime_dir() / "dwm-services.sock"))
+        except OSError as error:
+            sys.exit(f"dwm-services: the supervisor is not running ({error.strerror})")
+        client.sendall(json.dumps({"do": action, "name": name}).encode())
+        data = b""
+        while chunk := client.recv(65536):
+            data += chunk
+    if not data:
+        sys.exit("dwm-services: no answer; see " + str(log_path()))
+    reply = json.loads(data)
+    if isinstance(reply, dict) and "error" in reply:
+        sys.exit(f"dwm-services: {reply['error']}")
+    return reply
+
+
+def line(report):
+    text = f"{report['name']:<16}{report['state']:<11}"
+    text += f"{report['pid'] or '-':>7}  {duration(report['age']):<12}"
+    if report["restarts"]:
+        when, reason = report["last"]
+        text += f"restarted {report['restarts']}x, last {time.strftime('%H:%M', time.localtime(when))}: {reason}"
+    return text.rstrip()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="dwm-services", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        usage="%(prog)s [status | restart NAME | stop NAME | start NAME]")
+    parser.add_argument("action", nargs="?", default="status", help=argparse.SUPPRESS,
+                        choices=("status", "restart", "stop", "start", "run"))
+    parser.add_argument("name", nargs="?", help=argparse.SUPPRESS)
+    parser.add_argument("--session-pid", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--config", type=Path, default=CONFIG, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.action == "run":
+        run(args.session_pid, args.config)
+        return 0
+    if args.action == "status":
+        reports = ask("status")
+        for report in reports:
+            print(line(report))
+        good = ("running", "not needed", "finished")
+        return 0 if all(report["state"] in good for report in reports) else 1
+    if not args.name:
+        parser.error(f"{args.action} needs the name of a helper")
+    ask(args.action, args.name)
+    deadline = time.monotonic() + STOP_TIMEOUT + READY_TIMEOUT
+    while True:
+        time.sleep(0.3)
+        report = next(r for r in ask("status") if r["name"] == args.name)
+        if report["state"] not in ("stopping", "waiting") or time.monotonic() > deadline:
+            break
+    print(line(report))
+    return 0 if report["state"] == ("stopped" if args.action == "stop" else "running") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

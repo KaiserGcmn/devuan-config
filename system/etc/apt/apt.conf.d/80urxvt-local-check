@@ -1,0 +1,2 @@
+// Warn when an rxvt-unicode update replaces the local build (see the script).
+DPkg::Post-Invoke { "if [ -x /usr/local/libexec/urxvt-local-check ]; then /usr/local/libexec/urxvt-local-check; fi"; };

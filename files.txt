@@ -1,0 +1,130 @@
+# What update.py copies into this repository, one path per line. * and ? work.
+# ~/x goes to home/x and /x to system/x, unless "-> place" says otherwise.
+# "!" leaves paths out.
+
+# shell, terminal, session
+~/.bashrc
+~/.profile
+~/.xinitrc
+~/.xprofile
+~/.xsession
+~/.Xresources
+~/.urxvt/ext
+
+# desktop settings
+~/.config/bottom/bottom.toml
+~/.config/dunst
+~/.config/dwm-desktop/*.css
+~/.config/dwm-desktop/vlc-ui.json
+~/.config/dwm-desktop/vscode-ui.json
+~/.config/fastfetch
+~/.config/flameshot/flameshot.ini
+~/.config/fontconfig
+~/.config/gtk-3.0/settings.ini
+~/.config/gtk-4.0/settings.ini
+~/.config/mimeapps.list
+~/.config/qimgv/qimgv.conf
+~/.config/qimgv/theme.conf
+~/.config/qt5ct
+~/.config/Thunar/uca.xml
+~/.config/xsettingsd
+~/.config/Code/User/settings.json
+~/.config/floorp/*/chrome -> home/.config/floorp/PROFILE/chrome
+~/.gtkrc-2.0
+~/.icons/default
+~/.themes/AMOLED-Black
+~/.vscode/extensions/local.amoled-black-*
+~/.local/share/dbus-1/services
+/usr/share/qt5ct/colors/amoled-black.conf
+/usr/share/icons/red-and-black
+/boot/grub/themes/devuan-neon
+
+# programs
+~/.local/bin/bar-panel
+~/.local/bin/dmenu
+~/.local/bin/floorp
+~/.local/bin/notif-center
+~/.local/bin/notif-recorder
+~/.local/bin/os-age
+~/.local/bin/power-mode
+~/.local/bin/quick-settings
+~/.local/bin/quick-tray
+~/.local/bin/superkeys
+~/.local/bin/update-watch
+~/.local/bin/vlc
+/usr/local/bin/audio-leds
+/usr/local/bin/battery-alerts
+/usr/local/bin/dmenu_path
+/usr/local/bin/dmenu_run
+/usr/local/bin/dwm-*
+/usr/local/bin/expertbook-usbc-watch
+/usr/local/bin/usb-sounds
+/usr/local/libexec/audio-mute-state
+/usr/local/libexec/dwm-*
+/usr/local/libexec/expertbook-*
+/usr/local/libexec/nvme-shutdown-audit
+/usr/local/libexec/urxvt-local-check
+/usr/local/libexec/greetd
+/usr/local/sbin/xorg-seat-lock-fix
+
+# system settings
+/etc/dwm
+/etc/acpi/events/dwm-powerkey
+/etc/apt/apt.conf.d/80urxvt-local-check
+/etc/apt/apt.conf.d/80xorg-seat-lock-fix
+/etc/cron.d/dwm-powerkey-check
+/etc/cron.weekly/weekly-fstrim
+/etc/default/grub.d
+/etc/default/zramswap
+/etc/elogind/logind.conf.d
+/etc/elogind/sleep.conf.d
+/etc/greetd/config.toml
+/etc/init.d/end-user-sessions
+/etc/init.d/expertbook-ucsi-recover
+/etc/init.d/greetd
+/etc/init.d/nvme-shutdown-audit
+/etc/init.d/polkit-rules-dirs
+/etc/init.d/shutdown-console-log
+/etc/init.d/stop-user-pulseaudio
+/etc/init.d/zram-swap
+/etc/initramfs-tools/initramfs.conf
+/etc/initramfs-tools/modules
+/etc/initramfs-tools/hooks
+/etc/logrotate.d/dwm-session
+/etc/modprobe.d/snd-pcsp.conf
+/etc/modules-load.d/expertbook-mute-led.conf
+/etc/NetworkManager/conf.d/usb-wifi-preferred.conf
+/etc/pam.d/dwm-fingerprint
+/etc/security/limits.d/90-nofile.conf
+/etc/smartmontools/run.d/20desktop
+/etc/sysctl.d/9*
+/etc/tlp.d/90-expertbook-b3405.conf
+/etc/tmpfiles.d/screen-cleanup.conf
+/etc/udev/rules.d/90-usb-no-autosuspend.rules
+/etc/udev/rules.d/91-audio-leds.rules
+/etc/X11/xorg.conf.d
+
+# sources of the compiled programs
+~/.local/src/desktop-patches/dwm -> src/dwm
+~/.local/src/desktop-patches/lock-plain -> src/lock-plain
+~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
+~/.local/src/desktop-patches/urxvt -> src/urxvt
+~/.local/src/desktop-patches/xorg-exit-hang -> src/xorg-exit-hang
+~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
+~/.local/src/desktop-patches/upstream/xsecurelock_1.9.0.orig.tar.gz -> src/upstream/xsecurelock_1.9.0.orig.tar.gz
+/usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
+
+# compiled programs whose changed source is lost (see README)
+/usr/local/bin/dmenu -> prebuilt/dmenu
+/usr/local/bin/slstatus -> prebuilt/slstatus
+/usr/local/bin/xsecurelock-power -> prebuilt/xsecurelock-power
+
+!*/__pycache__
+!*.pyc
+!~/.local/src/desktop-patches/dwm/dwm
+!~/.local/src/desktop-patches/dwm/previous
+!~/.local/src/desktop-patches/lock-plain/rollback
+!~/.local/src/desktop-patches/xorg-exit-hang/devuan-bug-report.txt
+!~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix
+!~/.local/src/desktop-patches/xorg-exit-hang/end-user-sessions
+!/usr/local/libexec/greetd/gtkgreet-hud

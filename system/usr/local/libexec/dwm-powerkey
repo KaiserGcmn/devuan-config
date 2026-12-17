@@ -1,0 +1,117 @@
+#!/bin/sh
+# dwm-powerkey: run by acpid on each power key press (/etc/acpi/events/dwm-powerkey).
+#
+#   released            -> lock all sessions (a tap locks at once; a slower press
+#                          locks when it is let go)
+#   held ~4 s           -> the hardware powers the machine off; no lock screen
+#                          appears while the key is still down
+#
+# The key only reports the press, never the release, so the release is read from
+# the PWRBTN_B pad (active low, DW0 bit 1 = RX state) in the read-only pinctrl
+# debugfs dump. Never request this pad through the GPIO API.
+#
+# One dump costs ~40 ms of kernel time (it reads all 289 pads), so the pad is
+# sampled on a schedule instead of polled: a tap locks ~0.15-0.3 s after the
+# press, a slower press within 0.5 s of its release, and a full hold costs 12 reads.
+# No forks while sampling.
+# elogind's own power key action is off (HandlePowerKey=ignore in
+# /etc/elogind/logind.conf.d/80-dwm-lock.conf).
+#
+# --self-test: run at every boot by /etc/cron.d/dwm-powerkey-check. Waits for the
+# user's dunst, checks the whole chain with the same pad code the key uses, and
+# shows a critical alert if a kernel or package update broke it. Silent when OK.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PINS=/sys/kernel/debug/pinctrl/INTC105E:00/pins
+# Sample times after the press (1/100 s). Until 2026-12-13 sampling stopped at 1 s,
+# so a press released between 1 and 4 s neither locked nor powered off.
+SCHEDULE_CS="12 25 45 70 100 150 200 250 300 350 400 450"
+
+set -f
+
+uptime_cs() {
+	read -r up _ < /proc/uptime
+	now=${up%.*}${up#*.}
+}
+
+# 0 = released, 1 = held, 2 = pad unreadable
+pad_state() {
+	while read -r _ _ name rest; do
+		[ "$name" = "(PWRBTN_B)" ] || continue
+		for f in $rest; do
+			case $f in 0x*) return $(( 1 - ((f >> 1) & 1) )) ;; esac
+		done
+		return 2
+	done 2>/dev/null < "$PINS"
+	return 2
+}
+
+mount_debugfs() {
+	[ -e "$PINS" ] || mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+}
+
+self_test() {
+	# After boot, wait (up to 15 min) for the user's session: dunst carries
+	# the session bus address and shows the alert.
+	i=0
+	until dunst=$(pgrep -x -o dunst); do
+		i=$((i + 1))
+		[ $i -gt 90 ] && break
+		sleep 10
+	done
+
+	problems=
+	add() { problems="${problems:+$problems; }$1"; }
+	[ -f /etc/acpi/events/dwm-powerkey ] || add "the acpid rule is missing"
+	pidof acpid >/dev/null || add "acpid is not running"
+	pgrep -x xss-lock >/dev/null || add "xss-lock is not running (nothing locks the screen)"
+	v=$(dbus-send --system --print-reply=literal --dest=org.freedesktop.login1 \
+		/org/freedesktop/login1 org.freedesktop.DBus.Properties.Get \
+		string:org.freedesktop.login1.Manager string:HandlePowerKey 2>/dev/null)
+	case $v in *ignore*) ;; *) add "elogind handles the power key itself (${v:-no answer})" ;; esac
+	mount_debugfs
+	pad_state
+	case $? in
+		0) ;;
+		1) sleep 2; pad_state || add "the key line reads as pressed" ;;
+		*) add "the key line (PWRBTN_B) cannot be read" ;;
+	esac
+
+	if [ -z "$problems" ]; then
+		logger -t dwm-powerkey "self-test ok"
+		return 0
+	fi
+	logger -t dwm-powerkey "self-test FAILED: $problems"
+	[ -n "$dunst" ] || return 1
+	user=$(stat -c %U "/proc/$dunst")
+	env=$(tr '\0' '\n' < "/proc/$dunst/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|DISPLAY)=')
+	runuser -u "$user" -- env $env notify-send -u critical -a dwm-powerkey -i dialog-warning \
+		"Power key setup is broken" \
+		"$problems. Tap to lock / hold to power off may not work."
+	return 1
+}
+
+if [ "$1" = --self-test ]; then
+	self_test
+	exit
+fi
+
+exec 9>/run/dwm-powerkey.lock
+flock -n 9 || exit 0
+
+lock() { exec /usr/bin/loginctl lock-sessions; }
+
+mount_debugfs
+uptime_cs
+start=$now
+for at in $SCHEDULE_CS; do
+	uptime_cs
+	wait=$(( start + at - now ))
+	[ "$wait" -gt 0 ] && sleep "$(( wait / 100 )).$(( wait % 100 / 10 ))$(( wait % 10 ))"
+	pad_state
+	case $? in
+		0) lock ;;
+		2) logger -t dwm-powerkey "pad unreadable, locking at once"; lock ;;
+	esac
+done
+logger -t dwm-powerkey "held past 4.5 s, no lock (hardware power-off at ~4 s)"

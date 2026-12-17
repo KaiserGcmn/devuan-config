@@ -1,0 +1,27 @@
+{
+	"name": "amoled-black",
+	"displayName": "AMOLED Black",
+	"description": "True black (#000000) theme with white/steel accents. Syntax colours follow VS Code's Dark 2026.",
+	"version": "0.1.0",
+	"publisher": "local",
+	"engines": {
+		"vscode": "^1.90.0"
+	},
+	"categories": [
+		"Themes"
+	],
+	"contributes": {
+		"themes": [
+			{
+				"label": "AMOLED Black",
+				"uiTheme": "vs-dark",
+				"path": "./themes/amoled-black-color-theme.json"
+			}
+		]
+	},
+	"__metadata": {
+		"installedTimestamp": 1795453353638,
+		"targetPlatform": "undefined",
+		"size": 38636
+	}
+}

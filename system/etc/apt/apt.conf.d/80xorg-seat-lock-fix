@@ -1,0 +1,3 @@
+// Re-apply the Xorg exit-hang fix after xserver-xorg-core updates.
+// See /usr/local/sbin/xorg-seat-lock-fix (status | apply | revert).
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/xorg-seat-lock-fix ]; then /usr/local/sbin/xorg-seat-lock-fix apply --hook; fi"; };

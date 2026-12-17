@@ -1,0 +1,28 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          polkit-rules-dirs
+# Required-Start:    $local_fs
+# Required-Stop:
+# X-Start-Before:    dbus
+# Default-Start:     2 3 4 5
+# Default-Stop:
+# Short-Description: Create polkit's runtime rules directory
+# Description:       polkitd reads rules from /run/polkit-1/rules.d, but on
+#                    this sysvinit system no tmpfiles service creates it, so
+#                    polkitd logged "Error opening rules directory" at every
+#                    start. Create it before D-Bus can activate polkitd.
+### END INIT INFO
+
+case "$1" in
+start|restart|force-reload)
+	mkdir -p /run/polkit-1/rules.d
+	chmod 0755 /run/polkit-1 /run/polkit-1/rules.d
+	;;
+stop|status)
+	;;
+*)
+	echo "Usage: $0 start" >&2
+	exit 3
+	;;
+esac
+exit 0

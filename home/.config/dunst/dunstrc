@@ -1,0 +1,200 @@
+[global]
+    follow = keyboard
+    origin = top-right
+    offset = (16, 16)
+    width = 360
+    height = (0, 240)
+    notification_limit = 6
+    indicate_hidden = yes
+    enable_posix_regex = true
+    always_run_script = false
+
+    font = Maple Mono 10
+    # App name (small), summary, body.
+    format = "<span foreground='#8796a0' font_desc='Maple Mono 9'>%a</span>\n<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    padding = 14
+    horizontal_padding = 16
+    text_icon_padding = 12
+    line_height = 2
+    frame_width = 1
+    frame_color = "#3c4247"
+    corner_radius = 10
+    gap_size = 8
+    transparency = 0
+
+    enable_recursive_icon_lookup = false
+    icon_theme = "breeze-dark-white, hicolor"
+    # Explicit paths of the recoloured Breeze Dark theme for the packaged Dunst icon loader.
+    icon_path = ~/.local/share/icons/breeze-dark-white/status/24:~/.local/share/icons/breeze-dark-white/status/22:~/.local/share/icons/breeze-dark-white/status/32:~/.local/share/icons/breeze-dark-white/actions/24:~/.local/share/icons/breeze-dark-white/actions/22:~/.local/share/icons/breeze-dark-white/devices/32:~/.local/share/icons/breeze-dark-white/apps/48:~/.local/share/icons/breeze-dark-white/places/32:~/.local/share/icons/breeze-dark-white/emblems/16:/usr/share/icons/hicolor/scalable/status:/usr/share/icons/hicolor/scalable/apps:/usr/share/pixmaps
+    icon_position = left
+    vertical_alignment = center
+    min_icon_size = 32
+    max_icon_size = 32
+
+    progress_bar = true
+    progress_bar_height = 5
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 318
+    progress_bar_max_width = 318
+    progress_bar_corner_radius = 2
+    # Countdown bar (local dunst build): fills along the bottom edge until the timeout.
+    countdown_bar_height = 3
+
+    mouse_left_click = close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    background = "#121519"
+    foreground = "#c0c6cb"
+    highlight = "#5e6a73"
+    frame_color = "#2b3034"
+    timeout = 5s
+
+[urgency_normal]
+    background = "#121519"
+    foreground = "#dcdfe3"
+    highlight = "#bce2f8, #508fec, #2c47a0"
+    timeout = 8s
+
+[urgency_critical]
+    background = "#191a1c"
+    foreground = "#e2e4e8"
+    frame_color = "#dee1e4"
+    highlight = "#41494e, #dee1e4"
+    timeout = 0
+
+# Volume, microphone and brightness keys.
+[osd]
+    appname = "^dwm-(volume|brightness)$"
+    foreground = "#dcdfe3"
+    frame_color = "#3c4247"
+    highlight = "#bce2f8, #508fec, #2c47a0"
+    format = "<b>%s</b>"
+    alignment = left
+    word_wrap = false
+    history_ignore = yes
+    set_transient = yes
+    countdown_bar = no
+    timeout = 1700ms
+    override_dbus_timeout = 1700ms
+    # Above dwm-dnd's pause level 60: key feedback shows in do-not-disturb.
+    override_pause_level = 80
+
+[volume]
+    appname = "^dwm-volume$"
+    stack_tag = "^dwm-volume$"
+    new_icon = ~/.config/dunst/icons/audio.svg
+
+[volume-muted]
+    appname = "^dwm-volume$"
+    stack_tag = "^dwm-volume$"
+    summary = "^Volume muted$"
+    new_icon = ~/.config/dunst/icons/audio-muted.svg
+
+[microphone]
+    appname = "^dwm-volume$"
+    stack_tag = "^dwm-microphone$"
+    new_icon = ~/.config/dunst/icons/microphone.svg
+
+[microphone-muted]
+    appname = "^dwm-volume$"
+    stack_tag = "^dwm-microphone$"
+    summary = "^Microphone muted$"
+    new_icon = ~/.config/dunst/icons/microphone-muted.svg
+
+[brightness]
+    appname = "^dwm-brightness$"
+    stack_tag = "^dwm-brightness$"
+    new_icon = ~/.config/dunst/icons/brightness.svg
+
+# Battery and charger alerts still show in do-not-disturb. The icon and the
+# progress bar carry the dwm bar battery state colour.
+[power]
+    appname = "^battery-alerts$"
+    override_pause_level = 80
+    foreground = "#dcdfe3"
+    frame_color = "#3c4247"
+    highlight = "#41494e, #d8dbde"
+    format = "<b>%s</b>  <span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+
+[power-low]
+    appname = "^battery-alerts$"
+    summary = "^Battery (low|critical)$"
+    new_icon = ~/.config/dunst/icons/battery-low.svg
+    highlight = "#7a1422, #ff4050"
+
+[power-charging]
+    appname = "^battery-alerts$"
+    summary = "^Charger connected$"
+    new_icon = ~/.config/dunst/icons/battery-charging.svg
+    highlight = "#145c06, #39ff14"
+
+[power-battery]
+    appname = "^battery-alerts$"
+    summary = "^Charger disconnected$"
+    new_icon = ~/.config/dunst/icons/battery.svg
+    highlight = "#0d4019, #1e9e3a"
+
+[power-charger]
+    appname = "^battery-alerts$"
+    stack_tag = "^battery-power-ac$"
+    history_ignore = yes
+    set_transient = yes
+
+[power-critical]
+    appname = "^battery-alerts$"
+    # msg_urgency filters; a plain "urgency" key would make every alert critical.
+    msg_urgency = critical
+    background = "#1c0b10"
+    foreground = "#fff1f2"
+    frame_color = "#ff4050"
+    highlight = "#7a1422, #ff4050"
+    format = "<span foreground='#ff4050'><b>%s</b></span>  <span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+
+# Do-not-disturb (dwm-dnd, Alt+N) sets pause level 60: anything below waits.
+[dnd-critical]
+    msg_urgency = critical
+    override_pause_level = 80
+
+[dwm-dnd]
+    appname = "^dwm-dnd$"
+    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    override_pause_level = 80
+    history_ignore = yes
+    set_transient = yes
+    countdown_bar = no
+    timeout = 1500ms
+    override_dbus_timeout = 1500ms
+    new_icon = ~/.config/dunst/icons/dnd.svg
+
+# Power mode (power-mode, Super+P): key feedback like dwm-dnd. Its errors are
+# critical and keep the critical look.
+[power-mode]
+    appname = "^power-mode$"
+    msg_urgency = low
+    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    override_pause_level = 80
+    history_ignore = yes
+    set_transient = yes
+    countdown_bar = no
+    timeout = 1500ms
+    override_dbus_timeout = 1500ms
+    new_icon = ~/.config/dunst/icons/power-mode.svg
+
+# smartd's warnings about the disk (/etc/smartmontools/run.d/20desktop).
+[disk-warning]
+    appname = "^disk-warning$"
+    override_pause_level = 100
+    new_icon = ~/.config/dunst/icons/disk.svg
+
+# The timer of the clock window (bar-panel). It stays until it is clicked.
+[timer]
+    appname = "^clock-timer$"
+    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    override_pause_level = 80
+    countdown_bar = no
+    timeout = 0
+    new_icon = ~/.config/dunst/icons/timer.svg
+
+[notification-sound]
+    script = "~/.config/dunst/notification-sound"

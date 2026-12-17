@@ -1,0 +1,789 @@
+#!/usr/bin/python3 -I
+"""greetd login screen: account cards, a password field and power buttons."""
+import argparse
+import json
+import math
+import os
+import pwd
+import queue
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import cairo
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+gi.require_version('GdkPixbuf', '2.0')
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+BACKGROUND = '/usr/local/share/login-screen/background.png'
+FONT = 'Maple Mono'
+
+CSS = b"""
+* { font-family: "Maple Mono", monospace; }
+window { background-color: #000000; }
+#clock { font-size: 96px; font-weight: 200; color: #e2e4e8;
+         text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55); }
+#date { font-size: 16px; color: #c0c6cb; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+button.card { background: none; background-image: none; border: none;
+              box-shadow: none; padding: 6px 10px; outline: none; }
+button.card label { color: #a9bbc5; font-size: 14px; }
+button.card.selected label { color: #e2e4e8; }
+entry { background: rgba(10, 12, 15, 0.62); background-image: none; color: #dcdfe3;
+        border: 1px solid rgba(226, 228, 232, 0.14); border-radius: 12px; box-shadow: none;
+        padding: 10px 16px; min-height: 24px; caret-color: #6baaee; font-size: 14px; }
+entry:focus { border-color: rgba(107, 170, 238, 0.85); }
+entry:disabled { color: #8a959d; }
+entry selection { background-color: #1d355a; color: #e2e4e8; }
+#hint { color: #6f7e87; font-size: 14px; }
+#message { color: #c0c6cb; font-size: 13px; }
+#message.error { color: #e5646e; }
+#caps { color: #dcb877; font-size: 12px; }
+button.power { background: none; background-image: none; border: none; box-shadow: none;
+               border-radius: 8px; color: #a9bbc5; font-size: 13px; padding: 6px 12px; }
+button.power:hover { color: #e2e4e8; background-color: rgba(226, 228, 232, 0.07); }
+button.power:active { background-color: rgba(226, 228, 232, 0.12); }
+button.power:disabled { color: #5e6a73; }
+button.power .key { color: #6f7e87; font-size: 12px; }
+button.power:hover .key { color: #8a959d; }
+button.power:disabled .key { color: #5e6a73; }
+combobox button { background: rgba(10, 12, 15, 0.62); background-image: none; color: #c0c6cb;
+                  border: 1px solid rgba(226, 228, 232, 0.14); border-radius: 8px; box-shadow: none; }
+"""
+# Layout, from the vertical middle of the monitor: the clock group sits above
+# it, the avatar is centred just below it. lock_common.h mirrors these.
+HEAD_ABOVE = 330      # top of the clock label
+COLUMN_ABOVE = 50     # top of the account row (avatar centre = middle + 4)
+FIELD_WIDTH = 300
+# An animated background stops after this many seconds without input, so that a
+# laptop left at the login screen does not draw all night; any input resumes it.
+PLAY_SECONDS = 120
+
+
+class Animation:
+    """The frames "dwm-wallpaper login FILE.gif" stores inside the background PNG,
+    in chunks of type frAm: milliseconds (32 bit big-endian), then a JPEG that is
+    blurred and dimmed already. lock_anim.h reads the same format."""
+
+    def __init__(self, path):
+        self.frames = []
+        with open(path, 'rb') as stream:
+            data = memoryview(stream.read())
+        at = 8
+        while at + 12 <= len(data):
+            length, kind = struct.unpack_from('>I4s', data, at)
+            if kind == b'frAm' and length > 4 and at + 12 + length <= len(data):
+                shown = struct.unpack_from('>I', data, at + 8)[0]
+                self.frames.append((min(max(shown, 10), 60000), data[at + 12:at + 8 + length]))
+            at += 12 + length
+        self.index = -1
+
+    def step(self):
+        """Go to the next frame. Returns it as a surface, and its milliseconds."""
+        self.index = (self.index + 1) % len(self.frames)
+        shown, jpeg = self.frames[self.index]
+        loader = GdkPixbuf.PixbufLoader.new_with_type('jpeg')
+        try:
+            loader.write_bytes(GLib.Bytes.new(jpeg))
+        finally:
+            loader.close()
+        return Gdk.cairo_surface_create_from_pixbuf(loader.get_pixbuf(), 1, None), shown
+
+
+class Greetd:
+    """Blocking client for the greetd IPC protocol (length-prefixed JSON)."""
+
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(path)
+
+    def _recv(self, size):
+        data = b''
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError('greetd closed the connection')
+            data += chunk
+        return data
+
+    def request(self, message):
+        payload = json.dumps(message).encode()
+        self.sock.sendall(struct.pack('=I', len(payload)) + payload)
+        size = struct.unpack('=I', self._recv(4))[0]
+        return json.loads(self._recv(size))
+
+
+class Worker(threading.Thread):
+    """Runs greetd requests off the GTK thread; PAM can block for seconds."""
+
+    def __init__(self, client):
+        super().__init__(daemon=True)
+        self.client = client
+        self.jobs = queue.Queue()
+
+    def submit(self, message, done):
+        self.jobs.put((message, done))
+
+    def run(self):
+        while True:
+            message, done = self.jobs.get()
+            try:
+                reply = self.client.request(message)
+            except (OSError, ValueError) as exc:
+                reply = {'type': 'error', 'error_type': 'error', 'description': str(exc)}
+            GLib.idle_add(done, reply)
+
+
+def accounts():
+    users = []
+    for entry in pwd.getpwall():
+        shell = os.path.basename(entry.pw_shell)
+        if not 1000 <= entry.pw_uid < 60000:
+            continue
+        if shell in ('nologin', 'false', '') or not os.path.exists(entry.pw_shell):
+            continue
+        name = entry.pw_gecos.split(',')[0].strip() or entry.pw_name
+        users.append((entry.pw_uid, entry.pw_name, name))
+    return [(login, name) for _, login, name in sorted(users)]
+
+
+def sessions(wrapper):
+    found = []
+    folder = '/usr/share/xsessions'
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return found
+    for file_name in names:
+        if not file_name.endswith('.desktop'):
+            continue
+        fields = {}
+        try:
+            with open(os.path.join(folder, file_name), encoding='utf-8') as fh:
+                section = None
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith('['):
+                        section = line
+                    elif section == '[Desktop Entry]' and '=' in line:
+                        key, value = line.split('=', 1)
+                        fields.setdefault(key.strip(), value.strip())
+        except OSError:
+            continue
+        if fields.get('Hidden') == 'true' or fields.get('NoDisplay') == 'true' or not fields.get('Exec'):
+            continue
+        command = shlex.split(fields['Exec'])
+        if wrapper:
+            command = [wrapper] + command
+        found.append((fields.get('Name', file_name[:-8]), command))
+    return found
+
+
+class Avatar(Gtk.DrawingArea):
+    SIZE = 96
+
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+        self.selected = False
+        self.hover = False
+        self.set_size_request(self.SIZE, self.SIZE)
+        self.connect('draw', self.on_draw)
+
+    def on_draw(self, _widget, cr):
+        r = self.SIZE / 2 - 2
+        cx = cy = self.SIZE / 2
+        cr.arc(cx, cy, r, 0, 2 * math.pi)
+        cr.set_source_rgba(0.06, 0.07, 0.08, 0.78)
+        cr.fill_preserve()
+        if self.selected:
+            cr.set_source_rgb(0x6b / 255, 0xaa / 255, 0xee / 255)
+        elif self.hover:
+            cr.set_source_rgb(0x8a / 255, 0x95 / 255, 0x9d / 255)
+        else:
+            cr.set_source_rgb(0x3c / 255, 0x42 / 255, 0x47 / 255)
+        cr.set_line_width(2)
+        cr.stroke()
+        cr.set_source_rgb(0xe2 / 255, 0xe4 / 255, 0xe8 / 255)
+        if self.text:
+            layout = PangoCairo.create_layout(cr)
+            layout.set_font_description(Pango.FontDescription(f'{FONT} 30'))
+            layout.set_text(self.text, -1)
+            _, logical = layout.get_pixel_extents()
+            cr.move_to(cx - logical.width / 2 - logical.x, cy - logical.height / 2 - logical.y)
+            PangoCairo.show_layout(cr, layout)
+        else:
+            # Plain person outline for "Other user".
+            cr.set_line_width(2)
+            cr.arc(cx, cy - 11, 12, 0, 2 * math.pi)
+            cr.stroke()
+            cr.arc(cx, cy + 30, 23, math.pi * 1.15, math.pi * 1.85)
+            cr.stroke()
+        return False
+
+
+class Card(Gtk.Button):
+    def __init__(self, login, name):
+        super().__init__()
+        self.login = login
+        self.set_relief(Gtk.ReliefStyle.NONE)
+        self.get_style_context().add_class('card')
+        self.set_can_focus(False)
+        initial = name[:1].upper() if login else ''
+        self.avatar = Avatar(initial)
+        label = Gtk.Label(label=name)
+        label.set_max_width_chars(16)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.pack_start(self.avatar, False, False, 0)
+        box.pack_start(label, False, False, 0)
+        self.add(box)
+        self.connect('enter-notify-event', self.on_hover, True)
+        self.connect('leave-notify-event', self.on_hover, False)
+
+    def on_hover(self, _widget, _event, inside):
+        self.avatar.hover = inside
+        self.avatar.queue_draw()
+
+    def set_selected(self, selected):
+        self.avatar.selected = selected
+        context = self.get_style_context()
+        if selected:
+            context.add_class('selected')
+        else:
+            context.remove_class('selected')
+        self.avatar.queue_draw()
+
+
+class LoginScreen(Gtk.Window):
+    def __init__(self, args):
+        super().__init__(title='Login')
+        self.args = args
+        self.worker = Worker(Greetd(args.socket))
+        self.worker.start()
+        self.busy = False
+        self.session_open = False
+        self.user = None
+        self.pending_user = None
+        self.refusals = 0
+        self.got_prompt = False
+        self.picture = None
+        self.scaled = None
+        self.sessions = sessions(args.session_wrapper)
+        self.command = shlex.split(args.command) if args.command else None
+        if not self.command and self.sessions:
+            self.command = self.sessions[0][1]
+
+        overlay = Gtk.Overlay()
+        self.add(overlay)
+        backdrop = Gtk.DrawingArea()
+        backdrop.connect('draw', self.draw_background)
+        overlay.add(backdrop)
+        try:
+            self.picture = GdkPixbuf.Pixbuf.new_from_file(args.background)
+        except GLib.Error:
+            self.picture = None
+        self.backdrop = backdrop
+        self.frame = None           # the animation's frame on screen
+        self.animation = None
+        self.last_input = time.monotonic()
+        self.playing = False
+        if self.picture is not None:
+            animation = Animation(args.background)
+            if len(animation.frames) > 1:
+                self.animation = animation
+                self.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
+                self.connect('event', self.on_input)
+                self.play(time.monotonic())
+
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        middle = (monitor.get_geometry().height if monitor is not None else 1200) // 2
+
+        # The clock group above the middle of the screen, the account below it.
+        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        head.set_halign(Gtk.Align.CENTER)
+        head.set_valign(Gtk.Align.START)
+        head.set_margin_top(max(0, middle - HEAD_ABOVE))
+        overlay.add_overlay(head)
+        self.clock = Gtk.Label(name='clock')
+        self.date = Gtk.Label(name='date')
+        head.pack_start(self.clock, False, False, 0)
+        head.pack_start(self.date, False, False, 0)
+
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        column.set_halign(Gtk.Align.CENTER)
+        column.set_valign(Gtk.Align.START)
+        column.set_margin_top(max(0, middle - COLUMN_ABOVE))
+        overlay.add_overlay(column)
+
+        # One card per account. "Other user" is a button at the bottom left;
+        # its card shows only while a name is being typed.
+        self.cards = []
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=32)
+        row.set_halign(Gtk.Align.CENTER)
+        row.set_margin_bottom(10)
+        for login, name in accounts():
+            self.add_card(row, login, name)
+        self.other_card = self.add_card(row, None, 'Other user')
+        self.other_card.set_no_show_all(True)
+        column.pack_start(row, False, False, 0)
+
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_width_chars(20)
+        self.name_entry.set_size_request(FIELD_WIDTH, -1)
+        self.name_entry.set_margin_top(12)
+        self.name_entry.set_no_show_all(True)
+        self.name_entry.connect('activate', self.on_name)
+        self.name_hint = Gtk.Label()
+        column.pack_start(self.hinted(self.name_entry, self.name_hint, 'Username', 12), False, False, 0)
+
+        self.entry = Gtk.Entry()
+        self.entry.set_visibility(False)
+        self.entry.set_property('caps-lock-warning', False)
+        self.entry.set_placeholder_text('Password')
+        self.entry.set_width_chars(20)
+        self.entry.set_size_request(FIELD_WIDTH, -1)
+        self.entry.set_margin_top(12)
+        self.entry.connect('activate', self.on_answer)
+        self.entry.connect('key-press-event', self.on_key)
+        self.hint = Gtk.Label()
+        column.pack_start(self.hinted(self.entry, self.hint, 'Password', 12), False, False, 0)
+
+        self.message = Gtk.Label(name='message')
+        self.message.set_line_wrap(True)
+        self.message.set_max_width_chars(40)
+        self.message.set_justify(Gtk.Justification.CENTER)
+        self.message.set_margin_top(12)
+        column.pack_start(self.message, False, False, 0)
+
+        # Always allocated, so the column does not jump when it toggles.
+        self.caps = Gtk.Label(name='caps', label='')
+        self.caps.set_margin_top(4)
+        column.pack_start(self.caps, False, False, 0)
+
+        corner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        corner.set_halign(Gtk.Align.END)
+        corner.set_valign(Gtk.Align.END)
+        corner.set_margin_end(28)
+        corner.set_margin_bottom(24)
+        self.power_buttons = []
+        self.power_keys = {}
+        for label, action, key, keyval in (('Restart', 'reboot', 'F11', Gdk.KEY_F11),
+                                           ('Shut down', 'poweroff', 'F12', Gdk.KEY_F12)):
+            button = Gtk.Button()
+            button.get_style_context().add_class('power')
+            button.set_can_focus(False)
+            # The label and its key (dimmer) on one baseline, as on the lock screen.
+            content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            content.set_baseline_position(Gtk.BaselinePosition.CENTER)
+            for text, style in ((label, None), (key, 'key')):
+                part = Gtk.Label(label=text)
+                part.set_valign(Gtk.Align.BASELINE)
+                if style:
+                    part.get_style_context().add_class(style)
+                content.pack_start(part, False, False, 0)
+            button.add(content)
+            button.connect('clicked', self.on_power, action, label)
+            corner.pack_start(button, False, False, 0)
+            self.power_buttons.append(button)
+            self.power_keys[keyval] = button
+        overlay.add_overlay(corner)
+
+        left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        left.set_halign(Gtk.Align.START)
+        left.set_valign(Gtk.Align.END)
+        left.set_margin_start(28)
+        left.set_margin_bottom(24)
+        self.other_button = Gtk.Button(label='Other user')
+        self.other_button.get_style_context().add_class('power')
+        self.other_button.set_can_focus(False)
+        self.other_button.connect('clicked', lambda _button: self.choose(None))
+        left.pack_start(self.other_button, False, False, 0)
+        self.session_box = None
+        if len(self.sessions) > 1 and not args.command:
+            self.session_box = Gtk.ComboBoxText()
+            for name, _ in self.sessions:
+                self.session_box.append_text(name)
+            self.session_box.set_active(0)
+            self.session_box.set_valign(Gtk.Align.CENTER)
+            left.pack_start(self.session_box, False, False, 0)
+        overlay.add_overlay(left)
+
+        keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
+        keymap.connect('state-changed', self.on_caps)
+        self.keymap = keymap
+
+        self.tick()
+        GLib.timeout_add_seconds(1, self.tick)
+        self.connect('destroy', Gtk.main_quit)
+        # F11 restarts and F12 shuts down, like the lock screen. Handled on the
+        # window before the focused entry sees the key.
+        self.connect('key-press-event', self.on_power_key)
+
+    # ---- layout helpers
+    def add_card(self, row, login, name):
+        card = Card(login, name)
+        card.connect('clicked', self.on_card)
+        row.pack_start(card, False, False, 0)
+        self.cards.append(card)
+        return card
+
+    def show_other(self, on):
+        """Show the "Other user" card (selected) instead of the button."""
+        if on:
+            self.other_card.set_no_show_all(False)
+            self.other_card.show_all()
+        else:
+            self.other_card.hide()
+            self.other_card.set_no_show_all(True)
+        self.other_button.set_visible(not on)
+        for card in self.cards:
+            card.set_selected((card.login is None) == on and (on or card.login == self.user))
+
+    def play(self, due):
+        """Show the next frame; it was due at that time."""
+        now = time.monotonic()
+        self.playing = now - self.last_input < PLAY_SECONDS
+        if not self.playing:
+            return False
+        try:
+            self.frame, shown = self.animation.step()
+        except GLib.Error as exc:
+            print(f'login-ui: background frame {self.animation.index} is damaged, '
+                  f'showing the still picture: {exc.message}', file=sys.stderr)
+            self.frame = self.animation = None
+            self.playing = False
+            self.backdrop.queue_draw()
+            return False
+        self.backdrop.queue_draw()
+        # Keep the pace of the file, but do not hurry to catch up after a delay.
+        due = max(due + shown / 1000, now + 0.005)
+        GLib.timeout_add(max(1, round((due - time.monotonic()) * 1000)), self.play, due)
+        return False
+
+    def on_input(self, _widget, event):
+        if event.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.MOTION_NOTIFY,
+                          Gdk.EventType.BUTTON_PRESS, Gdk.EventType.TOUCH_BEGIN):
+            self.last_input = time.monotonic()
+            if self.animation is not None and not self.playing:
+                self.play(self.last_input)
+        return False
+
+    def draw_frame(self, cr, width, height):
+        pw, ph = self.frame.get_width(), self.frame.get_height()
+        scale = max(width / pw, height / ph)
+        cr.translate((width - pw * scale) / 2, (height - ph * scale) / 2)
+        cr.scale(scale, scale)
+        cr.set_source_surface(self.frame, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+        cr.get_source().set_extend(cairo.EXTEND_PAD)
+        cr.paint()
+        return False
+
+    def draw_background(self, widget, cr):
+        width = widget.get_allocated_width()
+        height = widget.get_allocated_height()
+        if self.frame is not None and width > 0 and height > 0:
+            return self.draw_frame(cr, width, height)
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
+        if self.picture is None or width < 1 or height < 1:
+            return False
+        if self.scaled is None or self.scaled[0] != (width, height):
+            pw, ph = self.picture.get_width(), self.picture.get_height()
+            scale = max(width / pw, height / ph)
+            sw, sh = max(1, round(pw * scale)), max(1, round(ph * scale))
+            image = self.picture.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+            self.scaled = ((width, height), image, (width - sw) / 2, (height - sh) / 2)
+        _, image, x, y = self.scaled
+        Gdk.cairo_set_source_pixbuf(cr, image, x, y)
+        cr.paint()
+        return False
+
+    def tick(self):
+        now = time.localtime()
+        self.clock.set_text(time.strftime('%H:%M', now))
+        self.date.set_text(time.strftime('%A, %-d %B', now))
+        return True
+
+    def say(self, text, error=False):
+        self.message.set_text(text)
+        context = self.message.get_style_context()
+        if error:
+            context.add_class('error')
+        else:
+            context.remove_class('error')
+
+    def set_busy(self, busy):
+        self.busy = busy
+        self.entry.set_sensitive(not busy)
+        self.name_entry.set_sensitive(not busy)
+        if not busy:
+            self.focus_input()
+
+    def focus_input(self):
+        if self.name_entry.get_visible() and not self.name_entry.get_text():
+            self.name_entry.grab_focus()
+        else:
+            self.entry.grab_focus()
+
+    # ---- greetd flow
+    def send(self, message, done):
+        self.set_busy(True)
+        self.worker.submit(message, done)
+
+    def choose(self, login):
+        """Start a login for the account; login None means "Other user"."""
+        if self.busy:
+            self.pending_user = ('choose', login)
+            return
+        self.user = login
+        self.show_other(login is None)
+        self.entry.set_text('')
+        self.say('')
+        if login is None:
+            self.name_entry.set_text('')
+            self.name_entry.show()
+            self.entry.hide()
+            self.cancel(lambda: self.name_entry.grab_focus())
+            return
+        self.name_entry.hide()
+        self.entry.show()
+        self.refusals = 0
+        self.begin(login)
+
+    def begin(self, login):
+        self.user = login
+        self.got_prompt = False
+
+        def create():
+            self.send({'type': 'create_session', 'username': login}, self.on_reply)
+        self.cancel(create)
+
+    def cancel(self, then):
+        if not self.session_open:
+            then()
+            return
+
+        def done(_reply):
+            self.session_open = False
+            self.set_busy(False)
+            then()
+        self.send({'type': 'cancel_session'}, done)
+
+    def on_reply(self, reply):
+        self.set_busy(False)
+        kind = reply.get('type')
+        if self.pending_user is not None:
+            _, login = self.pending_user
+            self.pending_user = None
+            if kind != 'error':
+                self.session_open = True
+            self.choose(login)
+            return
+        if kind == 'success':
+            self.session_open = True
+            self.start()
+        elif kind == 'auth_message':
+            self.session_open = True
+            self.got_prompt = True
+            self.prompt(reply.get('auth_message_type'), reply.get('auth_message') or '')
+        else:
+            self.failed(reply)
+
+    def prompt(self, kind, text):
+        text = text.strip()
+        if kind in ('secret', 'visible'):
+            self.entry.set_visibility(kind == 'visible')
+            label = text.rstrip(':').strip() or 'Password'
+            self.hint.set_text(label[:1].upper() + label[1:])
+            self.entry.show()
+            self.update_hint()
+            self.focus_input()
+            self.on_caps(self.keymap)
+        else:
+            # Informative PAM text needs no answer; show it and go on.
+            self.say(text, error=(kind == 'error'))
+            self.send({'type': 'post_auth_message_response', 'response': None}, self.on_reply)
+
+    def on_answer(self, _entry):
+        if self.busy or not self.session_open:
+            return
+        answer = self.entry.get_text()
+        self.entry.set_text('')
+        self.say('Checking…')
+        self.send({'type': 'post_auth_message_response', 'response': answer}, self.on_reply)
+
+    def failed(self, reply):
+        auth = reply.get('error_type') == 'auth_error'
+        if auth:
+            self.say('Wrong password', error=True)
+        else:
+            self.say(reply.get('description') or 'Login failed', error=True)
+        login = self.user
+        if not self.got_prompt and not auth:
+            self.refusals += 1
+        self.session_open = True  # cancel is harmless if greetd already dropped it
+        if login is None:
+            return
+        if self.refusals >= 2:
+            # greetd refused this account twice without asking anything.
+            self.refusals = 0
+            self.user = None
+            self.show_other(True)
+            self.entry.hide()
+            self.name_entry.set_text(login)
+            self.name_entry.show()
+            self.cancel(lambda: self.name_entry.grab_focus())
+            return
+
+        message = self.message.get_text()
+
+        def again():
+            self.begin(login)
+            self.say(message, error=True)
+        GLib.timeout_add(400, lambda: (again(), False)[1])
+
+    def on_name(self, entry):
+        name = entry.get_text().strip()
+        if not name or self.busy:
+            return
+        self.entry.show()
+        self.say('')
+        self.begin(name)
+
+    def start(self):
+        command = self.command
+        if self.session_box is not None:
+            command = self.sessions[self.session_box.get_active()][1]
+        if not command:
+            self.say('No session to start', error=True)
+            return
+        self.say('Starting…')
+        self.send({'type': 'start_session', 'cmd': command, 'env': []}, self.on_started)
+
+    def on_started(self, reply):
+        self.set_busy(False)
+        if reply.get('type') == 'success':
+            Gtk.main_quit()
+            return
+        self.say(reply.get('description') or 'The session could not be started', error=True)
+        if self.user:
+            self.begin(self.user)
+
+    # ---- input helpers
+    def hinted(self, entry, hint, text, top):
+        """GTK3 drops the placeholder while an entry has focus; keep a hint."""
+        hint.set_name('hint')
+        hint.set_text(text)
+        hint.set_halign(Gtk.Align.START)
+        hint.set_margin_start(18)
+        hint.set_margin_top(top)
+        hint.set_no_show_all(True)
+        for signal in ('changed', 'show', 'hide'):
+            entry.connect(signal, self.update_hint)
+        field = Gtk.Overlay()
+        field.add(entry)
+        field.add_overlay(hint)
+        field.set_overlay_pass_through(hint, True)
+        return field
+
+    def update_hint(self, *_args):
+        for entry, hint in ((self.entry, self.hint), (self.name_entry, self.name_hint)):
+            if entry.get_visible() and not entry.get_text():
+                hint.show()
+            else:
+                hint.hide()
+
+    def on_card(self, card):
+        self.choose(card.login)
+
+    def on_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.entry.set_text('')
+            self.say('')
+            return True
+        return False
+
+    def on_power_key(self, _widget, event):
+        button = self.power_keys.get(event.keyval)
+        if button is None:
+            return False
+        if button.get_sensitive():
+            button.clicked()
+        return True
+
+    def on_caps(self, keymap):
+        on = keymap.get_caps_lock_state() and self.entry.get_visible()
+        self.caps.set_text('Caps Lock is on' if on else '')
+
+    def on_power(self, _button, action, label):
+        for button in self.power_buttons:
+            button.set_sensitive(False)
+        self.say('Restarting…' if action == 'reboot' else 'Shutting down…')
+        try:
+            proc = subprocess.Popen([self.args.power_command, action],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE)
+        except OSError as exc:
+            self.power_failed(label, str(exc))
+            return
+
+        def wait():
+            _, err = proc.communicate()
+            if proc.returncode != 0:
+                GLib.idle_add(self.power_failed, label, err.decode(errors='replace').strip())
+        threading.Thread(target=wait, daemon=True).start()
+
+    def power_failed(self, label, detail):
+        for button in self.power_buttons:
+            button.set_sensitive(True)
+        print(f'login-ui: {label} failed: {detail}', file=sys.stderr)
+        self.say(f'{label} is not possible right now', error=True)
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--command', help='session command line (default: first X session)')
+    parser.add_argument('--session-wrapper', default='/usr/local/libexec/greetd/start-x',
+                        help='prefix for commands read from /usr/share/xsessions')
+    parser.add_argument('--background', default=BACKGROUND)
+    parser.add_argument('--power-command', default='/usr/bin/loginctl')
+    args = parser.parse_args()
+    args.socket = os.environ.get('GREETD_SOCK')
+    if not args.socket:
+        print('login-ui: GREETD_SOCK is not set', file=sys.stderr)
+        return 1
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    window = LoginScreen(args)
+    display = Gdk.Display.get_default()
+    monitor = display.get_primary_monitor() or display.get_monitor(0)
+    if monitor is not None:
+        geometry = monitor.get_geometry()
+        window.set_default_size(geometry.width, geometry.height)
+    # Go fullscreen once the window is mapped. Asking before the first
+    # commit makes wlroots log "A configure is scheduled for an
+    # uninitialized xdg_surface" (cage sizes the window anyway).
+    window.connect('map', lambda w: w.fullscreen())
+    window.show_all()
+    if window.cards:
+        window.choose(window.cards[0].login)
+    Gtk.main()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

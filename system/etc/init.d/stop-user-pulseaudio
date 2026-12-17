@@ -1,0 +1,41 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          stop-user-pulseaudio
+# Required-Start:
+# Required-Stop:
+# Should-Stop:       elogind greetd
+# Default-Start:
+# Default-Stop:      0 6
+# Short-Description: Stop user PulseAudio daemons before the session ends
+# Description:       When greetd ends the login session, elogind removes
+#                    /run/user/UID at once. A PulseAudio daemon that is still
+#                    running then cannot reach its runtime directory on exit
+#                    and logs "pa_get_runtime_dir: Failed to create secure
+#                    directory". Stop the daemons first, with autospawn turned
+#                    off so a session client cannot start a new one.
+### END INIT INFO
+
+. /lib/lsb/init-functions
+
+case "$1" in
+stop)
+	# Read by /etc/pulse/client.conf.d/01-enable-autospawn.conf; the system
+	# is going down, so no client may respawn the daemon from here on.
+	echo "autospawn=no" > /run/pulseaudio-enable-autospawn
+	pids=$(/usr/bin/pgrep -x pulseaudio) || exit 0
+	log_action_msg "Stopping user PulseAudio daemons"
+	kill -TERM $pids 2>/dev/null
+	tries=0
+	while [ "$tries" -lt 50 ] && /usr/bin/pgrep -x pulseaudio >/dev/null; do
+		sleep 0.1
+		tries=$((tries + 1))
+	done
+	;;
+start|restart|force-reload|status)
+	;;
+*)
+	echo "Usage: $0 stop" >&2
+	exit 3
+	;;
+esac
+exit 0

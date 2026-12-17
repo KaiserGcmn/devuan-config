@@ -1,0 +1,26 @@
+Description: seatd-libseat: balance the input lock on the first enable
+ enable_seat() calls xf86VTEnter() for the first seat enable at start-up
+ too, although xf86VTLeave() never ran before it. xf86VTEnter() ends
+ with input_unlock(), so input_mutex_count is -1 after start-up while
+ input_mutex is free. At exit xf86VTLeave() takes the lock again and
+ input_force_unlock() trusts the counter, so the main thread keeps
+ input_mutex. The input thread then blocks in input_lock() and the
+ main thread waits for it in pthread_join() forever.
+ .
+ seat_info.active is FALSE only before the first enable, so take the
+ lock that xf86VTEnter() releases in that case.
+Bug-Devuan: https://bugs.devuan.org/994
+---
+--- a/hw/xfree86/os-support/linux/seatd-libseat.c
++++ b/hw/xfree86/os-support/linux/seatd-libseat.c
+@@ -70,6 +70,10 @@
+     InputInfoPtr pInfo;
+     (void) userdata;
+     LogMessage(X_INFO, "seatd_libseat enable\n");
++    /* Nothing was left before the first enable, so take the input
++     * lock that xf86VTEnter() releases. */
++    if (!seat_info.active)
++        input_lock();
+     seat_info.active = TRUE;
+     seat_info.vt_active = TRUE;
+ 

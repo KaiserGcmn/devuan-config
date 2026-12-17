@@ -1,0 +1,38 @@
+# dunst countdown bar (2026-12-10)
+
+A 3 px bar on the bottom edge of the notification fills from left to right over the
+notification's timeout (urgency highlight gradient: ice → cobalt); when it is full the notification closes.
+
+- Patch: `dunst-countdown.patch` (dunst 1.12.2, 8 files). New settings:
+  - `[global] countdown_bar_height = 3` (0 = off, default 0)
+  - rule key `countdown_bar = no`: no bar is drawn for the notifications of that rule
+  - Not drawn for notifications without a timeout (timeout 0, e.g. critical) and for notifications
+    with their own progress bar (volume/brightness/battery HUD).
+  - While the bar is on screen it redraws 20 frames per second (with 2 notifications ~4.5% of a single core).
+- Installed: `~/.local/bin/dunst` (before /usr/bin in PATH; dwm-services
+  starts it, see /etc/dwm/services.conf) and the D-Bus redirection
+  `~/.local/share/dbus-1/services/org.knopwob.dunst.service`.
+  apt's `/usr/bin/dunst` is left untouched; `dunstctl` comes from the package.
+- dunstrc: `countdown_bar_height = 3`; low 5 s, normal 8 s; in the `[hud-osd]` and
+  `[dwm-dnd]` rules `countdown_bar = no`.
+
+## Rebuild (if the dunst package is updated)
+
+    sh ~/.local/src/desktop-patches/dunst-countdown/build.sh
+
+Downloads the source of the installed Debian version from deb.debian.org, verifies it with the .dsc SHA-256,
+applies the patch, builds with Debian's hardening flags, runs the upstream
+tests (does not install if they fail) and replaces `~/.local/bin/dunst`.
+Then: `dwm-services restart dunst`
+
+## Rollback
+
+    rm ~/.local/bin/dunst ~/.local/share/dbus-1/services/org.knopwob.dunst.service
+    dwm-services restart dunst
+
+The packaged dunst does not recognise the new keys and only gives a warning; if wanted, the
+`countdown_bar_height` and `countdown_bar` lines are deleted from dunstrc.
+
+2026-12-17, two fixes in dunst-countdown.patch:
+- queues.c: the first version put the countdown check between an `if` and its `else`. A popup without the bar (volume, brightness) then made dunst loop about 25,000 times a second while it was shown. `test_datachange_countdown` in test/queues.c catches this; build.sh runs it.
+- x11/x.c: changes of the root window's name (the dwm status text, every second) are ignored. Each one made dunst ask the X server for the focus and the full screen state. Full screen is still noticed through ConfigureNotify (checked with `fullscreen = pushback`).

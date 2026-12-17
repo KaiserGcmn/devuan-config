@@ -1,0 +1,101 @@
+# devuan-config
+
+My desktop on Devuan 6 (excalibur): dwm on X11, with sysvinit and elogind, no systemd.
+It runs on an ASUS ExpertBook B3405CCA (Intel Core Ultra 7 255H, 1920x1200).
+
+Black background, dimmed white text, steel grey, blue for what is selected. Red is kept for warnings.
+
+## What it is made of
+
+| Part | Program | Where |
+|---|---|---|
+| Window manager and bar | dwm 6.8 with a tray and clickable panels | `src/dwm` |
+| Bar panels: clock, calendar, timer, top programs, power | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light | own | `home/.local/bin/quick-settings` |
+| Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
+| Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
+| Lock screen | xsecurelock with its own clock and password field | `src/lock-plain`, `system/usr/local/libexec/dwm-lock` |
+| Wallpaper: picture, GIF or video, for desktop, login and lock | own | `system/usr/local/bin/dwm-wallpaper` |
+| Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
+| Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
+| GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot` |
+| Font | [Maple Mono](https://github.com/subframe7536/maple-font) | not included, install it yourself |
+
+## Folders
+
+- `home/` is copied from `~`, `system/` from `/`.
+- `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
+- `prebuilt/` has three programs whose changed source is lost: dmenu 5.4 (centred), slstatus 1.1 (texts of the bar)
+  and xsecurelock 1.9.0 (power buttons on the lock screen). They are x86-64 binaries for Devuan 6.
+- `icons/` has the icon theme as an archive.
+
+## Using it
+
+This is a copy of my own setup, not an installer, and it has not been tried on another computer.
+Take the parts you want.
+
+1. Install the packages: `sudo apt install $(grep -v '^#' packages.txt)`
+2. Copy what you want from `home/` to `~` and from `system/` to `/`. Four files in there need your user name in place
+   of `USER`: `grep -rlw USER home system`
+3. Build dwm: `cd src/dwm && ./build.sh install`. `src/lock-plain`, `src/urxvt` and `src/dunst-countdown` have a
+   `build.sh` too. `urxvt-local-check` and some notes expect these folders in `~/.local/src/desktop-patches`.
+4. Unpack the icons: `tar -C ~/.local/share/icons -xf icons/breeze-dark-white.tar.xz`
+5. Turn on the init scripts you copied: `sudo update-rc.d NAME defaults`
+6. Super+P changes the power mode without a password only with this line in a file in `/etc/sudoers.d`
+   (check it with `visudo -cf FILE` first):
+
+       YOUR_NAME ALL=(root) NOPASSWD: /usr/sbin/tlp start, /usr/sbin/tlp ac, /usr/sbin/tlp bat
+
+Made for this laptop, so leave them out on another one: everything named `expertbook`, `nvme-shutdown-audit`,
+`system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools` and
+`system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
+[Devuan bug #994](https://bugs.devuan.org/994); read `src/xorg-exit-hang/README.md` before using it.
+
+Two small programs in `services.conf` are not here: [snixembed](https://git.sr.ht/~steef/snixembed) (tray icons of newer
+programs) is unchanged, and `xwinwrap` is only needed for GIF and video wallpapers.
+
+## Keys
+
+| Keys | What they do |
+|---|---|
+| Alt+Return, Alt+P | terminal, program menu |
+| Alt+Q | close the window |
+| Alt+1 … 6, with Shift | go to a tag, move the window there |
+| Alt+J, Alt+K | next, previous window |
+| Alt+H, Alt+L | narrower, wider main area |
+| Alt+T, Alt+F, Alt+M | tiled, floating, one window at a time |
+| Alt+Shift+Space | let one window float |
+| Alt+N | do not disturb |
+| Alt+Ctrl+L | lock |
+| Alt+Shift+Q | log out |
+| Super+A, Super+N, Super+P | quick settings, notifications, power mode |
+| Print | screenshot |
+
+All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
+
+## Not included
+
+- Passwords, keys, saved networks, addresses and serial numbers.
+- Wallpapers and sounds, because they are not mine to share. The scripts look for these sounds in `~/customsounds`:
+  `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
+  `Charging.mp3` and `NoCharging.mp3`.
+
+## Keeping it up to date
+
+`./update.py` copies everything listed in `files.txt` again, takes out what `private.local` lists (that file is never committed) and then looks for private data:
+this computer's addresses, Wi-Fi names, disk ids and serial numbers, and anything that looks like a key or an e-mail
+address. It commits nothing. `./update.py check` only looks.
+
+## Licences
+
+My own scripts and settings are under the MIT licence (`LICENSE`). The rest keeps its own licence, with the texts in
+`licenses/`:
+
+- dwm and dmenu: MIT. slstatus: ISC.
+- xsecurelock and `src/lock-plain`, which is based on it: Apache 2.0, changed by me.
+- dunst patch: BSD 3-clause. urxvt patches: GPL 3.
+- GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
+- Icons: LGPL 3, recoloured from KDE's Breeze.
+- Mute LED driver: GPL 2.
+- Cursor: "Red and Black Cursor Set" by yeetboi, public domain.
+- Fonts inside the GRUB theme: Maple Mono and GNU Unifont, SIL OFL 1.1.

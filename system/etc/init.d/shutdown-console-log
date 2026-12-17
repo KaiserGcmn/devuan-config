@@ -1,0 +1,41 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          shutdown-console-log
+# Required-Start:
+# Required-Stop:     umountroot
+# Default-Start:
+# Default-Stop:      0 6
+# X-Stop-After:      umountfs
+# Short-Description: Save the shutdown console text
+# Description:       Shutdown messages ([FAIL] lines included) are printed
+#                    after syslog has stopped, so no log keeps them. Just
+#                    before / goes read-only, copy the text of the visible
+#                    console to /var/log/shutdown-console.log (the previous
+#                    one is kept as .1).
+### END INIT INFO
+
+LOG=/var/log/shutdown-console.log
+
+case "$1" in
+	start)
+		;;
+	stop)
+		[ -r /dev/vcsa ] && [ -r /dev/vcs ] || exit 0
+		# /dev/vcsa starts with the screen size: rows, columns.
+		set -- $(od -An -tu1 -N2 /dev/vcsa)
+		rows=$1 cols=$2
+		[ -n "$cols" ] && [ "$cols" -gt 0 ] || exit 0
+		[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
+		{
+			echo "# $(date '+%F %T'), runlevel $(runlevel), console ${cols}x$rows"
+			fold -w "$cols" /dev/vcs | sed -e 's/ *$//' -e '/./,$!d'
+		} > "$LOG"
+		chgrp adm "$LOG" 2>/dev/null
+		chmod 640 "$LOG"
+		;;
+	*)
+		echo "Usage: $0 {start|stop}" >&2
+		exit 3
+		;;
+esac
+exit 0

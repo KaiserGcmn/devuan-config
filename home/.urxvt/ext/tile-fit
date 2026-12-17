@@ -1,0 +1,38 @@
+#! perl
+# tile-fit: let dwm give the window exactly the size of its tile.
+#
+# urxvt asks the window manager to size it in whole character cells
+# (WM_NORMAL_HINTS resize increment = cell size). dwm honours that, so a tiled
+# terminal came out up to one cell smaller than its tile and left gaps between
+# windows. This removes the increment from the hints before the window is
+# mapped and keeps urxvt from writing it back on later resizes. The remainder
+# that is not a whole cell is drawn as background at the right/bottom edge.
+# Loaded through URxvt.perl-ext-common in ~/.Xresources.
+
+use strict;
+use warnings;
+
+use constant PResizeInc => 1 << 6;
+
+sub drop_increment {
+   my ($term) = @_;
+   my $atom = $term->XInternAtom ("WM_NORMAL_HINTS");
+   my ($type, $format, $octets) = $term->XGetWindowProperty ($term->parent, $atom);
+   return unless defined $octets && $format == 32 && length $octets;
+
+   # Format-32 data travels as native longs; WM_SIZE_HINTS has 18 fields:
+   # flags x y w h min_w min_h max_w max_h inc_w inc_h aspect(4) base_w base_h gravity
+   my @hints = unpack 'l!*', $octets;
+   return unless @hints >= 11 && $hints[0] & PResizeInc;
+   $hints[0] &= ~PResizeInc;
+   @hints[9, 10] = (0, 0);
+   $term->XChangeProperty ($term->parent, $atom, $type, 32, pack 'l!*', @hints);
+}
+
+sub on_start {
+   drop_increment ($_[0]{term});
+   ()
+}
+
+# A true return value makes urxvt skip setting the size hints again.
+sub on_resize_all_windows { 1 }

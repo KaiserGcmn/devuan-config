@@ -1,0 +1,107 @@
+#!/bin/sh
+# Play a short sound effect with the least possible delay.
+#
+# Two things delayed these sounds. A fresh mpv needs about 60 ms to start and
+# adds its own 45 ms buffer. And an idle sink keeps about 2 s of silence queued
+# in the hardware buffer: a stream that does not ask for a small latency
+# (pactl play-sample, paplay without --latency-msec) waits behind all of it
+# and is heard roughly 1.9 s late. A stream that asks for a small latency
+# makes the sink shrink that buffer within about 50 ms.
+#
+# So the file is converted once (leading near-silence trimmed, optional gain)
+# into a WAV in the cache, and every play is paplay on that WAV with an
+# explicit latency request. paplay is a small C program that starts in a few
+# milliseconds, and it stays alive for the length of the sound, so a lock the
+# caller holds across it still covers the whole playback (and killing it
+# stops the sound). While the WAV does not exist yet (first use, or the file
+# changed) mpv plays the file as before and the WAV is made in the background.
+#
+# Usage: dwm-sound [--client NAME] [--gain DB] [--] FILE
+#        dwm-sound --preload [--gain DB] [--] FILE...
+set -eu
+export LC_ALL=C
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/dwm-sound"
+# Skip only the leading near-silence; keep internal pauses and a 10 ms onset margin.
+trim='silenceremove=start_periods=1:start_duration=0.002:start_threshold=-60dB:start_silence=0.01:detection=peak:window=0.005'
+# Bump when the conversion changes, so older cached files are not reused.
+version=2
+# Requested playback latency in ms. Small enough that the idle sink shrinks its
+# buffer at once; the same 50 ms target the mpv players used.
+latency=50
+client=Sound gain= preload=0
+
+usage() {
+    echo 'usage: dwm-sound [--client NAME] [--gain DB] [--] FILE' >&2
+    echo '       dwm-sound --preload [--gain DB] [--] FILE...' >&2
+    exit 2
+}
+while [ $# -gt 0 ]; do
+    case $1 in
+        --client) [ $# -ge 2 ] || usage; client=$2; shift 2;;
+        --gain) [ $# -ge 2 ] || usage; gain=$2; shift 2;;
+        --preload) preload=1; shift;;
+        --) shift; break;;
+        -*) usage;;
+        *) break;;
+    esac
+done
+[ $# -ge 1 ] || usage
+[ "$preload" = 1 ] || [ $# -eq 1 ] || usage
+# Whole decibels only: the value ends up in an ffmpeg/mpv filter expression.
+case $gain in
+    '') ;;
+    -|*[!0-9-]*|?*-*|??????*) usage;;
+esac
+
+filter=$trim
+[ -z "$gain" ] || filter="$filter,volume=${gain}dB"
+
+# Sets $wav for the current $file; the name changes when the file does.
+wav_path() {
+    stamp=$(stat -c '%Y-%s' -- "$file") || return 1
+    wav="$cache/snd-v$version-${file##*/}-$stamp-g${gain:-0}.wav"
+}
+
+convert() {
+    [ ! -s "$wav" ] || return 0
+    mkdir -p -- "$cache"
+    # A private temporary name: a preload and a fallback may convert at once.
+    ffmpeg -nostdin -v error -y -i "file:$file" -af "$filter" \
+        -ar 48000 -ac 2 -c:a pcm_s16le -f wav "$wav.part.$$" </dev/null || {
+        rm -f -- "$wav.part.$$"
+        return 1
+    }
+    mv -f -- "$wav.part.$$" "$wav"
+    # Forget conversions of earlier versions of the same file (same gain only:
+    # another gain of the same file is a different, still used conversion).
+    for old in "$cache/snd-v$version-${file##*/}-"*"-g${gain:-0}.wav"; do
+        [ "$old" = "$wav" ] || rm -f -- "$old"
+    done
+}
+
+if [ "$preload" = 1 ]; then
+    status=0
+    for file in "$@"; do
+        [ -f "$file" ] && [ -r "$file" ] || continue
+        wav_path || continue
+        convert || status=1
+    done
+    exit "$status"
+fi
+
+file=$1
+[ -f "$file" ] && [ -r "$file" ] || exit 0
+wav_path || exit 0
+if [ -s "$wav" ]; then
+    exec paplay --client-name="$client" --stream-name="$client" \
+        --latency-msec="$latency" -- "$wav" </dev/null >/dev/null
+fi
+
+# Not converted yet: make the WAV for next time without holding the caller's
+# locks (file descriptors 8 and 9), and play the file the slower way right now.
+convert 8>&- 9>&- &
+exec mpv --no-config --load-scripts=no --no-video --audio-display=no \
+    --input-terminal=no --msg-level=all=error --stop-screensaver=no --ao=pulse \
+    --audio-client-name="$client" --volume=100 \
+    --audio-buffer=0.05 --pulse-buffer=50 \
+    --af="lavfi=[$filter]" -- "$file" </dev/null

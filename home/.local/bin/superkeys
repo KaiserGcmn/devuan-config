@@ -1,0 +1,143 @@
+#!/usr/bin/python3
+"""Super-key shortcuts for dwm (its own bindings are all Alt-based), 2026-12-11.
+
+Grabs the keys below on the root window and runs their command. dwm-services
+keeps it running (/etc/dwm/services.conf). A key that another program holds is
+tried again every 10 s.
+Caps Lock / Num Lock states are grabbed too, so the keys work with them on.
+Holding a key runs its command once (auto-repeat is ignored).
+"""
+import ctypes
+import os
+import select
+import signal
+import subprocess
+import sys
+
+BINDINGS = {
+    'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
+    'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
+    'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, saver)
+}
+
+Mod4Mask, LockMask, Mod2Mask = 1 << 6, 1 << 1, 1 << 4
+KeyPress, KeyRelease, GrabModeAsync = 2, 3, 1
+AnyModifier, BadAccess = 1 << 15, 10
+GRAB_RETRY = 10        # seconds
+REPEAT_GAP_MS = 1000   # a press this soon after the last one, with no release between, is auto-repeat
+
+x = ctypes.CDLL('libX11.so.6')
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x.XDefaultRootWindow.restype = ctypes.c_ulong
+x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x.XStringToKeysym.restype = ctypes.c_ulong
+x.XStringToKeysym.argtypes = [ctypes.c_char_p]
+x.XKeysymToKeycode.restype = ctypes.c_ubyte
+x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+x.XGrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong,
+                       ctypes.c_int, ctypes.c_int, ctypes.c_int]
+x.XUngrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong]
+x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x.XPending.argtypes = [ctypes.c_void_p]
+x.XConnectionNumber.argtypes = [ctypes.c_void_p]
+x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x.XkbSetDetectableAutoRepeat.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+
+
+class XKeyEvent(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('window', ctypes.c_ulong), ('root', ctypes.c_ulong),
+                ('subwindow', ctypes.c_ulong), ('time', ctypes.c_ulong), ('x', ctypes.c_int),
+                ('y', ctypes.c_int), ('x_root', ctypes.c_int), ('y_root', ctypes.c_int),
+                ('state', ctypes.c_uint), ('keycode', ctypes.c_uint), ('same_screen', ctypes.c_int)]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [('type', ctypes.c_int), ('xkey', XKeyEvent), ('pad', ctypes.c_long * 24)]
+
+
+class XErrorEvent(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_int), ('display', ctypes.c_void_p), ('resourceid', ctypes.c_ulong),
+                ('serial', ctypes.c_ulong), ('error_code', ctypes.c_ubyte), ('request_code', ctypes.c_ubyte),
+                ('minor_code', ctypes.c_ubyte)]
+
+
+grab_failed = []
+ERRHANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(XErrorEvent))
+
+
+@ERRHANDLER
+def on_error(display, event):
+    e = event.contents
+    if e.error_code == BadAccess:   # another client already holds the key
+        grab_failed.append(1)
+    else:
+        print('superkeys: X error %d (request %d)' % (e.error_code, e.request_code), file=sys.stderr, flush=True)
+    return 0
+
+
+def grab(d, root, code):
+    """Take a key with every Caps Lock / Num Lock state. False when another program has it."""
+    grab_failed.clear()
+    for extra in (0, LockMask, Mod2Mask, LockMask | Mod2Mask):
+        x.XGrabKey(d, code, Mod4Mask | extra, root, 1, GrabModeAsync, GrabModeAsync)
+    x.XSync(d, 0)
+    if grab_failed:
+        x.XUngrabKey(d, code, AnyModifier, root)
+    return not grab_failed
+
+
+def child_setup():
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # the parent's SIG_IGN must not leak into commands
+
+
+def main():
+    d = x.XOpenDisplay(None)
+    if not d:
+        sys.exit('superkeys: cannot open display')
+    x.XSetErrorHandler(on_error)
+    root = x.XDefaultRootWindow(d)
+    actions, missing = {}, {}   # keycode -> command, keycode -> key not grabbed yet
+    for key, cmd in BINDINGS.items():
+        code = x.XKeysymToKeycode(d, x.XStringToKeysym(key.encode()))
+        if not code:
+            print('superkeys: no %s key on this keyboard' % key, file=sys.stderr, flush=True)
+            continue
+        actions[code] = cmd
+        if not grab(d, root, code):
+            missing[code] = key
+            print('superkeys: Super+%s is held by another program, trying again' % key.upper(),
+                  file=sys.stderr, flush=True)
+    # Auto-repeat then sends presses without releases between them, so repeats can be told apart.
+    x.XkbSetDetectableAutoRepeat(d, 1, None)
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # no zombies from spawned commands
+    ev = XEvent()
+    held = {}   # keycode -> X time of its last press while held
+    while True:
+        if not x.XPending(d) and not select.select([x.XConnectionNumber(d)], [], [],
+                                                   GRAB_RETRY if missing else None)[0]:
+            for code in [c for c in missing if grab(d, root, c)]:
+                print('superkeys: Super+%s works now' % missing.pop(code).upper(), file=sys.stderr, flush=True)
+            continue
+        x.XNextEvent(d, ctypes.byref(ev))
+        code = ev.xkey.keycode
+        if ev.type == KeyRelease:
+            held.pop(code, None)
+            continue
+        if ev.type != KeyPress or code not in actions:
+            continue
+        last = held.get(code)
+        held[code] = ev.xkey.time
+        # The time check also recovers if a release was ever lost (e.g. to a screen locker grab).
+        if last is not None and (ev.xkey.time - last) % (1 << 32) < REPEAT_GAP_MS:
+            continue
+        try:
+            subprocess.Popen(actions[code], start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, preexec_fn=child_setup)
+        except OSError as e:
+            print('superkeys: %s' % e, file=sys.stderr, flush=True)
+
+
+if __name__ == '__main__':
+    main()

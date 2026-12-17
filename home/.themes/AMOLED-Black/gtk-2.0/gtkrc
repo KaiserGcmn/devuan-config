@@ -1,0 +1,26 @@
+# AMOLED Black legacy GTK 2 compatibility, using the distribution's Adwaita engine.
+include "/usr/share/themes/Adwaita-dark/gtk-2.0/gtkrc"
+
+gtk-color-scheme = "text_color:#dfe2e5\nbase_color:#0a0c0f\nfg_color:#dfe2e5\nbg_color:#0a0c0f\nselected_fg_color:#e2e4e8\nselected_bg_color:#3760a3\ninsensitive_fg_color:#858585\ninsensitive_bg_color:#0a0c0f\nmenu_color:#0a0c0f\nwindow_color:#0a0c0f\ntooltip_fg_color:#e2e4e8\ntooltip_bg_color:#0a0c0f\nlink_color:#6baaee\nvisited_link_color:#508fec"
+
+style "amoled-black" {
+  bg[NORMAL] = "#0a0c0f"
+  bg[ACTIVE] = "#15181c"
+  bg[PRELIGHT] = "#1c1e1f"
+  bg[SELECTED] = "#3760a3"
+  bg[INSENSITIVE] = "#0a0c0f"
+  fg[NORMAL] = "#dfe2e5"
+  fg[ACTIVE] = "#e2e4e8"
+  fg[PRELIGHT] = "#e2e4e8"
+  fg[SELECTED] = "#e2e4e8"
+  fg[INSENSITIVE] = "#858585"
+  base[NORMAL] = "#0a0c0f"
+  base[ACTIVE] = "#0a0c0f"
+  base[SELECTED] = "#3760a3"
+  base[INSENSITIVE] = "#0a0c0f"
+  text[NORMAL] = "#dfe2e5"
+  text[ACTIVE] = "#e2e4e8"
+  text[SELECTED] = "#e2e4e8"
+  text[INSENSITIVE] = "#858585"
+}
+widget "*" style "amoled-black"

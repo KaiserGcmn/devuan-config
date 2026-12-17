@@ -1,0 +1,3 @@
+# Boot-time self-test of the power key setup (tap = lock, hold = hardware off).
+# Shows an alert in the user session if an update broke it; see /usr/local/libexec/dwm-powerkey.
+@reboot root /usr/local/libexec/dwm-powerkey --self-test

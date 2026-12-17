@@ -1,0 +1,31 @@
+#!/bin/sh
+# Dunst hook: never interpret or log notification titles, bodies or URLs.
+set -eu
+case "${DUNST_APP_NAME:-${1:-}}" in
+    dwm-volume|dwm-brightness|dwm-dnd) exit 0 ;;
+    # quick-tray rings for the timer, also in do-not-disturb.
+    clock-timer) exit 0 ;;
+esac
+case "${DUNST_STACK_TAG:-}" in
+    # usb-sounds already plays the charger sounds.
+    dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac) exit 0 ;;
+esac
+
+sound="${DWM_NOTIFICATION_SOUND:-$HOME/customsounds/Notificationrecieved.mp3}"
+[ -r "$sound" ] || exit 0
+for command in dwm-sound flock dunstctl; do
+    command -v "$command" >/dev/null 2>&1 || exit 0
+done
+# Do-not-disturb (dwm-dnd) stays quiet; critical alerts that get through
+# it are still heard.
+if [ "${DUNST_URGENCY:-}" != CRITICAL ]; then
+    [ "$(dunstctl is-paused 2>/dev/null)" != true ] || exit 0
+fi
+
+umask 077
+exec 9>"${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/dunst-notification-sound.lock"
+# Overlapping notifications share one sound, without a playback queue.
+flock -n 9 || exit 0
+# dwm-sound stays alive for the length of the sound, so the lock above still
+# covers the whole playback.
+exec dwm-sound --client Notifications -- "$sound" </dev/null >/dev/null 2>&1

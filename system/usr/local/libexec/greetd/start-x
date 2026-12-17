@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run on the login VT. Debian startx automatically supplies vtN and -keeptty.
+set -eu
+if [ "$#" -eq 0 ]; then
+    printf '%s\n' 'No X11 session command was supplied.' >&2
+    exit 1
+fi
+export XDG_SESSION_TYPE=x11
+# The seat manager here is elogind; seatd is not installed. Tell libseat
+# (Xorg opens the seat through it) to use logind directly instead of first
+# trying /run/seatd.sock ("Backend 'seatd' failed to open seat").
+export LIBSEAT_BACKEND=logind
+case "$*" in
+    'dbus-run-session dwm'|dwm|/usr/local/bin/dwm-session)
+        export DESKTOP_SESSION=dwm XDG_SESSION_DESKTOP=dwm XDG_CURRENT_DESKTOP=dwm
+        ;;
+esac
+exec /usr/bin/startx /usr/local/libexec/greetd/session-x "$@" -- -nolisten tcp
