@@ -35,6 +35,7 @@
 ~/.themes/AMOLED-Black
 ~/.vscode/extensions/local.amoled-black-*
 ~/.local/share/dbus-1/services
+~/.local/share/bash-completion/completions/dwm-*
 /usr/share/qt5ct/colors/amoled-black.conf
 /usr/share/icons/red-and-black
 /boot/grub/themes/devuan-neon
@@ -116,6 +117,7 @@
 
 # compiled programs whose changed source is lost (see README)
 /usr/local/bin/dmenu -> prebuilt/dmenu
+/usr/local/bin/stest -> prebuilt/stest
 /usr/local/bin/slstatus -> prebuilt/slstatus
 /usr/local/bin/xsecurelock-power -> prebuilt/xsecurelock-power
 

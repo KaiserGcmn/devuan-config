@@ -26,7 +26,8 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
 - `prebuilt/` has three programs whose changed source is lost: dmenu 5.4 (centred), slstatus 1.1 (texts of the bar)
-  and xsecurelock 1.9.0 (power buttons on the lock screen). They are x86-64 binaries for Devuan 6.
+  and xsecurelock 1.9.0 (power buttons on the lock screen), and `stest`, which dmenu needs. They are x86-64
+  binaries for Devuan 6.
 - `icons/` has the icon theme as an archive.
 
 ## Using it
