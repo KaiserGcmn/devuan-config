@@ -20,6 +20,7 @@ import datetime
 import math
 import os
 import re
+import shutil
 import sys
 import time
 from importlib.machinery import SourceFileLoader
@@ -660,13 +661,14 @@ def make_windows(qs):
                     grid.attach(cell, k, 1 + i, 1, 1)
                 self.rows.append(cells)
             self.page.pack_start(grid, False, False, 0)
-            link = qs.styled(Gtk.Button(label='Open btm'), 'qs-link')
-            link.connect('clicked', lambda *_: (qs.spawn(['urxvt', '-e', 'btm']), self.destroy()))
-            foot = qs.margins(Gtk.Box(), 8, 14, 8, 14)
-            foot.pack_start(link, False, False, 0)
-            wrap = qs.margins(qs.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
-            wrap.add(foot)
-            self.page.pack_start(wrap, False, False, 0)
+            if shutil.which('btm'):
+                link = qs.styled(Gtk.Button(label='Open btm'), 'qs-link')
+                link.connect('clicked', lambda *_: (qs.spawn(['urxvt', '-e', 'btm']), self.destroy()))
+                foot = qs.margins(Gtk.Box(), 8, 14, 8, 14)
+                foot.pack_start(link, False, False, 0)
+                wrap = qs.margins(qs.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
+                wrap.add(foot)
+                self.page.pack_start(wrap, False, False, 0)
             self.update()
             GLib.timeout_add(1000, lambda: (self.update(), GLib.timeout_add_seconds(2, self.update), False)[2])
 

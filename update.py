@@ -6,7 +6,8 @@
 
 Nothing is committed or uploaded. The check takes this computer's own network
 addresses, Wi-Fi names, disk ids, serial numbers and e-mail address and fails
-if one of them, or anything that looks like a key, is in the repository.
+if one of them, or anything that looks like a key, is in the repository. It also
+fails if parts.txt, the list of install.sh, does not mention a file.
 """
 import fnmatch
 import glob
@@ -186,6 +187,28 @@ LOOKS_PRIVATE = {
 PUBLIC = re.compile(r'^licenses/|(^|/)(LICENSE|COPYING)[^/]*$')
 
 
+def parts():
+    """The paths named in parts.txt, which tells install.sh what to do with them."""
+    with open(os.path.join(REPO, 'parts.txt')) as f:
+        return [line.split(' -> ')[0].strip() for line in f if line.strip() and line[0] not in '#[']
+
+
+def check_parts():
+    """Every copied file belongs to a part of install.sh, and every path there exists."""
+    named, good = parts(), True
+    for path, _ in text_files():
+        place = os.path.relpath(path, REPO)
+        if place.split('/')[0] in ('home', 'system', 'system-root', 'prebuilt') and not any(
+                place == name or place.startswith(name + '/') for name in named):
+            print(f'not in parts.txt: {place}')
+            good = False
+    for name in named:
+        if not os.path.exists(os.path.join(REPO, name)):
+            print(f'in parts.txt, but missing: {name}')
+            good = False
+    return good
+
+
 def check():
     found = []
     # The GitHub name differs from the login name only in its capitals.
@@ -218,7 +241,8 @@ def main():
         clean()
         for path in missing:
             print(f'not found: {path}')
-    sys.exit(0 if check() else 1)
+    results = check_parts(), check()
+    sys.exit(0 if all(results) else 1)
 
 
 if __name__ == '__main__':

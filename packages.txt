@@ -1,81 +1,49 @@
-# Packages the desktop uses, names as in Devuan 6 (excalibur).
-# sudo apt install $(grep -v '^#' packages.txt)
+# Packages of each part of install.sh, names as in Devuan 6 (excalibur).
 
+[desktop]
 # session
-xserver-xorg-core
-xinit
-x11-xserver-utils
-x11-apps
-sysvinit-core
-elogind
-libpam-elogind
-greetd
-cage
-tuigreet
-xsecurelock
-xss-lock
-fprintd
-libpam-fprintd
-mate-polkit
-xsettingsd
-
+xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils x11-xkb-utils x11-utils
+elogind libpam-elogind dbus dbus-bin dbus-daemon xss-lock xsecurelock fprintd libpam-fprintd
+mate-polkit xsettingsd gnome-keyring
 # programs
-rxvt-unicode
-dunst
-libnotify-bin
-flameshot
-fastfetch
-eza
-thunar
-mousepad
-qimgv
-zathura
-vlc
-mpv
-ffmpeg
-xdotool
-breeze-icon-theme
-qt5ct
-fonts-symbola
-fonts-noto-color-emoji
-
-# sound, network, power
-pulseaudio
-pulseaudio-utils
-pulseaudio-module-bluetooth
-alsa-utils
-bluez
-network-manager
-network-manager-applet
-brightnessctl
-acpid
-tlp
-zram-tools
-smartmontools
-nftables
-zstd
-
+rxvt-unicode dunst libnotify-bin flameshot libglib2.0-bin xdg-utils file procps iproute2
+# look
+breeze-icon-theme qt5ct fontconfig fonts-symbola fonts-noto-color-emoji
+# sound, network, brightness
+pulseaudio pulseaudio-utils pulseaudio-module-bluetooth pavucontrol alsa-utils mpv ffmpeg
+bluez network-manager network-manager-applet nm-connection-editor brightnessctl rfkill
 # the panels
-python3-gi
-python3-gi-cairo
-python3-cairo
-python3-dbus
-python3-pil
-gir1.2-gtk-3.0
-gir1.2-nm-1.0
-gir1.2-pango-1.0
-gir1.2-gdkpixbuf-2.0
+python3 python3-gi python3-gi-cairo python3-cairo python3-dbus
+gir1.2-gtk-3.0 gir1.2-nm-1.0 gir1.2-pango-1.0 gir1.2-gdkpixbuf-2.0
+# building dwm and the lock screen
+gcc make pkg-config libc6-dev libx11-dev libxft-dev libxinerama-dev libxrandr-dev libxss-dev
+libxext-dev libxrender-dev libfontconfig-dev libcairo2-dev libpango1.0-dev libjpeg-dev xz-utils
 
-# building dwm, the lock screen and the mute LED driver
-gcc
-make
-pkg-config
-dkms
-libx11-dev
-libxft-dev
-libxinerama-dev
-libxrandr-dev
-libxss-dev
-libcairo2-dev
-libpango1.0-dev
-libjpeg-dev
+[wallpaper]
+python3 python3-pil mpv ffmpeg x11-xserver-utils
+gcc libc6-dev libx11-dev libxext-dev libxrender-dev
+
+[login]
+greetd cage tuigreet python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0
+
+[shell]
+fastfetch eza bash-completion
+
+[apps]
+thunar mousepad qimgv zathura vlc qt5ct
+
+[power]
+tlp
+
+[system]
+zram-tools smartmontools zstd
+
+[firewall]
+nftables
+
+[grub]
+grub2-common
+
+[-]
+# The mute LED driver of this laptop (src/expertbook-mute-led) and its power key.
+dkms acpid

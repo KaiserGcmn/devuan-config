@@ -606,6 +606,15 @@ def check_readable(path):
         raise RuntimeError(f"Wallpaper file not readable: {path}")
 
 
+def check_folders(names):
+    """Login and lock backgrounds are written as the user."""
+    for name in names:
+        folder = BACKGROUNDS[name].parent
+        if not folder.is_dir() or not os.access(folder, os.W_OK):
+            raise RuntimeError(f"Cannot write to {folder}. Make it yours once:\n"
+                               f"  sudo install -d -o \"$USER\" {folder}")
+
+
 def plan_background(name, file, options, config, keep=False):
     """The picture and the look a screen gets. Without a file it keeps its
     picture when there are options (or keep is set), else it takes the
@@ -1079,6 +1088,7 @@ def main():
                     elif action == "black":
                         show_black(config, endpoint)
                     elif action in BACKGROUNDS:
+                        check_folders([action])
                         set_backgrounds({action: plan_background(action, file, options, config)})
                     elif action in ("blur", "dim"):
                         screens = [name for name, target in BACKGROUNDS.items() if target.exists()]
@@ -1092,6 +1102,7 @@ def main():
                             raise RuntimeError("The desktop is black; give a FILE")
                         plans = {}
                         if action == "all":
+                            check_folders(BACKGROUNDS)
                             plans = {name: plan_background(name, file, options, config)
                                      for name in BACKGROUNDS}
                             first_frame(file)  # fail before anything changes

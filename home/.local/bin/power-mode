@@ -70,6 +70,10 @@ apply() {
         performance) arg=ac ;;
         saver) arg=bat ;;
     esac
+    if [ ! -x "$TLP" ]; then
+        echo 'power-mode: TLP is not installed' >&2
+        return 1
+    fi
     if ! err=$(sudo -n "$TLP" "$arg" 2>&1 >/dev/null); then
         printf 'power-mode: tlp %s failed: %s\n' "$arg" "${err:-no message}" >&2
         return 1

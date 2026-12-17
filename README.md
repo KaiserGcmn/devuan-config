@@ -15,7 +15,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
 | Lock screen | xsecurelock with its own clock and password field | `src/lock-plain`, `system/usr/local/libexec/dwm-lock` |
-| Wallpaper: picture, GIF or video, for desktop, login and lock | own | `system/usr/local/bin/dwm-wallpaper` |
+| Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
 | GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot` |
@@ -31,37 +31,53 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
-- `prebuilt/` has x86-64 programs for Devuan 6. The changed source of five of them is lost: dmenu 5.4 (centred),
-  slstatus 1.1 (texts of the bar), xsecurelock 1.9.0 (power buttons on the lock screen),
-  [xwinwrap](https://github.com/mmhobi7/xwinwrap) 0.9 (`-pause-hidden` pauses a GIF or video wallpaper that is covered)
-  and tuigreet-battery. `stest` and [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 are unchanged.
+- `prebuilt/` has x86-64 programs for Devuan 6. The changed source of four of them is lost: dmenu 5.4 (centred),
+  slstatus 1.1 (texts of the bar), xsecurelock 1.9.0 (power buttons on the lock screen) and tuigreet-battery. `stest` and [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 are unchanged.
 - `system-root/` has the `sudo` rules, which only root can read; `update.py` does not refresh them.
 - `icons/` has the icon theme as an archive.
 
-## Using it
+## Installing
 
-This is a copy of my own setup, not an installer, and it has not been tried on another computer.
-Take the parts you want.
+For Devuan 6 on amd64 with sysvinit, as your own user:
 
-1. Install the packages: `sudo apt install $(grep -v '^#' packages.txt)`
-2. Copy what you want from `home/` to `~` and from `system/` to `/`, and the programs in `prebuilt/` to
-   `/usr/local/bin` (tuigreet-battery to `/usr/local/libexec`). Some files need your user name in place of `USER`:
-   `grep -rlw USER home system system-root`
-3. Build dwm: `cd src/dwm && ./build.sh install`. `src/lock-plain`, `src/urxvt` and `src/dunst-countdown`
-   have a `build.sh` too. Some programs expect these folders in `~/.local/src/desktop-patches`.
-4. Unpack the icons: `tar -C ~/.local/share/icons -xf icons/breeze-dark-white.tar.xz`
-5. Turn on the init scripts you copied: `sudo update-rc.d NAME defaults`
-6. Reload the font list with `fc-cache`. For hourly records of `file-history`, add this line with `crontab -e`:
+    git clone https://github.com/KaiserGcmn/devuan-config
+    cd devuan-config
+    ./install.sh
 
-       3 * * * * $HOME/.local/bin/file-history save
+It asks about every part, shows the packages and the files it would replace, and asks once more before it starts.
+`./install.sh --dry-run` only shows the plan.
 
-7. Super+P changes the power mode without a password only with `system-root/etc/sudoers.d/30-power-mode`.
-   Check it with `visudo -cf FILE` before you copy it to `/etc/sudoers.d`.
+| Part | What it installs |
+|---|---|
+| `desktop` | dwm with its bar, panels, notifications, lock screen, font and colours |
+| `wallpaper` | `dwm-wallpaper`: picture, GIF or video for the desktop, login and lock screen |
+| `login` | the graphical login screen, in place of the login manager you have now |
+| `shell` | bash prompt and fastfetch; replaces `~/.bashrc` and `~/.profile` |
+| `apps` | Thunar, Mousepad, qimgv, Zathura and VLC, with settings |
+| `power` | TLP, and Super+P for the power mode without a password |
+| `system` | zram swap, weekly TRIM, disk warnings, stricter kernel settings |
+| `firewall` | nftables: only the local network can open connections to this computer |
+| `grub` | theme for the boot menu |
 
-Made for this laptop, so leave them out on another one: everything named `expertbook`, `nvme-shutdown-audit`,
-`src/vmd-mtl016`, `src/kernel`, `system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools` and
-`system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
-[Devuan bug #994](https://bugs.devuan.org/994); read `src/xorg-exit-hang/README.md` before using it.
+`./install.sh undo` takes back the last run: replaced files return, new ones are removed. Packages stay.
+
+The battery in the bar is the one Linux calls `BAT0`. Without it the bar shows `--%`.
+
+By hand, if you want them:
+
+- `src/dunst-countdown` and `src/urxvt`: patched dunst and urxvt. Their `build.sh` says what it needs. Afterwards copy
+  `home/.local/share/dbus-1`, so that D-Bus starts the patched dunst as well.
+- Floorp, VS Code, Discord and SpoofDPI settings: copy them from `home/` after you installed the programs. Put your user
+  name in place of `USER`: `grep -rlw USER home system`. The folder `PROFILE` is your Floorp profile.
+- `file-history`, an hourly record of these files: add this line with `crontab -e`
+
+      3 * * * * $HOME/.local/bin/file-history save
+
+- `src/xorg-exit-hang`: changes the Xorg program itself to work around
+  [Devuan bug #994](https://bugs.devuan.org/994). Read its README first.
+
+Only for my laptop, so the script leaves them out: everything named `expertbook`, the drivers and the kernel in `src/`,
+and the settings under `[-]` in `parts.txt`.
 
 From elsewhere, unchanged:
 
@@ -96,7 +112,7 @@ All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
   `Charging.mp3` and `NoCharging.mp3`.
 
-Without SpoofDPI, take its part out of `system/etc/dwm/services.conf`, the proxy lines out of Floorp's `user.js` and
+Without SpoofDPI, take the proxy lines out of Floorp's `user.js` and
 `http.proxy` out of the VS Code settings.
 
 ## Keeping it up to date

@@ -43,6 +43,7 @@
 ~/.local/share/bash-completion/completions/dwm-*
 /usr/share/qt5ct/colors/amoled-black.conf
 /usr/share/icons/red-and-black
+/usr/share/xsessions/dwm-session.desktop
 /boot/grub/themes/devuan-neon
 /usr/local/share/fonts/MapleMono
 /usr/local/share/man/man1/dmenu.1
@@ -123,7 +124,6 @@
 /etc/smartmontools/run.d/20desktop
 /etc/sysctl.d/9*
 /etc/tlp.d/90-expertbook-b3405.conf
-/etc/tmpfiles.d/screen-cleanup.conf
 /etc/udev/rules.d/71-esp32-usb.rules
 /etc/udev/rules.d/90-alsa-restore.rules
 /etc/udev/rules.d/90-usb-no-autosuspend.rules
@@ -143,13 +143,16 @@
 /boot/config-*-custom -> src/kernel/config
 ~/.local/src/kernel/REBUILD.md -> src/kernel/REBUILD.md
 
+# from my repository dwm-wallpaper; the installed ones are older
+~/Documents/dwm-wallpaper/dwm-wallpaper -> system/usr/local/bin/dwm-wallpaper
+~/Documents/dwm-wallpaper/xwinwrap/xwinwrap.c -> src/xwinwrap/xwinwrap.c
+
 # compiled programs (see README)
 /usr/local/bin/dmenu -> prebuilt/dmenu
 /usr/local/bin/stest -> prebuilt/stest
 /usr/local/bin/slstatus -> prebuilt/slstatus
 /usr/local/bin/xsecurelock-power -> prebuilt/xsecurelock-power
 /usr/local/bin/snixembed -> prebuilt/snixembed
-/usr/local/bin/xwinwrap -> prebuilt/xwinwrap
 /usr/local/libexec/tuigreet-battery -> prebuilt/tuigreet-battery
 
 !*/__pycache__

@@ -47,4 +47,4 @@ if [ -s "$NVM_DIR/nvm.sh" ]; then
         *) \. "$NVM_DIR/nvm.sh" ;;
     esac
 fi
-. "$HOME/.cargo/env"
+[ ! -r "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"

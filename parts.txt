@@ -1,0 +1,163 @@
+# Which part of install.sh each file belongs to, one path per line; a folder means
+# everything in it. "-> place" puts a file somewhere else. Files under "-" are not
+# installed by the script. update.py says when a file is missing here.
+
+[desktop]
+home/.Xresources
+home/.urxvt
+home/.xinitrc
+home/.xprofile
+home/.xsession
+home/.gtkrc-2.0
+home/.icons
+home/.themes
+home/.config/bottom
+home/.config/dunst
+home/.config/flameshot
+home/.config/fontconfig
+home/.config/gtk-3.0
+home/.config/gtk-4.0
+home/.config/qt5ct
+home/.config/xsettingsd
+home/.local/bin/bar-panel
+home/.local/bin/dmenu
+home/.local/bin/notif-center
+home/.local/bin/notif-recorder
+home/.local/bin/power-mode
+home/.local/bin/quick-settings
+home/.local/bin/quick-tray
+home/.local/bin/superkeys
+home/.local/bin/update-watch
+system/etc/X11/xorg.conf.d/30-touchpad.conf
+system/etc/X11/xorg.conf.d/40-ignore-joysticks.conf
+system/etc/dwm
+system/etc/init.d/polkit-rules-dirs
+system/etc/init.d/stop-user-pulseaudio
+system/etc/logrotate.d/dwm-session
+system/etc/pam.d/dwm-fingerprint
+# Devuan 6 has a fault in this rule: "GOTO alsa_restore_std has no matching label".
+system/etc/udev/rules.d/90-alsa-restore.rules
+system/usr/local/bin/battery-alerts
+system/usr/local/bin/dmenu_path
+system/usr/local/bin/dmenu_run
+system/usr/local/bin/dwm-brightness
+system/usr/local/bin/dwm-dnd
+system/usr/local/bin/dwm-services
+system/usr/local/bin/dwm-session
+system/usr/local/bin/dwm-sound
+system/usr/local/bin/dwm-volume
+system/usr/local/bin/usb-sounds
+system/usr/local/libexec/audio-mute-state
+system/usr/local/libexec/dwm-lock
+system/usr/local/libexec/dwm-lock-controls
+system/usr/local/libexec/dwm-lock-fingerprint-gate
+system/usr/local/libexec/dwm-session-extras
+system/usr/local/share/fonts
+system/usr/local/share/man
+system/usr/share/icons
+system/usr/share/qt5ct
+system/usr/share/xsessions
+prebuilt/dmenu -> system/usr/local/bin/dmenu
+prebuilt/stest -> system/usr/local/bin/stest
+prebuilt/slstatus -> system/usr/local/bin/slstatus
+prebuilt/snixembed -> system/usr/local/bin/snixembed
+prebuilt/xsecurelock-power -> system/usr/local/bin/xsecurelock-power
+src/dwm -> home/.local/src/desktop-patches/dwm
+src/lock-plain -> home/.local/src/desktop-patches/lock-plain
+src/upstream -> home/.local/src/desktop-patches/upstream
+
+[wallpaper]
+home/.local/share/bash-completion/completions/dwm-wallpaper
+system/usr/local/bin/dwm-wallpaper
+
+[login]
+system/etc/greetd
+system/etc/pam.d/greetd
+system/etc/init.d/greetd
+system/etc/init.d/end-user-sessions
+system/usr/local/libexec/greetd
+prebuilt/tuigreet-battery -> system/usr/local/libexec/tuigreet-battery
+
+[shell]
+home/.bashrc
+home/.profile
+home/.config/fastfetch
+home/.local/bin/os-age
+
+[apps]
+home/.config/Thunar
+home/.config/qimgv
+home/.local/bin/vlc
+home/.local/share/applications/vlc.desktop
+
+[power]
+system-root/etc/sudoers.d/30-power-mode -> system/etc/sudoers.d/30-power-mode
+
+[system]
+system/etc/cron.weekly/weekly-fstrim
+system/etc/default/zramswap
+system/etc/init.d/zram-swap
+system/etc/modprobe.d/snd-pcsp.conf
+system/etc/security/limits.d/90-nofile.conf
+system/etc/smartmontools
+system/etc/sysctl.d
+
+[firewall]
+system/etc/init.d/host-firewall
+system/etc/nftables.conf
+
+[grub]
+system/boot/grub/themes
+system/etc/default/grub.d/99-grub-theme.cfg
+
+[-]
+# Only for this laptop and its devices.
+system/etc/X11/xorg.conf.d/10-fontpath.conf
+system/etc/X11/xorg.conf.d/20-modesetting.conf
+system/etc/NetworkManager
+system/etc/acpi
+system/etc/bluetooth
+system/etc/cron.d/dwm-powerkey-check
+system/etc/default/bluetooth
+system/etc/default/grub.d
+system/etc/elogind
+system/etc/init.d/expertbook-ucsi-recover
+system/etc/init.d/nvme-shutdown-audit
+system/etc/init.d/shutdown-console-log
+system/etc/initramfs-tools
+system/etc/modules-load.d
+system/etc/tlp.d
+system/etc/udev/rules.d/71-esp32-usb.rules
+system/etc/udev/rules.d/90-usb-no-autosuspend.rules
+system/etc/udev/rules.d/91-audio-leds.rules
+system/usr/local/bin/audio-leds
+system/usr/local/bin/expertbook-usbc-watch
+system/usr/local/libexec/dwm-powerkey
+system/usr/local/libexec/expertbook-led-access
+system/usr/local/libexec/expertbook-ucsi-recover
+system/usr/local/libexec/nvme-shutdown-audit
+# Changes the Xorg program itself; read src/xorg-exit-hang/README.md first.
+system/etc/apt/apt.conf.d/80xorg-seat-lock-fix
+system/usr/local/sbin/xorg-seat-lock-fix
+# Needs src/urxvt/build.sh and src/dunst-countdown/build.sh.
+home/.local/share/dbus-1
+system/etc/apt/apt.conf.d/80urxvt-local-check
+system/usr/local/libexec/urxvt-local-check
+# Package sources and updates.
+system/etc/apt
+# Need programs that are not in Devuan: SpoofDPI, Discord, Floorp, VS Code.
+home/.config/Code
+home/.config/dwm-desktop
+home/.config/floorp
+home/.config/mimeapps.list
+home/.local/bin/discord
+home/.local/bin/floorp
+home/.local/share/applications/discord.desktop
+home/.vscode
+system/usr/local/bin/spoofdpi-launch
+# A matter of taste.
+home/.config/file-history.conf
+home/.local/bin/claude-askpass
+home/.local/bin/file-history
+system-root/etc/sudoers.d/90-no-mail
+system-root/etc/sudoers.d/99-pwfeedback
