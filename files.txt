@@ -33,9 +33,7 @@
 ~/.config/floorp/*/user.js -> home/.config/floorp/PROFILE/user.js
 ~/.config/floorp/spoofdpi.pac
 ~/.config/file-history.conf
-~/.config/vlc/vlcrc
 ~/.local/share/applications/vlc.desktop
-~/.local/share/applications/arduino-ide.desktop
 ~/.local/share/applications/discord.desktop
 ~/.gtkrc-2.0
 ~/.icons/default
@@ -97,9 +95,6 @@
 /etc/cron.d/dwm-powerkey-check
 /etc/cron.weekly/weekly-fstrim
 /etc/default/bluetooth
-/etc/default/dbus
-/etc/default/keyboard
-/etc/default/locale
 /etc/default/grub.d
 /etc/default/zramswap
 /etc/elogind/logind.conf.d
@@ -111,7 +106,6 @@
 /etc/init.d/host-firewall
 /etc/init.d/nvme-shutdown-audit
 /etc/init.d/polkit-rules-dirs
-/etc/init.d/saned
 /etc/init.d/shutdown-console-log
 /etc/init.d/stop-user-pulseaudio
 /etc/init.d/zram-swap
@@ -120,7 +114,6 @@
 /etc/initramfs-tools/hooks
 /etc/logrotate.d/dwm-session
 /etc/modprobe.d/snd-pcsp.conf
-/etc/modprobe.d/tplink-led-driver.conf
 /etc/modules-load.d/expertbook-mute-led.conf
 /etc/nftables.conf
 /etc/NetworkManager/conf.d/usb-wifi-preferred.conf
@@ -140,17 +133,13 @@
 # sources of the compiled programs
 ~/.local/src/desktop-patches/dwm -> src/dwm
 ~/.local/src/desktop-patches/lock-plain -> src/lock-plain
-~/.local/src/desktop-patches/lock-auth-ui -> src/lock-auth-ui
-~/.local/src/desktop-patches/saver-lock-clock -> src/saver-lock-clock
 ~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
 ~/.local/src/desktop-patches/urxvt -> src/urxvt
-~/.local/src/desktop-patches/spoofdpi -> src/spoofdpi
 ~/.local/src/desktop-patches/xorg-exit-hang -> src/xorg-exit-hang
 ~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
 ~/.local/src/desktop-patches/upstream/xsecurelock_1.9.0.orig.tar.gz -> src/upstream/xsecurelock_1.9.0.orig.tar.gz
 /usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
 /usr/src/vmd-mtl016-* -> src/vmd-mtl016
-/usr/src/rtw88-tplink-led-*/dkms.conf -> src/rtw88-tplink-led/dkms.conf
 /boot/config-*-custom -> src/kernel/config
 ~/.local/src/kernel/REBUILD.md -> src/kernel/REBUILD.md
 
@@ -168,8 +157,6 @@
 !~/.local/src/desktop-patches/dwm/dwm
 !~/.local/src/desktop-patches/dwm/previous
 !~/.local/src/desktop-patches/lock-plain/rollback
-!~/.local/src/desktop-patches/spoofdpi/spoofdpi
-!~/.local/src/desktop-patches/spoofdpi/previous
 !~/.local/src/desktop-patches/xorg-exit-hang/devuan-bug-report.txt
 !~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix
 !~/.local/src/desktop-patches/xorg-exit-hang/end-user-sessions

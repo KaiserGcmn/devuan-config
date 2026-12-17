@@ -23,7 +23,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Local history of these files | own | `home/.local/bin/file-history` |
 | Notices about updates that need a rebuild | own | `home/.local/bin/update-watch` |
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
-| Web traffic and Discord through SpoofDPI, with a second attempt after a reset | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, patched | `src/spoofdpi`, `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp` |
+| Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
 | Drivers: mute LED, NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/vmd-mtl016` |
 
@@ -31,7 +31,6 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
-  `src/lock-auth-ui` and `src/saver-lock-clock` belong to the older lock screen, which `dwm-lock` still knows as a fallback.
 - `prebuilt/` has x86-64 programs for Devuan 6. The changed source of five of them is lost: dmenu 5.4 (centred),
   slstatus 1.1 (texts of the bar), xsecurelock 1.9.0 (power buttons on the lock screen),
   [xwinwrap](https://github.com/mmhobi7/xwinwrap) 0.9 (`-pause-hidden` pauses a GIF or video wallpaper that is covered)
@@ -48,8 +47,8 @@ Take the parts you want.
 2. Copy what you want from `home/` to `~` and from `system/` to `/`, and the programs in `prebuilt/` to
    `/usr/local/bin` (tuigreet-battery to `/usr/local/libexec`). Some files need your user name in place of `USER`:
    `grep -rlw USER home system system-root`
-3. Build dwm: `cd src/dwm && ./build.sh install`. `src/lock-plain`, `src/urxvt`, `src/dunst-countdown` and
-   `src/spoofdpi` have a `build.sh` too. Some programs expect these folders in `~/.local/src/desktop-patches`.
+3. Build dwm: `cd src/dwm && ./build.sh install`. `src/lock-plain`, `src/urxvt` and `src/dunst-countdown`
+   have a `build.sh` too. Some programs expect these folders in `~/.local/src/desktop-patches`.
 4. Unpack the icons: `tar -C ~/.local/share/icons -xf icons/breeze-dark-white.tar.xz`
 5. Turn on the init scripts you copied: `sudo update-rc.d NAME defaults`
 6. Reload the font list with `fc-cache`. For hourly records of `file-history`, add this line with `crontab -e`:
@@ -60,15 +59,14 @@ Take the parts you want.
    Check it with `visudo -cf FILE` before you copy it to `/etc/sudoers.d`.
 
 Made for this laptop, so leave them out on another one: everything named `expertbook`, `nvme-shutdown-audit`,
-`src/vmd-mtl016`, `src/rtw88-tplink-led`, `system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools`,
-`system/etc/modprobe.d/tplink-led-driver.conf` and `system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
+`src/vmd-mtl016`, `src/kernel`, `system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools` and
+`system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
 [Devuan bug #994](https://bugs.devuan.org/994); read `src/xorg-exit-hang/README.md` before using it.
 
 From elsewhere, unchanged:
 
 - [bottom](https://github.com/ClementTsang/bottom) (`btm`), opened from the CPU and RAM panels
 - [xpadneo](https://github.com/atar-axis/xpadneo) 0.10.5, Xbox controller over Bluetooth
-- [rtw88](https://github.com/lwfinger/rtw88) at a56bcd26e770, TP-Link USB Wi-Fi on Linux 6.12; only its `dkms.conf` is here
 
 ## Keys
 
@@ -98,6 +96,9 @@ All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
   `Charging.mp3` and `NoCharging.mp3`.
 
+Without SpoofDPI, take its part out of `system/etc/dwm/services.conf`, the proxy lines out of Floorp's `user.js` and
+`http.proxy` out of the VS Code settings.
+
 ## Keeping it up to date
 
 `./update.py` copies everything listed in `files.txt` again, takes out what `private.local` lists (that file is never committed) and then looks for private data:
@@ -111,7 +112,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 
 - dwm and dmenu: MIT. slstatus: ISC.
 - xsecurelock and `src/lock-plain`, which is based on it: Apache 2.0, changed by me.
-- SpoofDPI patch: Apache 2.0. xwinwrap: see `licenses/xwinwrap.txt`. snixembed: ISC.
+- xwinwrap: see `licenses/xwinwrap.txt`. snixembed: ISC.
 - dunst patch: BSD 3-clause. urxvt patches: GPL 3.
 - GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
 - Icons: LGPL 3, recoloured from KDE's Breeze.
