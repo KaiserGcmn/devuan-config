@@ -1,0 +1,30 @@
+# Defaults for bluez
+
+# start bluetooth on boot?
+# compatibility note: if this variable is _not_ found bluetooth will start
+BLUETOOTH_ENABLED=1
+
+# This setting used to switch HID devices (e.g mouse/keyboard) to HCI mode, that
+# is you will have bluetooth functionality from your dongle instead of only
+# HID. This is accomplished for supported devices by udev in
+# /lib/udev/rules.d/62-bluez-hid2hci.rules by invoking hid2hci with correct
+# parameters.
+# See /usr/share/doc/bluez/NEWS.Debian.gz for further information.
+
+# Older daemons like pand dund and hidd can be found in bluez-compat package as
+# they are deprecated and provided for backward compatibility only.
+
+# Note that not every bluetooth dongle is capable of switching back to HID mode,
+# see http://bugs.debian.org/cgi-bin/bugreport.cgi?bug=355497
+HID2HCI_ENABLED=0
+HID2HCI_UNDO=0
+
+# 2026-12-16: do not load the GAP plugin. It applies each LE device's
+# "Peripheral Preferred Connection Parameters"; the Xbox Wireless Controller
+# reports 332-500 ms there, so its link slowed to about one request per second
+# and the controller hung up during setup (btmon: LE Connection Update to a
+# 495 ms interval, then "Remote User Terminated" while the HID report map read
+# was pending). The init script builds SSD_OPTIONS before it reads this file,
+# so it is set again here.
+NOPLUGIN_OPTION="--noplugin=gap"
+SSD_OPTIONS="--oknodo --quiet --exec $DAEMON -- $NOPLUGIN_OPTION"

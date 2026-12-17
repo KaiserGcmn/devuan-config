@@ -19,12 +19,17 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
 | GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot` |
-| Font | [Maple Mono](https://github.com/subframe7536/maple-font) | not included, install it yourself |
+| Font | [Maple Mono](https://github.com/subframe7536/maple-font) | `system/usr/local/share/fonts` |
+| Local history of these files | own | `home/.local/bin/file-history` |
+| Notices about updates that need a rebuild | own | `home/.local/bin/update-watch` |
+| Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
+| Drivers: mute LED, NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/vmd-mtl016` |
 
 ## Folders
 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
+  `src/lock-auth-ui` and `src/saver-lock-clock` belong to the older lock screen, which `dwm-lock` still knows as a fallback.
 - `prebuilt/` has three programs whose changed source is lost: dmenu 5.4 (centred), slstatus 1.1 (texts of the bar)
   and xsecurelock 1.9.0 (power buttons on the lock screen), and `stest`, which dmenu needs. They are x86-64
   binaries for Devuan 6.
@@ -42,18 +47,26 @@ Take the parts you want.
    `build.sh` too. `urxvt-local-check` and some notes expect these folders in `~/.local/src/desktop-patches`.
 4. Unpack the icons: `tar -C ~/.local/share/icons -xf icons/breeze-dark-white.tar.xz`
 5. Turn on the init scripts you copied: `sudo update-rc.d NAME defaults`
-6. Super+P changes the power mode without a password only with this line in a file in `/etc/sudoers.d`
+6. Reload the font list with `fc-cache`. For hourly records of `file-history`, add this line with `crontab -e`:
+
+       3 * * * * $HOME/.local/bin/file-history save
+
+7. Super+P changes the power mode without a password only with this line in a file in `/etc/sudoers.d`
    (check it with `visudo -cf FILE` first):
 
        YOUR_NAME ALL=(root) NOPASSWD: /usr/sbin/tlp start, /usr/sbin/tlp ac, /usr/sbin/tlp bat
 
 Made for this laptop, so leave them out on another one: everything named `expertbook`, `nvme-shutdown-audit`,
-`system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools` and
-`system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
+`src/vmd-mtl016`, `src/rtw88-tplink-led`, `system/etc/tlp.d`, `system/etc/default/grub.d`, `system/etc/initramfs-tools`,
+`system/etc/modprobe.d/tplink-led-driver.conf` and `system/etc/NetworkManager`. `xorg-seat-lock-fix` changes the Xorg program itself to work around
 [Devuan bug #994](https://bugs.devuan.org/994); read `src/xorg-exit-hang/README.md` before using it.
 
-Two small programs in `services.conf` are not here: [snixembed](https://git.sr.ht/~steef/snixembed) (tray icons of newer
-programs) is unchanged, and `xwinwrap` is only needed for GIF and video wallpapers.
+From elsewhere, unchanged:
+
+- [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3, tray icons of newer programs
+- [bottom](https://github.com/ClementTsang/bottom) (`btm`), opened from the CPU and RAM panels
+- [xpadneo](https://github.com/atar-axis/xpadneo) 0.10.5, Xbox controller over Bluetooth
+- [rtw88](https://github.com/lwfinger/rtw88) at a56bcd26e770, TP-Link USB Wi-Fi on Linux 6.12; only its `dkms.conf` is here
 
 ## Keys
 
@@ -76,7 +89,10 @@ All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
 
 ## Not included
 
-- Passwords, keys, saved networks, addresses and serial numbers.
+- Passwords, keys, saved networks, addresses, serial numbers, and the network and firewall settings.
+- `xwinwrap` with `-pause-hidden`, needed for GIF and video wallpapers, and my restyled polkit window: their changed
+  source is lost and the licences do not let me share the binaries alone. Without them, pictures work as wallpaper and
+  the stock `mate-polkit` window is used.
 - Wallpapers and sounds, because they are not mine to share. The scripts look for these sounds in `~/customsounds`:
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
   `Charging.mp3` and `NoCharging.mp3`.
@@ -97,6 +113,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 - dunst patch: BSD 3-clause. urxvt patches: GPL 3.
 - GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
 - Icons: LGPL 3, recoloured from KDE's Breeze.
-- Mute LED driver: GPL 2.
+- Mute LED and VMD drivers, kernel config: GPL 2.
+- Maple Mono: SIL OFL 1.1.
 - Cursor: "Red and Black Cursor Set" by yeetboi, public domain.
 - Fonts inside the GRUB theme: Maple Mono and GNU Unifont, SIL OFL 1.1.

@@ -1,0 +1,331 @@
+#!/usr/bin/python3 -I
+"""Keeps the history of our own programs and settings, on this computer only.
+
+  file-history                    the last changes
+  file-history files CHANGE       the files of one change
+  file-history log FILE           the versions of a file, newest first
+  file-history diff FILE [N]      what changed since version N
+  file-history show FILE [N]      print version N
+  file-history restore FILE [N]   put version N back
+  file-history save [MESSAGE]     record the changes now
+
+FILE is a path, or only the name if one file has it. Without N, diff, show and
+restore take the last version that is different from the file as it is now.
+Nothing is lost by restore: it records the present contents first, so the same
+command again undoes it. Files of the system are put back with sudo.
+
+Cron runs "save" every hour (crontab -l). ~/.config/file-history.conf lists what
+is recorded. The history is a git repository, ~/.local/share/file-history.
+"""
+import fcntl
+import fnmatch
+import glob
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME = os.path.expanduser('~')
+CONF = os.path.join(HOME, '.config/file-history.conf')
+STORE = os.path.join(HOME, '.local/share/file-history')
+LAST_SAVE = os.path.join(STORE, 'last-save')        # update-watch warns if it gets old
+LAST_ERROR = os.path.join(STORE, 'last-error')
+MAX_SIZE = 1_000_000
+EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+
+class Problem(Exception):
+    pass
+
+
+def git(*args, stdin=None, ok=(0,), raw=False):
+    env = {'PATH': '/usr/bin:/bin', 'HOME': HOME, 'LC_ALL': 'C.UTF-8', 'GIT_DIR': STORE, 'GIT_WORK_TREE': '/',
+           'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_LITERAL_PATHSPECS': '1'}
+    run = subprocess.run(['git', *args], cwd='/', env=env, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if run.returncode not in ok:
+        raise Problem(f'git {args[0]}: {os.fsdecode(run.stderr).strip() or run.returncode}')
+    if raw:
+        return run.stdout
+    return run.returncode if len(ok) > 1 else os.fsdecode(run.stdout)
+
+
+def prepare():
+    if os.path.exists(os.path.join(STORE, 'HEAD')):
+        return
+    os.makedirs(STORE, mode=0o700, exist_ok=True)
+    git('init', '-q', '-b', 'main')
+    for key, value in (('user.name', 'file-history'), ('user.email', 'file-history@localhost'),
+                       ('core.quotePath', 'false'), ('core.hooksPath', '/dev/null'), ('gc.autoDetach', 'false')):
+        git('config', key, value)
+    # the exact bytes of every file, whatever a .gitattributes next to it says
+    with open(os.path.join(STORE, 'info/attributes'), 'w') as f:
+        f.write('* -text -ident -filter -working-tree-encoding\n')
+
+
+# ---------------------------------------------------------------- recording
+def read_conf():
+    take, leave = [], []
+    with open(CONF) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith('#'):
+                (leave if line[0] == "!" else take).append(os.path.expanduser(line.lstrip("!")))
+    return take, re.compile('|'.join(fnmatch.translate(x) for x in leave) or r'(?!)')
+
+
+def collect(tracked):
+    """The files to record, as paths without the first slash."""
+    take, leave = read_conf()
+    found = set()
+
+    def visit(path):
+        if leave.match(path) or os.path.basename(path) == '.git':
+            return
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return
+        ours = path.startswith(HOME + '/')
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                names = os.listdir(path)
+            except PermissionError:
+                if ours:
+                    raise
+                return                              # only for root: passwords, keys
+            except FileNotFoundError:
+                return
+            for name in names:
+                visit(os.path.join(path, name))
+        elif stat.S_ISLNK(st.st_mode):
+            found.add(path[1:])
+        elif stat.S_ISREG(st.st_mode) and (ours or st.st_mode & stat.S_IROTH):
+            if st.st_size <= MAX_SIZE or path[1:] in tracked:
+                found.add(path[1:])
+
+    for pattern in take:
+        for path in glob.glob(pattern):
+            visit(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)))
+    if not found:
+        raise Problem(f'{CONF} names no file that exists')
+    return found
+
+
+def paths(*args):
+    return [x for x in git(*args).split('\0') if x]
+
+
+def packed(names):
+    return b''.join(os.fsencode(x) + b'\0' for x in sorted(names))
+
+
+def summary(names):
+    names = list(dict.fromkeys(os.path.basename(x) for x in names))
+    return ', '.join(names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+
+
+def save(message=None):
+    """Records what is different; returns the number of changed files."""
+    prepare()
+    with open(os.path.join(STORE, 'lock'), 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        tracked = set(paths('ls-files', '-z'))
+        found = collect(tracked)
+        if tracked - found:
+            git('update-index', '-z', '--force-remove', '--stdin', stdin=packed(tracked - found))
+        git('update-index', '-z', '--add', '--remove', '--replace', '--stdin', stdin=packed(found))
+        first = git('rev-parse', '-q', '--verify', 'HEAD', ok=(0, 1)) == 1
+        changed = paths('diff-index', '--cached', '--name-only', '-z', EMPTY_TREE if first else 'HEAD')
+        if changed:
+            git('commit', '-q', '--no-verify', '-m', message or summary(changed))
+        with open(LAST_SAVE, 'w'):
+            pass
+        if os.path.exists(LAST_ERROR):
+            os.unlink(LAST_ERROR)
+    return len(changed)
+
+
+# ---------------------------------------------------------------- looking up
+def short(path):
+    path = '/' + path.lstrip('/')
+    return '~' + path[len(HOME):] if path.startswith(HOME + '/') else path
+
+
+def locate(arg):
+    """The recorded path that FILE means."""
+    path = os.path.abspath(os.path.expanduser(arg))
+    path = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))[1:]
+    if git('log', '-1', '--format=%H', '--', path):
+        if os.path.isdir('/' + path) and not os.path.islink('/' + path):
+            raise Problem(f'{short(path)} is a folder; give one of its files')
+        return path
+    if '/' not in arg:
+        now = [x for x in paths('ls-files', '-z') if os.path.basename(x) == arg]
+        names = now or sorted({x for x in paths('log', '--format=', '--name-only', '-z')
+                               if os.path.basename(x) == arg})
+        # the file in use, not the copy among the sources
+        names = [x for x in names if not x.startswith(HOME[1:] + '/.local/src/')] or names
+        if len(names) == 1:
+            return names[0]
+        if names:
+            raise Problem('several files have this name, give the path:\n  ' + '\n  '.join(map(short, names)))
+    raise Problem(f'{arg} is not in the history')
+
+
+def versions(path):
+    """(commit, time, message, blob, mode) of every version, newest first."""
+    result = []
+    for line in git('log', '--format=%H%x09%ct%x09%s', '--diff-filter=AMT', '--', path).splitlines():
+        commit, when, text = line.split('\t', 2)
+        mode, _, blob = git('ls-tree', commit, '--', path).split('\t')[0].split()
+        result.append((commit, int(when), text, blob, mode))
+    return result
+
+
+def present(path):
+    """The blob the file would be now, or None if there is no file."""
+    full = '/' + path
+    if os.path.islink(full):
+        return git('hash-object', '--stdin', stdin=os.fsencode(os.readlink(full))).strip()
+    if not os.path.exists(full):
+        return None
+    return git('hash-object', '--', full).strip()
+
+
+def choose(path, number):
+    """Version N, or the last one that differs from the file."""
+    found = versions(path)
+    if number is None:
+        now = present(path)
+        for version in found:
+            if version[3] != now:
+                return version
+        raise Problem(f'{short(path)} has no other version')
+    if not number.isdigit() or not 1 <= int(number) <= len(found):
+        raise Problem(f'{short(path)} has versions 1 to {len(found)}')
+    return found[int(number) - 1]
+
+
+def stamp(when):
+    return time.strftime('%Y-%m-%d %H:%M', time.localtime(when))
+
+
+# ---------------------------------------------------------------- commands
+def changes():
+    print(git('log', '-20', '--date=format:%Y-%m-%d %H:%M', '--format=%cd  %h  %s'), end='')
+    print('\nfile-history --help shows the commands.')
+
+
+def files(change):
+    if not re.fullmatch('[0-9a-f]{4,40}', change):
+        raise Problem('give the code of a change, as in the list of "file-history"')
+    words = {'A': 'new', 'M': 'changed', 'D': 'removed', 'T': 'changed'}
+    parts = paths('diff-tree', '-r', '--root', '--no-commit-id', '--name-status', '-z', change)
+    for kind, path in zip(parts[::2], parts[1::2]):
+        print(f'{words.get(kind, kind):8} {short(path)}')
+
+
+def log(name):
+    path = locate(name)
+    now = present(path)
+    print(short(path) + ('' if now else '  (does not exist now)'))
+    for i, (_, when, text, blob, _) in enumerate(versions(path), 1):
+        print(f'{i:3}  {stamp(when)}  {text}' + ('  (as it is now)' if blob == now else ''))
+
+
+def diff(name, number=None):
+    path = locate(name)
+    version = choose(path, number)
+    with tempfile.NamedTemporaryFile() as old:
+        old.write(git('cat-file', 'blob', version[3], raw=True))
+        old.flush()
+        new = '/' + path if os.path.exists('/' + path) else '/dev/null'
+        sys.stdout.flush()
+        run = subprocess.run(['diff', '-u', '--color=auto', '--label', f'{short(path)}  {stamp(version[1])}',
+                              '--label', f'{short(path)}  now', old.name, new])
+    if run.returncode > 1:
+        raise Problem('diff failed')
+
+
+def show(name, number=None):
+    sys.stdout.flush()
+    sys.stdout.buffer.write(git('cat-file', 'blob', choose(locate(name), number)[3], raw=True))
+
+
+def restore(name, number=None):
+    path = locate(name)
+    commit, when, _, blob, mode = choose(path, number)
+    full = '/' + path
+    save()
+    now = present(path)
+    if now and git('rev-parse', '-q', '--verify', f'HEAD:{path}', ok=(0, 1)) == 1:
+        raise Problem(f'{short(path)} is not recorded any more, so restore would lose its present contents. '
+                      'Use "file-history show" to get the old version.')
+    if now:
+        st = os.lstat(full)
+        bits, owner = stat.S_IMODE(st.st_mode), (st.st_uid, st.st_gid)
+    else:
+        bits = 0o755 if mode == '100755' else 0o644
+        owner = (os.getuid(), os.getgid()) if full.startswith(HOME + '/') else (0, 0)
+    if mode != '120000' and now and os.path.islink(full):
+        bits = 0o755 if mode == '100755' else 0o644
+    data = git('cat-file', 'blob', blob, raw=True)
+    folder = os.path.dirname(full)
+    with tempfile.TemporaryDirectory() as tmp:
+        new = os.path.join(tmp, 'file')
+        if mode == '120000':
+            os.symlink(os.fsdecode(data), new)
+        else:
+            with open(new, 'wb') as f:
+                f.write(data)
+        # under a new name first: a running program keeps its old file
+        script = ('mkdir -p "$1" && cp -P "$2" "$3.new" && '
+                  + ('' if mode == '120000' else 'chown "$4" "$3.new" && chmod "$5" "$3.new" && ')
+                  + 'mv -fT "$3.new" "$3"')
+        command = ['sh', '-c', script, 'sh', folder, new, full, '%d:%d' % owner, '%o' % bits]
+        env = None
+        if owner[0] != os.getuid() or (os.path.isdir(folder) and not os.access(folder, os.W_OK)):
+            sudo = ['sudo']
+            if not sys.stdin.isatty():
+                sudo = ['sudo', '-A']
+                env = {'SUDO_ASKPASS': os.path.join(HOME, '.local/bin/claude-askpass'), **os.environ,
+                       'CLAUDE_SUDO_CMD': f'Put back {full} as it was at {stamp(when)}'}
+            command = sudo + command
+        if subprocess.run(command, env=env).returncode:
+            raise Problem(f'{short(path)} was not restored')
+    save(f'{os.path.basename(path)} restored from {stamp(when)}')
+    print(f'{short(path)} is as it was at {stamp(when)}. The same command again undoes this.')
+
+
+def main(argv):
+    command, args = (argv[1], argv[2:]) if len(argv) > 1 else ('changes', [])
+    table = {'changes': (changes, 0, 0), 'files': (files, 1, 1), 'log': (log, 1, 1), 'diff': (diff, 1, 2),
+             'show': (show, 1, 2), 'restore': (restore, 1, 2), 'save': (save, 0, 1)}
+    if command in ('-h', '--help', 'help'):
+        print(__doc__.strip())
+        return 0
+    if command not in table or not table[command][1] <= len(args) <= table[command][2]:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    try:
+        if command != 'save' and not os.path.exists(os.path.join(STORE, 'HEAD')):
+            raise Problem('nothing is recorded yet; run "file-history save"')
+        count = table[command][0](*args)
+        if command == 'save' and sys.stdout.isatty():
+            print(f'{count} changed files recorded' if count else 'nothing has changed')
+    except (Problem, OSError) as e:
+        if command == 'save' and os.path.isdir(STORE):
+            with open(LAST_ERROR, 'w') as f:
+                f.write(f'{stamp(time.time())}  {e}\n')
+        print(f'file-history: {e}', file=sys.stderr)
+        return 1
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

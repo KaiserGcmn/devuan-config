@@ -30,6 +30,10 @@
 ~/.config/xsettingsd
 ~/.config/Code/User/settings.json
 ~/.config/floorp/*/chrome -> home/.config/floorp/PROFILE/chrome
+~/.config/floorp/*/user.js -> home/.config/floorp/PROFILE/user.js
+~/.config/file-history.conf
+~/.config/vlc/vlcrc
+~/.local/share/applications/vlc.desktop
 ~/.gtkrc-2.0
 ~/.icons/default
 ~/.themes/AMOLED-Black
@@ -39,10 +43,13 @@
 /usr/share/qt5ct/colors/amoled-black.conf
 /usr/share/icons/red-and-black
 /boot/grub/themes/devuan-neon
+/usr/local/share/fonts/MapleMono
+/usr/local/share/man/man1/dmenu.1
 
 # programs
 ~/.local/bin/bar-panel
 ~/.local/bin/dmenu
+~/.local/bin/file-history
 ~/.local/bin/floorp
 ~/.local/bin/notif-center
 ~/.local/bin/notif-recorder
@@ -71,10 +78,22 @@
 # system settings
 /etc/dwm
 /etc/acpi/events/dwm-powerkey
+/etc/apt/sources.list
+/etc/apt/sources.list.d/floorp-ppa.sources
+/etc/apt/sources.list.d/vscode.sources
+/etc/apt/preferences.d/floorp-ppa
+/etc/apt/apt.conf.d/20auto-upgrades
+/etc/apt/apt.conf.d/99expertbook-security-upgrades
+/etc/apt/apt.conf.d/99floorp-ppa
 /etc/apt/apt.conf.d/80urxvt-local-check
 /etc/apt/apt.conf.d/80xorg-seat-lock-fix
+/etc/bluetooth/main.conf
 /etc/cron.d/dwm-powerkey-check
 /etc/cron.weekly/weekly-fstrim
+/etc/default/bluetooth
+/etc/default/dbus
+/etc/default/keyboard
+/etc/default/locale
 /etc/default/grub.d
 /etc/default/zramswap
 /etc/elogind/logind.conf.d
@@ -85,6 +104,7 @@
 /etc/init.d/greetd
 /etc/init.d/nvme-shutdown-audit
 /etc/init.d/polkit-rules-dirs
+/etc/init.d/saned
 /etc/init.d/shutdown-console-log
 /etc/init.d/stop-user-pulseaudio
 /etc/init.d/zram-swap
@@ -93,14 +113,18 @@
 /etc/initramfs-tools/hooks
 /etc/logrotate.d/dwm-session
 /etc/modprobe.d/snd-pcsp.conf
+/etc/modprobe.d/tplink-led-driver.conf
 /etc/modules-load.d/expertbook-mute-led.conf
 /etc/NetworkManager/conf.d/usb-wifi-preferred.conf
 /etc/pam.d/dwm-fingerprint
+/etc/pam.d/greetd
 /etc/security/limits.d/90-nofile.conf
 /etc/smartmontools/run.d/20desktop
 /etc/sysctl.d/9*
 /etc/tlp.d/90-expertbook-b3405.conf
 /etc/tmpfiles.d/screen-cleanup.conf
+/etc/udev/rules.d/71-esp32-usb.rules
+/etc/udev/rules.d/90-alsa-restore.rules
 /etc/udev/rules.d/90-usb-no-autosuspend.rules
 /etc/udev/rules.d/91-audio-leds.rules
 /etc/X11/xorg.conf.d
@@ -108,12 +132,18 @@
 # sources of the compiled programs
 ~/.local/src/desktop-patches/dwm -> src/dwm
 ~/.local/src/desktop-patches/lock-plain -> src/lock-plain
+~/.local/src/desktop-patches/lock-auth-ui -> src/lock-auth-ui
+~/.local/src/desktop-patches/saver-lock-clock -> src/saver-lock-clock
 ~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
 ~/.local/src/desktop-patches/urxvt -> src/urxvt
 ~/.local/src/desktop-patches/xorg-exit-hang -> src/xorg-exit-hang
 ~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
 ~/.local/src/desktop-patches/upstream/xsecurelock_1.9.0.orig.tar.gz -> src/upstream/xsecurelock_1.9.0.orig.tar.gz
 /usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
+/usr/src/vmd-mtl016-* -> src/vmd-mtl016
+/usr/src/rtw88-tplink-led-*/dkms.conf -> src/rtw88-tplink-led/dkms.conf
+/boot/config-*-custom -> src/kernel/config
+~/.local/src/kernel/REBUILD.md -> src/kernel/REBUILD.md
 
 # compiled programs whose changed source is lost (see README)
 /usr/local/bin/dmenu -> prebuilt/dmenu

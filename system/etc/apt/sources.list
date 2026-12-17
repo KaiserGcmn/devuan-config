@@ -1,0 +1,12 @@
+# Package repositories
+deb http://deb.devuan.org/merged excalibur main non-free-firmware
+deb http://deb.devuan.org/merged excalibur-updates main non-free-firmware
+deb http://deb.devuan.org/merged excalibur-security main non-free-firmware
+#deb http://deb.devuan.org/merged excalibur-proposed-updates main non-free-firmware
+#deb http://deb.devuan.org/merged excalibur-backports main non-free-firmware
+
+# Source repositories
+#deb-src http://deb.devuan.org/merged excalibur main non-free-firmware
+#deb-src http://deb.devuan.org/merged excalibur-updates main non-free-firmware
+#deb-src http://deb.devuan.org/merged excalibur-security main non-free-firmware
+#deb-src http://deb.devuan.org/merged excalibur-backports main non-free-firmware
