@@ -70,6 +70,8 @@ def copy_all():
             else:
                 target = 'system' + source
             copy(source, os.path.join(REPO, target))
+    with open(os.path.join(REPO, 'vscode-extensions.txt'), 'w') as f:
+        f.write(output('code', '--list-extensions'))
     return missing
 
 

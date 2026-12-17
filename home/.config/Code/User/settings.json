@@ -1,5 +1,6 @@
 {
     "editor.fontFamily": "'Maple Mono', 'JetBrains Mono', monospace",
+    "http.proxy": "http://127.0.0.1:9080",
     "workbench.colorTheme": "AMOLED Black",
     "workbench.colorCustomizations": {
         "[Dark 2026]": {

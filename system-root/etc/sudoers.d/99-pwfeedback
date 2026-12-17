@@ -1,0 +1,2 @@
+# Show password feedback for this desktop user.
+Defaults:USER pwfeedback

@@ -52,6 +52,7 @@ acpid
 tlp
 zram-tools
 smartmontools
+nftables
 zstd
 
 # the panels

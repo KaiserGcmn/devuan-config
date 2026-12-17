@@ -1,0 +1,4 @@
+# power-mode (~/.local/bin/power-mode: the quick settings panel and Super+P),
+# 2026-12-16: switch TLP between automatic, AC (performance) and battery
+# (power saver) mode without a password. Only these three exact commands.
+USER ALL=(root) NOPASSWD: /usr/sbin/tlp start, /usr/sbin/tlp ac, /usr/sbin/tlp bat

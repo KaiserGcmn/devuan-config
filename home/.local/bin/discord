@@ -1,0 +1,18 @@
+#!/bin/sh
+# Discord through SpoofDPI (127.0.0.1:9080). Its updater and the app itself are
+# blocked on a direct connection; both honour these proxy variables.
+# Voice and video (UDP) still go direct.
+proxy=http://127.0.0.1:9080
+export https_proxy=$proxy HTTPS_PROXY=$proxy http_proxy=$proxy HTTP_PROXY=$proxy
+export all_proxy=$proxy ALL_PROXY=$proxy
+export no_proxy=localhost,127.0.0.1,::1 NO_PROXY=localhost,127.0.0.1,::1
+
+# SpoofDPI normally starts at login; start it if it is not running yet.
+listening() { ss -ltnH 'sport = :9080' 2>/dev/null | grep -q .; }
+if ! listening; then
+    setsid -f /usr/local/bin/spoofdpi-launch >/dev/null 2>&1 </dev/null
+    # Give it a moment, or Discord's first requests are refused.
+    for _ in 1 2 3 4 5 6; do listening && break; sleep 0.5; done
+fi
+
+exec /usr/share/discord/discord "$@"

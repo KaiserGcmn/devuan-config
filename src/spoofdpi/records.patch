@@ -1,0 +1,405 @@
+diff -ruN src/internal/desync/tls.go new/internal/desync/tls.go
+--- src/internal/desync/tls.go	2026-10-16 12:38:07.000000000 +0300
++++ new/internal/desync/tls.go	2026-12-17 22:17:29.826189130 +0300
+@@ -3,6 +3,7 @@
+ import (
+ 	"cmp"
+ 	"context"
++	"encoding/binary"
+ 	"fmt"
+ 	"math/bits"
+ 	"math/rand/v2"
+@@ -77,6 +78,34 @@
+ 	return d.sendSegments(conn, logger, segments)
+ }
+ 
++// SendRecords sends the Client Hello as two TLS records, cut in the server name. Filters
++// that put the TCP stream together again still look for the whole name in one record.
++// Not for every server: some (banks, e-government) close such a connection.
++func (d *TLSDesyncer) SendRecords(
++	ctx context.Context,
++	conn net.Conn,
++	msg *proto.TLSMessage,
++) (int, error) {
++	logger := logging.WithLocalScope(ctx, d.logger, "tls_records")
++	return d.sendSegments(conn, logger, []Segment{{Packet: splitRecords(msg)}})
++}
++
++func splitRecords(msg *proto.TLSMessage) []byte {
++	raw := msg.Raw()
++	at := proto.TLSHeaderLen + 1 // no server name: after the first byte of the message
++	if start, end, err := msg.ExtractSNIOffset(); err == nil && end > start {
++		at = start + (end-start)/2
++	}
++
++	out := make([]byte, 0, len(raw)+proto.TLSHeaderLen)
++	for _, part := range [][]byte{raw[proto.TLSHeaderLen:at], raw[at:]} {
++		out = append(out, raw[:3]...) // type and version
++		out = binary.BigEndian.AppendUint16(out, uint16(len(part)))
++		out = append(out, part...)
++	}
++	return out
++}
++
+ // sendSegments sends the segmented Client Hello sequentially.
+ func (d *TLSDesyncer) sendSegments(
+ 	conn net.Conn,
+diff -ruN src/internal/proto/tls.go new/internal/proto/tls.go
+--- src/internal/proto/tls.go	2026-10-16 12:38:07.000000000 +0300
++++ new/internal/proto/tls.go	2026-12-17 22:17:29.826108901 +0300
+@@ -68,6 +68,16 @@
+ 		m.raw[5] == 0x01
+ }
+ 
++// IsWholeClientHello tells if this one record holds all of the Client Hello. Only then
++// does the server answer without more data from the client.
++func (m *TLSMessage) IsWholeClientHello() bool {
++	if !m.IsClientHello() || len(m.raw) < TLSHeaderLen+4 {
++		return false
++	}
++	body := int(m.raw[6])<<16 | int(m.raw[7])<<8 | int(m.raw[8])
++	return TLSHeaderLen+4+body <= len(m.raw)
++}
++
+ // ExtractSNIOffset parses the Client Hello and returns the indices of the SNI field.
+ // The returned `start` and `end` values are absolute offsets into `m.raw []bytes`.
+ // [start:end] covers only the SNI hostname value (i.e., the actual server name string),
+diff -ruN src/internal/server/http/handler_https.go new/internal/server/http/handler_https.go
+--- src/internal/server/http/handler_https.go	2026-10-16 12:38:07.000000000 +0300
++++ new/internal/server/http/handler_https.go	2026-12-17 22:17:29.826268879 +0300
+@@ -6,7 +6,9 @@
+ 	"fmt"
+ 	"io"
+ 	"net"
++	"os"
+ 	"slices"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/rs/zerolog"
+@@ -17,10 +19,17 @@
+ 	"github.com/xvzc/spoofdpi/internal/proto"
+ )
+ 
++// answerTimeout limits the wait for the first bytes of the server. After it the connection
++// is relayed as it is, without a second attempt.
++const answerTimeout = 5 * time.Second
++
+ type HTTPSHandler struct {
+ 	logger   zerolog.Logger
+ 	desyncer *desync.TLSDesyncer
+ 	cfg      *config.RuntimeConfig
++	// filtered holds the hosts that a filter cuts off and that answer when the Client
++	// Hello comes in two TLS records.
++	filtered sync.Map
+ }
+ 
+ func NewHTTPSHandler(
+@@ -65,7 +74,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	defer netutil.CloseConns(rConn)
++	defer func() { netutil.CloseConns(rConn) }()
+ 
+ 	logger.Debug().Msgf("new remote conn -> %s", rConn.RemoteAddr())
+ 
+@@ -89,12 +98,46 @@
+ 	}
+ 
+ 	// 4. Send ClientHello with desync
+-	n, err := h.desyncer.Desync(ctx, rConn, tlsMsg, &cfg.HTTPS)
+-	if err != nil {
+-		return fmt.Errorf("failed to send client hello: %w", err)
++	var answer []byte
++	if cfg.HTTPS.Skip || !tlsMsg.IsWholeClientHello() {
++		_, err = h.desyncer.Desync(ctx, rConn, tlsMsg, &cfg.HTTPS)
++		if err != nil {
++			return fmt.Errorf("failed to send client hello: %w", err)
++		}
++	} else {
++		_, records := h.filtered.Load(dst.Host)
++		answer, err = h.hello(ctx, rConn, dst.Host, tlsMsg, &cfg.HTTPS, records)
++		if netutil.IsConnectionResetByPeer(err) || (records && errors.Is(err, io.EOF)) {
++			// Nothing came from the server yet, so the client does not notice a second
++			// connection. It sends the Client Hello the other way.
++			logger.Debug().Err(err).Bool("records", records).
++				Msgf("cut off after the client hello, trying again -> %s", dst.Host)
++			again, dialErr := netutil.DialFastest(ctx, dst, "tcp", cfg.Conn.TCPTimeout, nil)
++			if dialErr != nil {
++				return dialErr
++			}
++			netutil.CloseConns(rConn)
++			rConn = again
++			answer, err = h.hello(ctx, rConn, dst.Host, tlsMsg, &cfg.HTTPS, !records)
++		}
++		if netutil.IsConnectionResetByPeer(err) {
++			return netutil.ErrBlocked
++		}
++		if errors.Is(err, io.EOF) {
++			return nil
++		}
++		if err != nil {
++			return err
++		}
+ 	}
+ 
+-	logger.Debug().Int("len", n).Msgf("sent client hello -> %s", rConn.RemoteAddr())
++	logger.Debug().Msgf("sent client hello -> %s", rConn.RemoteAddr())
++
++	if len(answer) > 0 {
++		if _, err := lConn.Write(answer); err != nil {
++			return nil // the client is gone
++		}
++	}
+ 
+ 	// 5. Tunnel
+ 	resCh := make(chan netutil.TransferResult, 2)
+@@ -125,3 +168,45 @@
+ 		handleErrs,
+ 	)
+ }
++
++// hello sends the Client Hello, split as configured or in two TLS records, and returns the
++// first bytes of the answer. They are empty, without an error, if the server is slow.
++func (h *HTTPSHandler) hello(
++	ctx context.Context,
++	conn net.Conn,
++	host string,
++	msg *proto.TLSMessage,
++	opts *config.HTTPSOptions,
++	records bool,
++) ([]byte, error) {
++	var err error
++	if records {
++		_, err = h.desyncer.SendRecords(ctx, conn, msg)
++	} else {
++		_, err = h.desyncer.Desync(ctx, conn, msg, opts)
++	}
++
++	var answer []byte
++	if err == nil {
++		var n int
++		answer = make([]byte, 4096)
++		_ = conn.SetReadDeadline(time.Now().Add(answerTimeout))
++		n, err = conn.Read(answer)
++		_ = conn.SetReadDeadline(time.Time{})
++		answer = answer[:n]
++		if n > 0 || os.IsTimeout(err) {
++			err = nil
++		}
++	}
++
++	if records {
++		// Remember the host only while this works: an alert or a closed connection means
++		// that the server does not accept two records.
++		if len(answer) > 0 && answer[0] == byte(proto.TLSHandshake) {
++			h.filtered.Store(host, struct{}{})
++		} else {
++			h.filtered.Delete(host)
++		}
++	}
++	return answer, err
++}
+diff -ruN src/internal/server/http/handler_https_test.go new/internal/server/http/handler_https_test.go
+--- src/internal/server/http/handler_https_test.go	1970-01-01 02:00:00.000000000 +0200
++++ new/internal/server/http/handler_https_test.go	2026-12-17 22:17:29.828009174 +0300
+@@ -0,0 +1,198 @@
++package http
++
++import (
++	"context"
++	"crypto/tls"
++	"io"
++	"net"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/rs/zerolog"
++	"github.com/xvzc/spoofdpi/internal/config"
++	"github.com/xvzc/spoofdpi/internal/desync"
++	"github.com/xvzc/spoofdpi/internal/netutil"
++	"github.com/xvzc/spoofdpi/internal/proto"
++)
++
++// prefixConn gives back the bytes that were read to look at them.
++type prefixConn struct {
++	net.Conn
++	head []byte
++}
++
++func (c *prefixConn) Read(b []byte) (int, error) {
++	if len(c.head) > 0 {
++		n := copy(b, c.head)
++		c.head = c.head[n:]
++		return n, nil
++	}
++	return c.Conn.Read(b)
++}
++
++// remote is a TLS server; cut decides what happens to a connection, from its first record.
++type remote struct {
++	net.Listener
++	cut        func(whole bool) string
++	whole, two atomic.Int32
++}
++
++func (r *remote) Accept() (net.Conn, error) {
++	for {
++		c, err := r.Listener.Accept()
++		if err != nil {
++			return nil, err
++		}
++		msg, err := proto.ReadTLSMessage(c)
++		if err != nil { // a spare connection of DialFastest
++			_ = c.Close()
++			continue
++		}
++		if msg.IsWholeClientHello() {
++			r.whole.Add(1)
++		} else {
++			r.two.Add(1)
++		}
++		switch r.cut(msg.IsWholeClientHello()) {
++		case "reset":
++			_ = c.(*net.TCPConn).SetLinger(0)
++			_ = c.Close()
++		case "close":
++			_ = c.Close()
++		case "alert":
++			_, _ = c.Write([]byte{0x15, 3, 3, 0, 2, 2, 40})
++			_ = c.Close()
++		case "silent":
++			go func() { _, _ = io.Copy(io.Discard, c); _ = c.Close() }()
++		default:
++			return &prefixConn{c, msg.Raw()}, nil
++		}
++	}
++}
++
++type setup struct {
++	t *testing.T
++	r *remote
++	h *HTTPSHandler
++	s *httptest.Server
++}
++
++func newSetup(t *testing.T, cut func(whole bool) string) *setup {
++	s := httptest.NewUnstartedServer(nil)
++	r := &remote{Listener: s.Listener, cut: cut}
++	s.Listener = r
++	s.StartTLS()
++	t.Cleanup(s.Close)
++	cfg := &config.RuntimeConfig{}
++	cfg.HTTPS.SplitMode = config.HTTPSSplitModeFirstByte
++	log := zerolog.Nop()
++	return &setup{t, r, NewHTTPSHandler(log, desync.NewTLSDesyncer(log, nil, nil), cfg), s}
++}
++
++// try makes one connection through the handler; it returns the error of the handshake.
++func (s *setup) try() error {
++	s.t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		s.t.Fatal(err)
++	}
++	defer ln.Close()
++	addr := s.r.Addr().(*net.TCPAddr)
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		l, err := ln.Accept()
++		if err != nil {
++			return
++		}
++		defer l.Close()
++		dst := &netutil.Destination{Host: "blocked.example", Addrs: []net.IP{addr.IP}, Port: addr.Port}
++		_ = s.h.HandleRequest(context.Background(), l, dst, nil)
++	}()
++	c, err := net.Dial("tcp", ln.Addr().String())
++	if err != nil {
++		s.t.Fatal(err)
++	}
++	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
++	for tail := ""; tail != "\r\n\r\n"; { // the answer to CONNECT
++		b := make([]byte, 1)
++		if _, err := c.Read(b); err != nil {
++			s.t.Fatal(err)
++		}
++		if tail += string(b); len(tail) > 4 {
++			tail = tail[1:]
++		}
++	}
++	tc := tls.Client(c, &tls.Config{ServerName: "blocked.example", InsecureSkipVerify: true})
++	err = tc.Handshake()
++	_ = c.Close()
++	<-done
++	return err
++}
++
++func (s *setup) expect(ok bool, whole, two int32) {
++	s.t.Helper()
++	if err := s.try(); (err == nil) != ok {
++		s.t.Errorf("handshake: %v, want success %v", err, ok)
++	}
++	if w, r := s.r.whole.Swap(0), s.r.two.Swap(0); w != whole || r != two {
++		s.t.Errorf("client hellos: %d whole, %d in two records; want %d and %d", w, r, whole, two)
++	}
++}
++
++func TestOpenSiteGetsOneWholeHello(t *testing.T) {
++	s := newSetup(t, func(whole bool) string { return map[bool]string{false: "close"}[whole] })
++	s.expect(true, 1, 0)
++	s.expect(true, 1, 0)
++}
++
++func TestFilteredSite(t *testing.T) {
++	s := newSetup(t, func(whole bool) string { return map[bool]string{true: "reset"}[whole] })
++	s.expect(true, 1, 1)
++	s.expect(true, 0, 1) // remembered
++}
++
++func TestResetByChanceIsNotRemembered(t *testing.T) {
++	for _, refusal := range []string{"close", "alert", "reset"} {
++		n := 0
++		s := newSetup(t, func(whole bool) string {
++			if n++; n == 1 {
++				return "reset"
++			}
++			return map[bool]string{false: refusal}[whole]
++		})
++		s.expect(false, 1, 1)
++		s.expect(true, 1, 0)
++	}
++}
++
++func TestRememberedSiteThatStopsAccepting(t *testing.T) {
++	answer := ""
++	s := newSetup(t, func(whole bool) string {
++		if whole && answer == "" {
++			return "reset"
++		}
++		return map[bool]string{false: answer}[whole]
++	})
++	s.expect(true, 1, 1)
++	answer = "close"
++	s.expect(true, 1, 1) // two records first, then whole
++	s.expect(true, 1, 0)
++}
++
++func TestBlockedForGood(t *testing.T) {
++	s := newSetup(t, func(bool) string { return "reset" })
++	s.expect(false, 1, 1)
++	s.expect(false, 1, 1)
++}
++
++func TestSilentServerEndsWithTheClient(t *testing.T) {
++	s := newSetup(t, func(bool) string { return "silent" })
++	start := time.Now()
++	s.expect(false, 1, 0)
++	if d := time.Since(start); d > answerTimeout+2*time.Second {
++		t.Errorf("took %v", d)
++	}
++}

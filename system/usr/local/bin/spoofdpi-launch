@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+"""Wait for the login's IPv4 gateway, then run the rice's local proxy.
+
+SpoofDPI keeps its DNS-over-HTTPS connection and cache from the network it
+started on. After a switch to another network (phone hotspot -> campus Wi-Fi)
+every request through it failed with 502 until it was restarted. So this
+launcher stays as a small supervisor: it watches route changes through
+`ip monitor` (netlink events, no polling) and restarts SpoofDPI with the same
+command whenever the default IPv4 route changes or comes back.
+If SpoofDPI exits on its own, the launcher exits with its status and
+dwm-services starts it again.
+"""
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import time
+
+COMMAND = [
+    '/usr/local/bin/spoofdpi', '--listen-addr', '127.0.0.1:9080',
+    '--dns-mode', 'https', '--dns-https-url', 'https://1.1.1.1/dns-query',
+    '--dns-qtype', 'ipv4', '--dns-cache', '--https-split-mode', 'first-byte',
+    '--no-tui', '--log-level', 'error',
+]
+IP = '/usr/bin/ip'
+SETTLE = 2.0          # seconds without route events before acting on a change
+
+
+def default_routes():
+    """Usable default IPv4 routes as one string; '' when offline, None on error."""
+    try:
+        result = subprocess.run([IP, '-4', 'route', 'show', 'default'],
+                                capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return '\n'.join(sorted(
+        line.strip() for line in result.stdout.splitlines()
+        if line.startswith('default via ') and ' linkdown' not in line))
+
+
+def processes(name):
+    result = subprocess.run(['/usr/bin/pgrep', '-u', str(os.getuid()), '-x', name],
+                            capture_output=True, text=True, timeout=2)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def wait_for_gateway(wm):
+    # No deadline: after an offline login it starts as soon as a network comes up.
+    # The wait ends with the session (dwm gone).
+    while Path('/proc', wm).exists():
+        if default_routes():
+            return True
+        time.sleep(2)
+    return False
+
+
+def stop(proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def end_with_parent():
+    """In the child: stop it too if this launcher is killed. A proxy left behind would
+    keep the port and stay on the old network."""
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)      # PR_SET_PDEATHSIG
+
+
+def start_proxy():
+    return subprocess.Popen(COMMAND, stdin=subprocess.DEVNULL, preexec_fn=end_with_parent)
+
+
+def start_monitor():
+    try:
+        return subprocess.Popen([IP, '-4', 'monitor', 'route'], stdout=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, preexec_fn=end_with_parent)
+    except OSError as error:
+        print(f'spoofdpi-launch: {error}', file=sys.stderr, flush=True)
+        return None
+
+
+def drain(fd, quiet):
+    """Read events until none arrive for `quiet` seconds. False on EOF."""
+    while True:
+        ready, _, _ = select.select([fd], [], [], quiet)
+        if not ready:
+            return True
+        if not os.read(fd, 65536):
+            return False
+
+
+def supervise():
+    proxy = start_proxy()
+    proxy_fd = os.pidfd_open(proxy.pid)
+    last = default_routes()
+    monitor = None
+    try:
+        while True:
+            if monitor is None:
+                monitor = start_monitor()
+            watch = [proxy_fd] + ([monitor.stdout.fileno()] if monitor else [])
+            ready, _, _ = select.select(watch, [], [], None if monitor else 10)
+            if proxy_fd in ready:
+                status = proxy.wait()
+                return 128 - status if status < 0 else status
+            if monitor is None:
+                continue
+            if monitor.stdout.fileno() in ready:
+                alive = drain(monitor.stdout.fileno(), SETTLE)
+                if not alive:              # `ip monitor` went away: start a new one
+                    stop(monitor)
+                    monitor = None
+                    time.sleep(2)
+                current = default_routes()
+                if current is None or current == last:
+                    continue
+                last = current
+                if current:                # new or returning network: fresh proxy
+                    stop(proxy)
+                    os.close(proxy_fd)
+                    proxy = start_proxy()
+                    proxy_fd = os.pidfd_open(proxy.pid)
+    finally:
+        stop(monitor)
+        stop(proxy)
+
+
+def main():
+    runtime = Path('/run/user') / str(os.getuid())
+    os.umask(0o077)
+    with (runtime / 'spoofdpi-launch.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        for pid in processes('spoofdpi'):      # started by hand: take over when it ends
+            print(f'spoofdpi-launch: waiting for spoofdpi {pid} to end', file=sys.stderr, flush=True)
+            try:
+                handle = os.pidfd_open(int(pid))
+            except ProcessLookupError:
+                continue
+            select.select([handle], [], [])
+            os.close(handle)
+        wm = processes('dwm')
+        if not wm:
+            return 0
+        if not wait_for_gateway(wm[0]):
+            print('spoofdpi-launch: session ended before a network came up', file=sys.stderr)
+            return 1
+        # Stopping the launcher also stops the proxy.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+        return supervise()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

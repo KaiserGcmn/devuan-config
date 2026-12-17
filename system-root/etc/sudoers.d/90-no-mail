@@ -1,0 +1,2 @@
+# No MTA is installed: do not try to mail root about failed sudo attempts (they stay in the logs).
+Defaults !mail_badpass

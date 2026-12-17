@@ -1,0 +1,126 @@
+#!/usr/bin/python3 -I
+"""Graphical password prompt for `sudo -A` (Claude Code), 2026-12-16.
+
+sudo runs this as SUDO_ASKPASS. CLAUDE_SUDO_CMD names the command being
+approved and is shown as plain text, never as markup. Approve prints the
+password on stdout for sudo and nothing else; Cancel, Esc or closing the
+window prints nothing and exits 1, so sudo refuses.
+
+It replaces a zenity dialog that dwm placed in the top-left corner: this
+window asks for the screen centre, floats as a dialog, takes the keyboard
+focus and sets the urgency hint, so the dwm bar marks its tag if it lands on
+a tag that is not shown. No pointer or keyboard grab.
+"""
+import os
+import sys
+import warnings
+
+warnings.filterwarnings('ignore', category=DeprecationWarning)
+
+import gi  # noqa: E402
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+CSS = b"""
+window.ask { background-color: #0f1216; border: 1px solid #3a4045; }
+.ask label { font-family: "Maple Mono"; font-size: 9pt; color: #c0c6cb; }
+.ask label.title { font-size: 10pt; color: #dcdfe3; }
+.ask label.cmd { color: #d8dbde; background-color: #13161c; border: 1px solid #1d2126;
+  border-radius: 8px; padding: 8px 10px; }
+.ask entry { font-family: "Maple Mono"; font-size: 10pt; color: #dcdfe3;
+  background-color: #13161c; background-image: none; border: 1px solid #2b3238;
+  border-radius: 6px; box-shadow: none; padding: 5px 8px; caret-color: #6baaee; }
+.ask entry:focus { border-color: #6baaee; }
+.ask button { background-image: none; background-color: #13161c; color: #a9bbc5;
+  border: 1px solid #2b3238; border-radius: 6px; box-shadow: none; text-shadow: none;
+  padding: 4px 14px; font-family: "Maple Mono"; font-size: 9pt; }
+.ask button:hover { background-color: #1a1f26; border-color: #394047; color: #e2e4e8; }
+.ask button.primary { background-color: #3760a3; border-color: #3760a3; color: #e2e4e8; }
+.ask button.primary:hover { background-color: #416cb2; border-color: #416cb2; }
+"""
+
+
+def main():
+    GLib.set_prgname('claude-askpass')
+    command = os.environ.get('CLAUDE_SUDO_CMD') or '(no command given)'
+    result = {'password': None}
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    win = Gtk.Window(title='sudo — Claude Code')
+    win.get_style_context().add_class('ask')
+    win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    win.set_resizable(False)
+    win.set_keep_above(True)
+    win.set_urgency_hint(True)
+    win.set_default_size(520, -1)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    box.set_border_width(16)
+    win.add(box)
+
+    title = Gtk.Label(label='Claude Code wants to run this command as root:', xalign=0)
+    title.get_style_context().add_class('title')
+    box.pack_start(title, False, False, 0)
+
+    cmd = Gtk.Label(xalign=0)
+    cmd.set_text(command)                  # plain text: no markup from the caller
+    cmd.set_line_wrap(True)
+    cmd.set_max_width_chars(60)
+    cmd.get_style_context().add_class('cmd')
+    box.pack_start(cmd, False, False, 0)
+
+    hint = Gtk.Label(label='Enter your password to approve, or press Esc to refuse.',
+                     xalign=0)
+    box.pack_start(hint, False, False, 0)
+
+    entry = Gtk.Entry()
+    entry.set_visibility(False)
+    entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    box.pack_start(entry, False, False, 0)
+
+    buttons = Gtk.Box(spacing=8)
+    buttons.set_halign(Gtk.Align.END)
+    cancel = Gtk.Button(label='Cancel')
+    approve = Gtk.Button(label='Approve')
+    approve.get_style_context().add_class('primary')
+    buttons.pack_start(cancel, False, False, 0)
+    buttons.pack_start(approve, False, False, 0)
+    box.pack_start(buttons, False, False, 4)
+
+    def accept(*_):
+        result['password'] = entry.get_text()
+        Gtk.main_quit()
+
+    def on_key(_widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            Gtk.main_quit()
+            return True
+        return False
+
+    entry.connect('activate', accept)
+    approve.connect('clicked', accept)
+    cancel.connect('clicked', lambda *_: Gtk.main_quit())
+    win.connect('key-press-event', on_key)
+    win.connect('delete-event', lambda *_: Gtk.main_quit())
+
+    win.show_all()
+    entry.grab_focus()
+    win.present_with_time(Gdk.CURRENT_TIME)
+    Gtk.main()
+    win.destroy()
+
+    if result['password'] is None:
+        return 1
+    sys.stdout.write(result['password'] + '\n')
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

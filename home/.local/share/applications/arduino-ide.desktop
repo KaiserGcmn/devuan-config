@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Arduino IDE 2
+GenericName=Arduino IDE
+Comment=Arduino IDE 2.3.11 (Electron), installed under ~/.local/opt
+Exec=/home/USER/.local/bin/arduino-ide %U
+Icon=arduino-ide
+Type=Application
+Terminal=false
+Categories=Development;Engineering;Electronics;IDE;
+Keywords=embedded electronics;electronics;avr;microcontroller;arduino;
+StartupWMClass=Arduino IDE
