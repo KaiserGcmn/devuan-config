@@ -111,7 +111,8 @@ printf 'dwm launched %s uptime=%s pid=%s\n' "$(date -Is)" "$session_uptime" "$wm
 # --start" runs while the first was still starting ("Daemon already running").
 # The timeout keeps a hung start from holding up the session.
 if command -v pulseaudio >/dev/null 2>&1; then
-    /usr/bin/timeout 15s pulseaudio --start || :
+    /usr/bin/timeout 15s pulseaudio --start ||
+        printf 'dwm-session: pulseaudio --start failed (exit %s)\n' "$?" >&2
 fi
 # Convert the notification and volume sounds ahead of time, so the first one
 # after login is not played the slow way. The USB and charger sounds are

@@ -13,4 +13,13 @@
 # dmenu and the .desktop files start "floorp" through PATH, where ~/.local/bin
 # comes first. Delete this file once a newer Mesa no longer shows the error.
 export INTEL_DEBUG=noccs
+
+# Floorp's own output (web page console warnings and graphics notes, more than
+# 70 000 lines a day) goes to its own log, rotated with the session logs, so
+# session.log keeps the session's messages (2026-12-19). Started from a
+# terminal, it stays on the terminal.
+if [ ! -t 2 ]; then
+    log=${XDG_STATE_HOME:-$HOME/.local/state}/dwm-session/floorp.log
+    exec >>"$log" 2>&1
+fi
 exec /usr/bin/floorp "$@"

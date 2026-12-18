@@ -1,8 +1,12 @@
 #!/usr/bin/python3 -I
 """Graphical password prompt for `sudo -A` (Claude Code), 2026-12-16.
 
-sudo runs this as SUDO_ASKPASS. CLAUDE_SUDO_CMD names the command being
-approved and is shown as plain text, never as markup. Approve prints the
+sudo runs this as SUDO_ASKPASS. The window shows the command sudo will really
+run, read from the calling sudo process (/proc/PPID/cmdline), so a caller
+cannot make a harmless-looking text stand in for it (2026-12-19). The optional
+CLAUDE_SUDO_CMD is shown only as the caller's stated purpose, above it. Both
+are plain text, never markup. If the parent is not sudo or its command cannot
+be read, nothing is asked and the exit status is 1. Approve prints the
 password on stdout for sudo and nothing else; Cancel, Esc or closing the
 window prints nothing and exits 1, so sudo refuses.
 
@@ -12,6 +16,7 @@ focus and sets the urgency hint, so the dwm bar marks its tag if it lands on
 a tag that is not shown. No pointer or keyboard grab.
 """
 import os
+import shlex
 import sys
 import warnings
 
@@ -28,6 +33,9 @@ window.ask { background-color: #0f1216; border: 1px solid #3a4045; }
 .ask label.title { font-size: 10pt; color: #dcdfe3; }
 .ask label.cmd { color: #d8dbde; background-color: #13161c; border: 1px solid #1d2126;
   border-radius: 8px; padding: 8px 10px; }
+.ask textview, .ask textview text { font-family: "Maple Mono"; font-size: 9pt;
+  color: #dcdfe3; background-color: #13161c; }
+.ask scrolledwindow { border: 1px solid #2b3238; border-radius: 6px; }
 .ask entry { font-family: "Maple Mono"; font-size: 10pt; color: #dcdfe3;
   background-color: #13161c; background-image: none; border: 1px solid #2b3238;
   border-radius: 6px; box-shadow: none; padding: 5px 8px; caret-color: #6baaee; }
@@ -41,9 +49,40 @@ window.ask { background-color: #0f1216; border: 1px solid #3a4045; }
 """
 
 
+def sudo_argv():
+    """The argv of the sudo process that started this prompt, or None."""
+    ppid = os.getppid()
+    try:
+        with open(f'/proc/{ppid}/comm') as f:
+            if f.read().strip() != 'sudo':
+                return None
+        with open(f'/proc/{ppid}/cmdline', 'rb') as f:
+            raw = f.read()
+    except OSError:
+        return None
+    args = [a.decode('utf-8', 'replace') for a in raw.split(b'\0')[:-1]]
+    return args or None
+
+
+def describe(args):
+    """sudo's argv as readable text; a `sh -c SCRIPT` script is shown as it is."""
+    for i in range(len(args) - 2):
+        if os.path.basename(args[i]) in ('sh', 'dash', 'bash') and args[i + 1] == '-c':
+            rest = args[i + 3:]
+            return (shlex.join(args[:i + 2]) + '\n' + args[i + 2].strip('\n')
+                    + ('\n' + shlex.join(rest) if rest else ''))
+    return shlex.join(args)
+
+
 def main():
     GLib.set_prgname('claude-askpass')
-    command = os.environ.get('CLAUDE_SUDO_CMD') or '(no command given)'
+    args = sudo_argv()
+    if args is None:
+        print('claude-askpass: not started by sudo, or its command cannot be read; '
+              'nothing asked', file=sys.stderr)
+        return 1
+    command = describe(args)
+    purpose = os.environ.get('CLAUDE_SUDO_CMD', '').strip()
     result = {'password': None}
 
     provider = Gtk.CssProvider()
@@ -68,12 +107,29 @@ def main():
     title.get_style_context().add_class('title')
     box.pack_start(title, False, False, 0)
 
-    cmd = Gtk.Label(xalign=0)
-    cmd.set_text(command)                  # plain text: no markup from the caller
-    cmd.set_line_wrap(True)
-    cmd.set_max_width_chars(60)
-    cmd.get_style_context().add_class('cmd')
-    box.pack_start(cmd, False, False, 0)
+    if purpose:
+        why = Gtk.Label(xalign=0)
+        why.set_text('Purpose (as the caller states it): ' + purpose)   # plain text, no markup
+        why.set_line_wrap(True)
+        why.set_max_width_chars(60)
+        box.pack_start(why, False, False, 0)
+
+    view = Gtk.TextView()                  # the real command, from sudo itself
+    view.set_editable(False)
+    view.set_cursor_visible(False)
+    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    view.set_left_margin(8)
+    view.set_right_margin(8)
+    view.set_top_margin(6)
+    view.set_bottom_margin(6)
+    view.get_buffer().set_text(command)
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_propagate_natural_height(True)
+    scroll.set_max_content_height(360)
+    scroll.set_min_content_width(560)
+    scroll.add(view)
+    box.pack_start(scroll, True, True, 0)
 
     hint = Gtk.Label(label='Enter your password to approve, or press Esc to refuse.',
                      xalign=0)

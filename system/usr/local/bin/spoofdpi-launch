@@ -51,13 +51,36 @@ def processes(name):
 
 
 def wait_for_gateway(wm):
-    # No deadline: after an offline login it starts as soon as a network comes up.
-    # The wait ends with the session (dwm gone).
-    while Path('/proc', wm).exists():
-        if default_routes():
-            return True
-        time.sleep(2)
-    return False
+    """True once a default route exists; False if the session (dwm) ends first.
+
+    No deadline: after an offline login it starts as soon as a network comes up.
+    It sleeps until `ip monitor route` reports a change or dwm exits, instead of
+    asking every 2 s (2026-12-19: offline that was ~30 `ip` runs a minute).
+    """
+    try:
+        wm_fd = os.pidfd_open(int(wm))
+    except ProcessLookupError:
+        return False
+    monitor = None
+    try:
+        while True:
+            if monitor is None:
+                monitor = start_monitor()
+            # Checked after the monitor runs, so a route added meanwhile is not missed.
+            if default_routes():
+                return True
+            watch = [wm_fd] + ([monitor.stdout.fileno()] if monitor else [])
+            ready, _, _ = select.select(watch, [], [], None if monitor else 30)
+            if wm_fd in ready:
+                return False
+            if monitor is not None and monitor.stdout.fileno() in ready:
+                if not drain(monitor.stdout.fileno(), 0.2):   # `ip monitor` ended
+                    stop(monitor)
+                    monitor = None
+                    time.sleep(2)
+    finally:
+        stop(monitor)
+        os.close(wm_fd)
 
 
 def stop(proc):

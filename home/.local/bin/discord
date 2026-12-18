@@ -10,7 +10,8 @@ export no_proxy=localhost,127.0.0.1,::1 NO_PROXY=localhost,127.0.0.1,::1
 # SpoofDPI normally starts at login; start it if it is not running yet.
 listening() { ss -ltnH 'sport = :9080' 2>/dev/null | grep -q .; }
 if ! listening; then
-    setsid -f /usr/local/bin/spoofdpi-launch >/dev/null 2>&1 </dev/null
+    # Its messages go where Discord's go (session.log when started from dmenu).
+    setsid -f /usr/local/bin/spoofdpi-launch </dev/null
     # Give it a moment, or Discord's first requests are refused.
     for _ in 1 2 3 4 5 6; do listening && break; sleep 0.5; done
 fi

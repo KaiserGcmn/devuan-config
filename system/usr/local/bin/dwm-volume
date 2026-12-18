@@ -50,7 +50,7 @@ case "$action" in
              # above covers the whole playback.
              exec dwm-sound --client Volume -- "$feedback_sound"
          ) 8>"${XDG_RUNTIME_DIR:-$HOME/.cache}/dwm-volume-feedback.lock" \
-             </dev/null >/dev/null 2>&1 &
+             </dev/null >/dev/null &     # errors go to the session log
      fi
      ;;
 esac

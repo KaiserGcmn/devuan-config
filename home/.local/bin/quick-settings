@@ -497,10 +497,24 @@ class Bluetooth:
             return
         if on and bt_blocked():
             # /dev/rfkill is writable for the seat user (uaccess); BlueZ refuses while blocked.
-            subprocess.run([RFKILL, 'unblock', 'bluetooth'], stdout=subprocess.DEVNULL, timeout=5)
+            # Run without blocking the panel; a failure is reported, not ignored.
             adapter = self.adapter
-            GLib.timeout_add(500, lambda: (self.set_prop(adapter, 'org.bluez.Adapter1', 'Powered',
-                                                         GLib.Variant('b', True)), False)[1])
+            try:
+                proc = Gio.Subprocess.new([RFKILL, 'unblock', 'bluetooth'], Gio.SubprocessFlags.NONE)
+            except GLib.Error as e:
+                print('quick-settings: rfkill unblock: %s' % e.message, file=sys.stderr)
+                return
+
+            def unblocked(p, res):
+                try:
+                    p.wait_check_finish(res)
+                except GLib.Error as e:
+                    print('quick-settings: rfkill unblock bluetooth failed: %s' % e.message,
+                          file=sys.stderr)
+                    return
+                GLib.timeout_add(500, lambda: (self.set_prop(adapter, 'org.bluez.Adapter1', 'Powered',
+                                                             GLib.Variant('b', True)), False)[1])
+            proc.wait_check_async(None, unblocked)
             return
         self.set_prop(self.adapter, 'org.bluez.Adapter1', 'Powered', GLib.Variant('b', on))
 
@@ -635,9 +649,9 @@ class Audio:
 
     def subscribe(self):
         try:
-            self.proc = Gio.Subprocess.new(['pactl', 'subscribe'], Gio.SubprocessFlags.STDOUT_PIPE
-                                           | Gio.SubprocessFlags.STDERR_SILENCE)
-        except GLib.Error:
+            self.proc = Gio.Subprocess.new(['pactl', 'subscribe'], Gio.SubprocessFlags.STDOUT_PIPE)
+        except GLib.Error as e:
+            print('quick-settings: pactl subscribe: %s' % e.message, file=sys.stderr)
             return
         stream = Gio.DataInputStream.new(self.proc.get_stdout_pipe())
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_line)

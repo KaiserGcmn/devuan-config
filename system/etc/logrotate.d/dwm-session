@@ -1,4 +1,4 @@
-/home/USER/.local/state/dwm-session/session.log /home/USER/.local/state/dwm-session/services.log /home/USER/.xsession-errors {
+/home/USER/.local/state/dwm-session/session.log /home/USER/.local/state/dwm-session/services.log /home/USER/.local/state/dwm-session/floorp.log /home/USER/.xsession-errors {
     su USER USER
     size 1M
     rotate 2
