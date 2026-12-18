@@ -7,12 +7,18 @@ ucsi_acpi recovers them only when the module stays unloaded for a few
 seconds first; an immediate unload+load times out again (2026-11-20: four
 immediate reloads failed with and without the charger, both reloads with a
 3 s pause worked, with and without the charger). This helper acts only in
-exactly that state, after boot has settled: up to MAX_ATTEMPTS reloads with
-growing pauses, ports counted only once they stay registered. It never loads
-a driver that was not already bound. Charging is handled by the EC and is
-not touched. `--status` is read-only.
+exactly that state, after boot has settled: five reloads with growing pauses,
+then one every 10 minutes for about two more hours (2026-12-14..18: 3 of 26
+boots were still without USB-C after the five), ports counted only once they
+stay registered. It never loads a driver that was not already bound. Charging
+is handled by the EC and is not touched. `--status` is read-only; `--now`
+retries once at once (for a manual fix), never at the same time as the boot run.
+The cause is the EC/PD firmware: it stops answering in the middle of init
+(2026-11-26 A/B test), so only an ASUS firmware update can remove it.
 """
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -33,8 +39,14 @@ UNLOAD_PAUSES = (5.0, 10.0, 20.0, 30.0, 45.0)   # module left unloaded before ea
 # 2026-11-21..26: 2 of 16 boots still failed after the 20 s attempt, and the
 # success rate rose with the pause (attempt 1: 5/14, 2: 4/9, 3: 3/5).
 ATTEMPT_GAP = 60.0       # let the EC settle between failed attempts
-MAX_ATTEMPTS = len(UNLOAD_PAUSES)
+LATE_GAP = 600.0         # after those five: one more try every 10 minutes,
+LATE_PAUSE = 60.0        # each with a long pause,
+LATE_ATTEMPTS = 12       # for about two more hours
+SCHEDULE = [(ATTEMPT_GAP, pause) for pause in UNLOAD_PAUSES] + [(LATE_GAP, LATE_PAUSE)] * LATE_ATTEMPTS
+MAX_ATTEMPTS = len(SCHEDULE)
+MANUAL_PAUSE = 30.0
 MARKER = Path('/run/expertbook-ucsi-recover')
+LOCK = Path('/run/expertbook-ucsi-recover.lock')   # one reload at a time (boot run, --now)
 TAG = 'expertbook-ucsi-recover'
 
 
@@ -105,8 +117,15 @@ def modprobe(*args):
     return result.returncode == 0, result.stderr.strip()
 
 
+@contextlib.contextmanager
+def locked(path):
+    with open(path, 'a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def recover(sysroot=Path('/sys'), procroot=Path('/proc'), marker=MARKER,
-            run=modprobe, sleep=time.sleep, say=log):
+            run=modprobe, sleep=time.sleep, say=log, lock=LOCK):
     """Run one boot's check. Returns the action taken, for tests and logs."""
     current = boot_id(procroot)
     try:
@@ -132,36 +151,65 @@ def recover(sysroot=Path('/sys'), procroot=Path('/proc'), marker=MARKER,
         say(f'USB-C state {status}; left unchanged')
         return 'left_unchanged'
 
-    for attempt, pause in enumerate(UNLOAD_PAUSES, 1):
+    for attempt, (gap, pause) in enumerate(SCHEDULE, 1):
         if attempt > 1:
-            sleep(ATTEMPT_GAP)
+            sleep(gap)
             status, ports = observe(sysroot)
             if status == 'ready' and stays_ready(sysroot, sleep):
                 say(f'USB-C registered without further action ({",".join(ports)})')
                 return 'ready_later'
-            if observe(sysroot)[0] != 'ports_incomplete':
+            # driver_missing here means a load of ours failed: try again
+            if observe(sysroot)[0] not in ('ports_incomplete', 'driver_missing'):
                 say(f'USB-C state {observe(sysroot)[0]}; left unchanged')
                 return 'left_unchanged'
         say(f'UCSI bound without ports (PPM init failure); reload {attempt}/{MAX_ATTEMPTS} '
             f'with a {pause:g} s pause')
-        result, status = reload_once(sysroot, run, sleep, say, pause)
+        with locked(lock):
+            if observe(sysroot)[0] == 'ready' and stays_ready(sysroot, sleep):
+                say('USB-C registered meanwhile (manual retry)')
+                return 'ready_later'
+            result, status = reload_once(sysroot, run, sleep, say, pause)
         if result != 'not_recovered':
             return result
     say(f'USB-C still {status} after {MAX_ATTEMPTS} reloads; not retrying this boot')
     return 'not_recovered'
 
 
+def retry_now(sysroot=Path('/sys'), run=modprobe, sleep=time.sleep, say=log, lock=LOCK):
+    """One reload at once, for a manual fix; waits while the boot run reloads."""
+    with locked(lock):
+        status, ports = observe(sysroot)
+        if status == 'ready':
+            print(f'{TAG}: USB-C ready ({",".join(ports)}); nothing to do')
+            return 'ready'
+        if status == 'driver_missing' and not module_loaded(sysroot):
+            say('manual retry: ucsi_acpi is not loaded (a reload failed); loading it')
+        elif status != 'ports_incomplete':
+            say(f'USB-C state {status}; left unchanged')
+            return 'left_unchanged'
+        else:
+            say(f'manual retry: reload with a {MANUAL_PAUSE:g} s pause')
+        return reload_once(sysroot, run, sleep, say, MANUAL_PAUSE)[0]
+
+
+def module_loaded(sysroot):
+    return (sysroot/'module'/MODULE).exists()
+
+
 def reload_once(sysroot, run, sleep, say, pause):
-    """Unload ucsi_acpi, wait, load it, then wait for stable ports. Returns (result, status)."""
-    ok, error = run('-r', MODULE)
-    if not ok:
-        say(f'could not unload {MODULE}: {error or "unknown error"}; left unchanged')
-        return 'unload_failed', None
+    """Unload ucsi_acpi (if loaded), wait, load it, then wait for stable ports.
+    Returns (result, status). A failed load is retried by the next attempt."""
+    if module_loaded(sysroot):
+        ok, error = run('-r', MODULE)
+        if not ok:
+            say(f'could not unload {MODULE}: {error or "unknown error"}; left unchanged')
+            return 'unload_failed', None
     sleep(pause)
     ok, error = run(MODULE)
     if not ok:
-        say(f'could not load {MODULE} again: {error or "unknown error"}')
-        return 'load_failed', None
+        say(f'could not load {MODULE} again: {error or "unknown error"}; '
+            'the next attempt loads it again')
+        return 'not_recovered', 'driver_missing'
     waited = 0.0
     while waited < RECOVERY_WAIT:
         status, ports = observe(sysroot)
@@ -181,14 +229,17 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--status', action='store_true', help='print the current state (read-only)')
     mode.add_argument('--boot', action='store_true', help='one-shot boot check (root)')
+    mode.add_argument('--now', action='store_true', help='retry once at once (root)')
     args = parser.parse_args()
     if args.status:
         status, ports = observe()
         print(json.dumps({'status': status, 'ports': ports}))
         return 0
     if os.geteuid() != 0:
-        print(f'{TAG}: --boot requires root', file=sys.stderr)
+        print(f'{TAG}: --boot and --now require root', file=sys.stderr)
         return 1
+    if args.now:
+        return 0 if retry_now() in ('ready', 'recovered') else 1
     recover()
     return 0
 

@@ -16,7 +16,30 @@ FAULTS = {'controller_missing', 'driver_missing', 'ports_incomplete', 'unavailab
 STATE_DIR = Path(os.environ.get('XDG_STATE_HOME', str(Path.home()/'.local/state')))/'expertbook-usbc-watch'
 
 
+def recovery_running(procroot=Path('/proc')):
+    """True while expertbook-ucsi-recover --boot is still retrying (up to ~2.5 h)."""
+    for pid in procroot.iterdir():
+        if not pid.name.isdigit():
+            continue
+        try:
+            args = (pid/'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if b'--boot' in args and any(a.endswith(b'/expertbook-ucsi-recover') for a in args):
+            return True
+    return False
+
+
 def observe(sysroot=Path('/sys'), procroot=Path('/proc')):
+    """A missing port or driver is 'recovering', not a fault, while the recover helper
+    is still working on it."""
+    result = observe_once(sysroot, procroot)
+    if result['status'] in ('ports_incomplete', 'driver_missing') and recovery_running(procroot):
+        result['status'] = 'recovering'
+    return result
+
+
+def observe_once(sysroot=Path('/sys'), procroot=Path('/proc')):
     result = {'time': datetime.datetime.now().astimezone().isoformat(),
               'boot_id': '', 'status': 'unavailable', 'ports': []}
     try:

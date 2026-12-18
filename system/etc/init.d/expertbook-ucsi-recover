@@ -16,7 +16,10 @@ HELPER=/usr/local/libexec/expertbook-ucsi-recover
 
 case "$1" in
 	start)
-		setsid "$HELPER" --boot </dev/null >/dev/null 2>&1 &
+		# Its own messages go to syslog; anything on stderr (a traceback) goes
+		# there too instead of being lost.
+		setsid sh -c '"$0" --boot 2>&1 >/dev/null | logger -t "${0##*/}" -p daemon.err' "$HELPER" \
+			</dev/null >/dev/null 2>&1 &
 		;;
 	stop|restart|force-reload)
 		;;
