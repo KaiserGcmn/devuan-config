@@ -27,7 +27,6 @@ home/.local/bin/power-mode
 home/.local/bin/quick-settings
 home/.local/bin/quick-tray
 home/.local/bin/superkeys
-home/.local/bin/update-watch
 system/etc/X11/xorg.conf.d/30-touchpad.conf
 system/etc/X11/xorg.conf.d/40-ignore-joysticks.conf
 system/etc/dwm
@@ -112,6 +111,12 @@ system/etc/default/grub.d/99-grub-theme.cfg
 
 [-]
 # Only for this laptop and its devices.
+# system-check: its checks are the fixes of this laptop (etc/system-check/checks.conf).
+system/usr/local/bin/system-check
+system/etc/system-check
+system/etc/cron.d/system-check
+system/etc/apt/apt.conf.d/80system-check
+system/etc/kernel/postinst.d/zz-system-check
 system/etc/X11/xorg.conf.d/10-fontpath.conf
 system/etc/X11/xorg.conf.d/20-modesetting.conf
 system/etc/NetworkManager
@@ -141,8 +146,6 @@ system/etc/apt/apt.conf.d/80xorg-seat-lock-fix
 system/usr/local/sbin/xorg-seat-lock-fix
 # Needs src/urxvt/build.sh and src/dunst-countdown/build.sh.
 home/.local/share/dbus-1
-system/etc/apt/apt.conf.d/80urxvt-local-check
-system/usr/local/libexec/urxvt-local-check
 # Package sources and updates.
 system/etc/apt
 # Need programs that are not in Devuan: SpoofDPI, Discord, Floorp, VS Code.

@@ -1,7 +1,7 @@
 # Rebuilding the custom kernel for a new 7.3.y release
 
 The self-built kernel (`7.3.N-custom`) gets no apt security updates.
-update-watch shows a notification when kernel.org has a newer 7.3.y, or when
+system-check shows a notification when kernel.org has a newer 7.3.y, or when
 7.3 reaches end of life. These steps built 7.3.8 (2026-12-14) and 7.3.9
 (2026-12-16). Run them while booted into the current custom kernel, so
 `$(uname -r)` names it.
@@ -54,7 +54,7 @@ at it, keep it) and the debs of the installed kernel (to reinstall it).
    - `lsmod | grep expertbook_mute_led`; hid_xpadneo loads when the pad connects
    - no `nvme.*timeout` in `sudo dmesg`
    - sound works
-   - `update-watch --print` says nothing to do
+   - `system-check` finds no problem (`sudo system-check --root` first)
 7. When the new kernel works, remove the old one (7.3.M):
    ```
    sudo apt-get purge linux-image-7.3.M-custom linux-headers-7.3.M-custom

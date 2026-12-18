@@ -64,7 +64,7 @@ enum { CurNormal, CurResize, CurMove, CurLast }; /* cursor */
 enum { SchemeNorm, SchemeSel, SchemeTitle, SchemeTagSel, SchemePanel, SchemePanelDim,
        SchemePanelBright, SchemePanelAccent, SchemeGauge, SchemeClockHour,
        SchemeBatCharge, SchemeBatUse, SchemeBatLow,
-       SchemeLoadLow, SchemeLoadMid, SchemeLoadHigh }; /* color schemes */
+       SchemeLoadLow, SchemeLoadMid, SchemeLoadHigh, SchemeAlert }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetSystemTray, NetSystemTrayOP, NetSystemTrayOrientation, NetSystemTrayOrientationHorz,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
@@ -279,6 +279,8 @@ static Client *wintosystrayicon(Window w);
 /* variables */
 static const char broken[] = "broken";
 static char stext[256];
+static char checkfile[256];  /* badge file of system-check */
+static char checktext[32];   /* its first line; empty: no problem, no badge */
 static int screen;
 static int sw, sh;           /* X display screen geometry width, height */
 static Systray *systray = NULL;
@@ -1654,6 +1656,7 @@ void
 setup(void)
 {
 	int i;
+	const char *dir;
 	XSetWindowAttributes wa;
 	Atom utf8string;
 	struct sigaction sa;
@@ -1712,6 +1715,11 @@ setup(void)
 	/* init bars */
 	updatebars();
 	setupsystray();
+	/* badge file of system-check: $XDG_RUNTIME_DIR/system-check, else ~/.cache/ */
+	if ((dir = getenv("XDG_RUNTIME_DIR")) && *dir)
+		snprintf(checkfile, sizeof(checkfile), "%s/system-check", dir);
+	else if ((dir = getenv("HOME")) && *dir)
+		snprintf(checkfile, sizeof(checkfile), "%s/.cache/system-check", dir);
 	updatestatus();
 	/* supporting window for NetWMCheck */
 	wmcheckwin = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
@@ -2133,8 +2141,16 @@ updatesizehints(Client *c)
 void
 updatestatus(void)
 {
+	FILE *f;
+
 	if (!gettextprop(root, XA_WM_NAME, stext, sizeof(stext)))
 		strcpy(stext, "dwm-"VERSION);
+	checktext[0] = '\0';
+	if ((f = fopen(checkfile, "r"))) {
+		if (fgets(checktext, sizeof(checktext), f))
+			checktext[strcspn(checktext, "\n")] = '\0';
+		fclose(f);
+	}
 	drawbar(selmon);
 	if (systray && systray->stale)
 		updatesystray();

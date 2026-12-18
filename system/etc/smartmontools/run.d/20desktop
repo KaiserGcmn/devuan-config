@@ -2,7 +2,7 @@
 # Shows smartd's disk warnings on the desktop: there is no mail program here, so the
 # mail it sends to root reaches nobody. smartd-runner calls this with SMARTD_* set.
 #
-# The warning is also kept in /var/lib/disk-warning/warning. update-watch shows it after
+# The warning is also kept in /var/lib/disk-warning/warning. system-check shows it after
 # the next login and then once a day, until that file is removed.
 # Test: smartd -q onecheck with a configuration that has "-M test".
 set -eu

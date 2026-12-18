@@ -34,6 +34,8 @@ Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libxrender-dev, libfon
 - /etc/dwm/autostart.sh runs once at start.
 - A left click on a status panel runs `bar-panel NAME X` (`panelcmd` in config.h): the first word of the panel's
   text in small letters and the middle of the panel on the screen. A new panel needs a line in VIEWS of bar-panel.
+- The first line of `$XDG_RUNTIME_DIR/system-check` (else `~/.cache/system-check`) is shown as a red badge, the
+  first status panel, while the file exists and is not empty (system-check writes it). A click runs `bar-panel check X`.
 - The mouse wheel on the title or the panels runs `dwm-volume wheel-up` or `wheel-down`.
 
 ## Compared with the binary before 2026-12-17

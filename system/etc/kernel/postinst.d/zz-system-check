@@ -1,0 +1,5 @@
+#!/bin/sh
+# Check the local fixes again after a kernel is installed, also by dpkg -i
+# (apt's hook does not run then). See /usr/local/bin/system-check.
+[ -x /usr/local/bin/system-check ] && /usr/local/bin/system-check --hook
+exit 0

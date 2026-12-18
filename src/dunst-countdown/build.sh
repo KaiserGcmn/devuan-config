@@ -41,7 +41,7 @@ grep -E '^Pass:' test.log
 strip --strip-unneeded dunst
 install -D -m 755 dunst "$HOME/.local/bin/dunst.new"
 mv -f "$HOME/.local/bin/dunst.new" "$HOME/.local/bin/dunst"
-# update-watch compares this with the installed Debian dunst.
+# system-check compares this with the installed Debian dunst.
 echo "$VER" > "$KIT/built-from"
 echo "installed $HOME/.local/bin/dunst ($("$HOME/.local/bin/dunst" --version | head -1))"
 echo "restart dunst to use it: dwm-services restart dunst"

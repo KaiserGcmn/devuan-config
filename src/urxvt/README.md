@@ -34,6 +34,6 @@ showed several prompts with gaps between them.
 - The secondary screen (less, vim, ...) keeps the stock behaviour, since
   those programs redraw it anyway.
 
-Rebuild after a Debian update of rxvt-unicode: see `build.sh`. `/usr/local/libexec/urxvt-local-check`
-(apt Post-Invoke hook + dwm autostart) warns when that happens. Rollback:
+Rebuild after a Debian update of rxvt-unicode: see `build.sh`. `system-check` (check urxvt-build,
+also run after every apt run) warns when that happens. Rollback:
 `apt-get install --reinstall rxvt-unicode=<Debian version>`.

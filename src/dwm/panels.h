@@ -8,6 +8,8 @@
  * Panels are recognised by their prefix, so any of them can be missing. A value
  * that cannot be read is shown as "--%", never as 0. statusbar() is called twice
  * per drawing: once to measure, once to draw.
+ *
+ * While system-check has a problem, its badge (dwm.c reads the file) is the first panel.
  */
 
 #define BARMID          ((bh - 1) / 2)  /* pixel row the glyphs are centred on */
@@ -487,6 +489,14 @@ notepanel(size_t i, const char *text, int x, int w)
 	drawn[i].w = w;
 }
 
+/* Thin line between two panels, drawn in the gap that starts at x. */
+static void
+panelgap(int x)
+{
+	fillrect(x, 0, statusgap, bh, &scheme[SchemePanel][ColBg]);
+	fillrect(x + statusgap / 2, 7, 1, MAX(1, bh - 15), &scheme[SchemePanel][ColBorder]);
+}
+
 /* Width of the status text; it is also drawn at x if render is set. */
 int
 statusbar(int x, int render)
@@ -496,6 +506,14 @@ statusbar(int x, int render)
 	size_t n = 0;
 
 	memcpy(text, stext, sizeof(text));
+	if (checktext[0]) { /* system-check found a problem: first panel, click name "check" */
+		width += textpanel(x, checktext, SchemeAlert, render);
+		if (render) {
+			notepanel(n++, "check", x, width + statusgap);
+			panelgap(x + width);
+		}
+		width += statusgap;
+	}
 	for (part = text; part; part = next) {
 		if ((next = strchr(part, '|')))
 			*next++ = '\0';
@@ -514,11 +532,8 @@ statusbar(int x, int render)
 			notepanel(n++, part, x + start, width - start + (next ? statusgap : 0));
 		if (!next)
 			break;
-		if (render) { /* thin line between two panels */
-			fillrect(x + width, 0, statusgap, bh, &scheme[SchemePanel][ColBg]);
-			fillrect(x + width + statusgap / 2, 7, 1, MAX(1, bh - 15),
-			         &scheme[SchemePanel][ColBorder]);
-		}
+		if (render)
+			panelgap(x + width);
 		width += statusgap;
 	}
 	if (render)

@@ -44,6 +44,8 @@ static const char *colors[][3]      = {
 	[SchemeLoadLow]       = { "#E1E5E8",  col_panel,    "#E1E5E8" },
 	[SchemeLoadMid]       = { "#FF8A1F",  col_panel,    "#FF8A1F" },
 	[SchemeLoadHigh]      = { "#FF1A3C",  col_panel,    "#FF1A3C" },
+	/* the badge of system-check */
+	[SchemeAlert]         = { "#FF4050",  col_panel,    "#FF4050" },
 };
 /* percent where each of the three is reached, with smooth steps between them */
 static const int loadlow            = 15;
@@ -95,7 +97,7 @@ static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() 
 static const char *dmenucmd[] = { "dmenu_run", "-m", dmenumon, "-fn", dmenufont,
 	"-nb", "#0f1215", "-nf", "#CBCDD1", "-sb", "#3760A3", "-sf", "#E2E4E8", NULL };
 static const char *termcmd[]  = { "urxvt", NULL };
-/* opens a window for the clicked panel: "cpu", "ram", "bat", "date" or "time", and the middle
+/* opens a window for the clicked panel: "check", "cpu", "ram", "bat", "date" or "time", and the middle
  * of the panel on the screen; both are set by findpanel() at every click on the status text */
 static char panelname[8], panelmiddle[12];
 static const char *panelcmd[] = { "bar-panel", panelname, panelmiddle, NULL };

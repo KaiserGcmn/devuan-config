@@ -11,12 +11,17 @@
   date          calendar of the month; the wheel or the arrows change the month
   cpu, ram      the programs that use the most CPU or memory, every 2 seconds
   bat           the power page of quick-settings
+  check         what system-check found: every problem with its fix; buttons to check again
+                and to mark a kernel message as known or a log message as solved (results in
+                ~/.local/state/system-check/state.json, and a file in the runtime directory
+                makes the red badge in the bar)
 
 A second click on the same panel closes the window, like a click outside it or Esc.
 The window behaviour and the colours come from quick-settings (BarWindow, CSS).
 """
 import collections
 import datetime
+import json
 import math
 import os
 import re
@@ -29,8 +34,11 @@ from importlib.util import module_from_spec, spec_from_loader
 HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
 QUICK_SETTINGS = os.path.join(HERE, 'quick-settings')
 NAME = 'local.barpanel.Window'
-VIEWS = {'date': 'calendar', 'time': 'clock', 'cpu': 'cpu', 'ram': 'memory'}
+VIEWS = {'date': 'calendar', 'time': 'clock', 'cpu': 'cpu', 'ram': 'memory', 'check': 'check'}
 ROWS = 8            # programs in the list
+CHECK_STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+                           'system-check', 'state.json')
+CHECK_SHARE = 0.7   # of the screen height the check window may take, then its list scrolls
 PRESETS = (1, 5, 10, 25, 45)    # minutes
 DAYS = ('Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su')
 SCRIPTS = re.compile(r'(python|perl|ruby)[\d.]*$|(ba|da|z)?sh$')    # their scripts have names of their own
@@ -160,6 +168,33 @@ def typed_seconds(text):
     return sum(n * unit for n, unit in zip(reversed(numbers), (1, 60, 3600)))
 
 
+def read_check():
+    """The results of system-check as {'checked', 'checks', 'problems'}, or None while there are none."""
+    try:
+        with open(CHECK_STATE) as f:
+            data = json.load(f)
+        problems = [p for p in data['problems'] if isinstance(p, dict)]
+        checked, checks = data.get('checked'), data.get('checks')
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print('bar-panel: %s: %r' % (CHECK_STATE, e), file=sys.stderr)
+        return None
+    number = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return {'checked': number(checked), 'checks': number(checks), 'problems': problems}
+
+
+def when_text(seconds, short=False):
+    """'18 Dec 14:05'; with short, only the time of a time today."""
+    try:
+        when = datetime.datetime.fromtimestamp(seconds)
+    except (OverflowError, OSError, ValueError):
+        return '?'
+    if short and when.date() == datetime.date.today():
+        return when.strftime('%H:%M')
+    return when.strftime('%-d %b %H:%M')
+
+
 # ---------------------------------------------------------------- windows
 CSS = b"""
 .qs label.bp-clock { font-size: 42px; font-weight: 200; color: #e2e4e8; }
@@ -188,13 +223,18 @@ button.bp-tab.on { background-color: #1c2128; }
 .qs button.qs-btn:disabled, .qs button.qs-btn:disabled label { color: #5e6a73; }
 .qs button.qs-btn.primary:disabled { background: #1b2026; border-color: #2b3238; }
 button.qs-btn.bp-big { padding: 5px 12px; }
+button.qs-btn.bp-small { padding: 2px 10px; }
+.qs box.bp-mark { background-color: #ff4050; border-radius: 3px; min-width: 6px; min-height: 6px; }
+.qs box.bp-fix { background-color: #13161c; border: 1px solid #2b3238; border-radius: 6px; padding: 6px 8px; }
+.qs label.bp-fix { font-size: 9pt; color: #c0c6cb; }
+.qs label.bp-raw { font-feature-settings: "calt=0, liga=0"; }
 button.qs-btn.bp-preset { padding: 4px 0; min-width: 0; }
 button.qs-btn.bp-preset.on { border-color: #6baaee; color: #e2e4e8; }
 """
 
 
 def make_windows(qs):
-    Gtk, Gdk, GLib = qs.Gtk, qs.Gdk, qs.GLib
+    Gtk, Gdk, GLib, Gio, Pango = qs.Gtk, qs.Gdk, qs.GLib, qs.Gio, qs.Pango
     vertical = Gtk.Orientation.VERTICAL
 
     class BarPanel(qs.BarWindow):
@@ -707,7 +747,153 @@ def make_windows(qs):
                     cell.set_markup("<span foreground='%s'>%s</span>" % (
                         '#dcdfe3' if key == self.sort else '#8a959d', text))
 
-    return {'clock': Clock, 'calendar': Calendar, 'cpu': Load, 'memory': Load}
+    class Check(BarPanel):
+        """The results of system-check. The list scrolls when the window would be too high."""
+        WIDTH = 420
+
+        def __init__(self, middle):
+            super().__init__('System check', middle)
+            self.running, self.error = False, None
+            self.marks = []             # the 'Mark as known' / 'Mark as solved' buttons on the page now
+            disp = Gdk.Display.get_default()
+            _, px, py = disp.get_default_seat().get_pointer().get_position()
+            self.limit = int(CHECK_SHARE * disp.get_monitor_at_point(px, py).get_geometry().height)
+            self.body = Gtk.Box(orientation=vertical)
+            self.scroll = Gtk.ScrolledWindow()
+            self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.scroll.add(self.body)
+            self.page.pack_start(self.scroll, False, False, 0)
+            self.again = qs.styled(Gtk.Button(label='Check again'), 'qs-btn')
+            self.again.set_can_focus(False)
+            self.again.connect('clicked', lambda *_: self.run(['system-check', '--now']))
+            foot = qs.margins(Gtk.Box(), 9, 14, 9, 14)
+            foot.pack_start(self.again, False, False, 0)
+            self.foot = qs.margins(qs.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
+            self.foot.add(foot)
+            self.page.pack_start(self.foot, False, False, 0)
+            self.fill(read_check())
+
+        def view(self):
+            return 'check'
+
+        # -------- layout
+        def words(self, text, *classes, markup=False):
+            """A label that wraps (at any character if a word is too long) instead of widening the window."""
+            lab = qs.styled(qs.text_label('', 0.0), *classes)
+            if markup:
+                lab.set_markup(text)
+            else:
+                lab.set_text(text)
+            lab.set_ellipsize(Pango.EllipsizeMode.NONE)
+            lab.set_line_wrap(True)
+            lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            return lab
+
+        def note(self, text, shade='#8a959d', size='medium'):
+            self.body.pack_start(qs.margins(self.words("<span foreground='%s' size='%s'>%s</span>"
+                                                       % (shade, size, qs.esc(text)), markup=True),
+                                            16, 18, 16, 18), False, False, 0)
+
+        def problem(self, p, line):
+            """One problem; line: draw the thin separator below it."""
+            title = str(p.get('title') or p.get('id') or 'Problem')
+            box = qs.margins(Gtk.Box(orientation=vertical, spacing=6), 12, 18, 12, 18)
+            top = Gtk.Box(spacing=9)
+            mark = qs.styled(Gtk.Box(), 'bp-mark')
+            mark.set_valign(Gtk.Align.START)    # by the first line of a title that wraps
+            mark.set_margin_top(7)
+            top.pack_start(mark, False, False, 0)
+            top.pack_start(self.words("<span foreground='#dcdfe3' weight='bold'>%s</span>" % qs.esc(title),
+                                      markup=True), True, True, 0)
+            box.pack_start(top, False, False, 0)
+            if isinstance(p.get('since'), (int, float)):
+                box.pack_start(self.words('since ' + when_text(p['since']), 'bp-dim'), False, False, 0)
+            if p.get('detail'):
+                box.pack_start(self.words(str(p['detail']), 'bp-raw'), False, False, 0)
+            if p.get('fix'):
+                box.pack_start(self.words('Fix', 'bp-dim'), False, False, 0)
+                fix = self.words(str(p['fix']), 'bp-fix', 'bp-raw')
+                fix.set_selectable(True)
+                fix.set_can_focus(False)    # a label that can take the focus starts with its text selected
+                fix.connect('button-press-event', lambda w, e: (w.set_can_focus(True), False)[1])    # for Ctrl+C
+                well = qs.styled(Gtk.Box(), 'bp-fix')
+                well.pack_start(fix, True, True, 0)
+                box.pack_start(well, False, False, 0)
+            if p.get('can_mark_known') is True and p.get('id'):
+                # a kernel message: harmless from now on; a log check: solved, later messages count
+                b = qs.styled(Gtk.Button(label='Mark as solved' if p.get('kind') == 'log' else 'Mark as known'),
+                              'qs-btn', 'bp-small')
+                b.set_can_focus(False)
+                b.set_halign(Gtk.Align.START)
+                b.connect('clicked', lambda *_: self.run(['system-check', 'known', str(p['id'])], b))
+                box.pack_start(b, False, False, 0)
+                self.marks.append(b)
+            wrap = qs.styled(Gtk.EventBox(), 'qs-head') if line else Gtk.EventBox()
+            wrap.add(box)
+            return wrap
+
+        def fill(self, state):
+            """Shows the results read from state.json (None: there are none yet)."""
+            for child in self.body.get_children():
+                child.destroy()
+            self.marks = []
+            if state is None:
+                self.head('System check')
+                self.note('No results yet.')
+            else:
+                self.head('System check', 'checked ' + when_text(state['checked'], True) if state['checked'] else '')
+                for i, p in enumerate(state['problems']):
+                    self.body.pack_start(self.problem(p, i + 1 < len(state['problems'])), False, False, 0)
+                if not state['problems']:
+                    self.note('All %d checks pass.' % state['checks'] if state['checks'] else 'All checks pass.')
+            if self.error:
+                self.note(self.error, '#e5646e', 'small')
+            self.page.show_all()
+            # The list is as high as its text at this width, but the window may take only CHECK_SHARE of
+            # the screen: the list gets what the head and the foot leave and scrolls if that is not enough.
+            # (The scrolled window cannot work out the height of wrapped lines by itself.)
+            bars = sum(w.get_preferred_height()[1] for w in (self.head_box.get_parent(), self.foot))
+            need = self.body.get_preferred_height_for_width(self.WIDTH - 2)[1]
+            self.scroll.set_min_content_height(min(need, max(120, self.limit - bars - 2)))
+            self.scroll.get_vadjustment().set_value(0)
+            self.fit()
+
+        # -------- commands
+        def run(self, argv, mark=None):
+            """Runs system-check without waiting for it, then reads the results again."""
+            if self.running:
+                return
+            self.running, self.error = True, None
+            self.again.set_label('Checking…')
+            self.again.set_sensitive(False)
+            for b in self.marks:
+                b.set_sensitive(False)
+            if mark:
+                mark.set_label('Marking…')
+            try:
+                proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_SILENCE
+                                          | Gio.SubprocessFlags.STDERR_PIPE)
+            except GLib.Error as e:
+                self.finished(e.message)
+                return
+
+            def ended(p, res):
+                try:
+                    _, _, err = p.communicate_utf8_finish(res)
+                    ok = p.get_successful()
+                except GLib.Error as e:
+                    err, ok = e.message, False
+                lines = (err or '').strip().splitlines()
+                self.finished(None if ok else lines[-1] if lines else 'system-check failed')
+            proc.communicate_utf8_async(None, None, ended)
+
+        def finished(self, error):
+            self.running, self.error = False, error
+            self.again.set_label('Check again')
+            self.again.set_sensitive(True)
+            self.fill(read_check())
+
+    return {'clock': Clock, 'calendar': Calendar, 'cpu': Load, 'memory': Load, 'check': Check}
 
 
 def main():

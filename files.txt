@@ -62,10 +62,10 @@
 ~/.local/bin/quick-settings
 ~/.local/bin/quick-tray
 ~/.local/bin/superkeys
-~/.local/bin/update-watch
 ~/.local/bin/vlc
 /usr/local/bin/audio-leds
 /usr/local/bin/battery-alerts
+/usr/local/bin/system-check
 /usr/local/bin/dmenu_path
 /usr/local/bin/dmenu_run
 /usr/local/bin/dwm-*
@@ -76,7 +76,6 @@
 /usr/local/libexec/dwm-*
 /usr/local/libexec/expertbook-*
 /usr/local/libexec/nvme-shutdown-audit
-/usr/local/libexec/urxvt-local-check
 /usr/local/libexec/greetd
 /usr/local/sbin/xorg-seat-lock-fix
 
@@ -90,10 +89,13 @@
 /etc/apt/apt.conf.d/20auto-upgrades
 /etc/apt/apt.conf.d/99expertbook-security-upgrades
 /etc/apt/apt.conf.d/99floorp-ppa
-/etc/apt/apt.conf.d/80urxvt-local-check
+/etc/apt/apt.conf.d/80system-check
 /etc/apt/apt.conf.d/80xorg-seat-lock-fix
 /etc/bluetooth/main.conf
 /etc/cron.d/dwm-powerkey-check
+/etc/cron.d/system-check
+/etc/kernel/postinst.d/zz-system-check
+/etc/system-check
 /etc/cron.weekly/weekly-fstrim
 /etc/default/bluetooth
 /etc/default/grub.d
@@ -118,6 +120,7 @@
 /etc/modules-load.d/expertbook-mute-led.conf
 /etc/nftables.conf
 /etc/NetworkManager/conf.d/usb-wifi-preferred.conf
+/etc/NetworkManager/conf.d/wifi-powersave-off.conf
 /etc/pam.d/dwm-fingerprint
 /etc/pam.d/greetd
 /etc/security/limits.d/90-nofile.conf

@@ -7,9 +7,3 @@
 if command -v power-mode >/dev/null 2>&1; then
     power-mode restore &
 fi
-
-# Warn if a Debian update replaced the local urxvt build (faint text, resize
-# fix); the same check runs after every apt run.
-if [ -x /usr/local/libexec/urxvt-local-check ]; then
-    (sleep 5; /usr/local/libexec/urxvt-local-check) &
-fi

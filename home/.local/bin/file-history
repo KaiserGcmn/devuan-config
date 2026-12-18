@@ -31,7 +31,7 @@ import time
 HOME = os.path.expanduser('~')
 CONF = os.path.join(HOME, '.config/file-history.conf')
 STORE = os.path.join(HOME, '.local/share/file-history')
-LAST_SAVE = os.path.join(STORE, 'last-save')        # update-watch warns if it gets old
+LAST_SAVE = os.path.join(STORE, 'last-save')        # system-check warns if it gets old
 LAST_ERROR = os.path.join(STORE, 'last-error')
 MAX_SIZE = 1_000_000
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'

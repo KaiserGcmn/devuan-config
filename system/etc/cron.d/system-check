@@ -1,0 +1,4 @@
+# system-check, root part: the logs, kernel errors and the checks marked root.
+# The session part (dwm-services) shows the results; see /usr/local/bin/system-check.
+*/15 * * * * root /usr/local/bin/system-check --root
+@reboot root sleep 90 && /usr/local/bin/system-check --root

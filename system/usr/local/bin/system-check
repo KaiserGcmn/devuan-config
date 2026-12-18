@@ -1,0 +1,954 @@
+#!/usr/bin/python3 -I
+"""Checks that the fixes made on this computer are still in place (2026-12-18).
+
+Every fix made by hand is a check in /etc/system-check/checks.conf. Known failure
+messages are counted in the system logs, and kernel errors not seen before are
+reported. Problems show as a badge at the left of dwm's status panels (a click
+opens the details and the fix) and as one notification each. Nothing is changed
+and nothing is hidden: a check only reads. A check that fails is run again
+after 15 s and counts only if it fails again, so a helper that is restarting or
+a device that was just plugged in does not raise an alarm.
+
+  system-check              check now and print the problems (-v: every check)
+  system-check list         list the checks
+  system-check known ID [NOTE]  a new kernel error is harmless: stop reporting
+                            it (NOTE: why; kept in known.json). For a log
+                            check (log:NAME) it means solved: only messages
+                            that come after now count
+  system-check solved ID    the same for a log check
+  system-check --now        check now and update the badge (bar-panel uses it)
+  system-check --watch      session helper (dwm-services): checks 60 s after
+                            login, every 10 minutes, when the root part has new
+                            results, and after every apt run
+  system-check --root       root part, from cron every 15 minutes and at boot:
+                            the logs, kernel errors and checks marked root
+  system-check --hook       from apt and the kernel hooks (root): check again
+                            once dpkg has finished
+
+Files: /etc/system-check/checks.conf (the checks, see its head),
+/var/lib/system-check/root.json (root part, group sudo), and per user
+~/.local/state/system-check/ (state.json for bar-panel, known kernel errors,
+notifications sent) and $XDG_RUNTIME_DIR/system-check (the badge text, only
+while there are problems).
+
+Took over update-watch (2026-12-16: kernel releases, dunst build, Xorg fix,
+DKMS, disk warnings, file-history) and urxvt-local-check.
+"""
+import configparser
+import datetime
+import fcntl
+import grp
+import hashlib
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+CONF = '/etc/system-check/checks.conf'
+ROOT_DIR = '/var/lib/system-check'
+ROOT_STATE = os.path.join(ROOT_DIR, 'root.json')
+if os.geteuid() != 0:   # for trying out changes as a user; root always uses the real files
+    CONF = os.environ.get('SYSTEM_CHECK_CONF') or CONF
+    ROOT_STATE = os.environ.get('SYSTEM_CHECK_ROOT_STATE') or ROOT_STATE
+LOG_STATE = os.path.join(ROOT_DIR, 'logs.json')
+ROOT_GROUP = 'sudo'
+TRIGGER = '/run/system-check.trigger'
+LOCK = '/run/system-check.lock'
+LOGS = {'kern': '/var/log/kern.log', 'syslog': '/var/log/syslog'}
+SELF = os.path.realpath(__file__)
+
+HOME = os.path.expanduser('~')
+KIT = os.path.join(HOME, '.local/src/desktop-patches')
+STATE_DIR = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(HOME, '.local/state'),
+                         'system-check')
+STATE = os.path.join(STATE_DIR, 'state.json')
+KNOWN = os.path.join(STATE_DIR, 'known.json')
+NOTIFIED = os.path.join(STATE_DIR, 'notified.json')
+SOLVED = os.path.join(STATE_DIR, 'solved.json')
+RELEASES = os.path.join(STATE_DIR, 'kernel-releases.json')
+BADGE = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or os.path.join(HOME, '.cache'), 'system-check')
+
+TEST_TIMEOUT = 20
+CONFIRM = 15                    # a failed check is run again after this many seconds
+WINDOW = 24 * 3600              # log messages are counted over the last day
+ROOT_LATE = 2 * 3600            # cron runs the root part every 15 minutes
+WATCH_DELAY = 60
+WATCH_EVERY = 600
+WATCH_POLL = 30
+DPKG_QUIET = 20                 # seconds without dpkg or apt before checking after an apt run
+REMIND_DISK = 20 * 3600
+MINUTE = 60
+DAY = 24 * 3600
+
+RELEASES_URL = 'https://www.kernel.org/releases.json'
+REBUILD_DOC = '~/.local/src/kernel/REBUILD.md'
+DUNST_STAMP = os.path.join(KIT, 'dunst-countdown/built-from')
+XORG = '/usr/lib/xorg/Xorg'
+XORG_STATE = '/var/lib/xorg-seat-lock-fix/state.json'
+DKMS = '/usr/sbin/dkms'
+DISK_WARNING = '/var/lib/disk-warning/warning'
+HISTORY = os.path.join(HOME, '.local/share/file-history')
+HISTORY_LATE = 3 * 3600
+
+CONTRACT_KEYS = {'title', 'about', 'test', 'fix', 'root'}
+LOG_KEYS = {'title', 'about', 'file', 'match', 'more-than', 'fix'}
+KERNEL_LEVELS = 'emerg,alert,crit,err'
+PACKAGE_TOOLS = {'dpkg', 'apt', 'apt-get', 'aptitude', 'unattended-upgr', 'synaptic', 'dpkg-deb'}
+
+
+def log(msg):
+    print(f'system-check: {msg}', file=sys.stderr, flush=True)
+
+
+def vtuple(text):
+    return tuple(int(x) for x in re.findall(r'\d+', text))
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data, mode=0o644, group=None):
+    """Atomic: a temp file of its own (created 0600, so never readable by others
+    before the chmod), then renamed over the target."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.' + os.path.basename(path) + '.')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(data, f, indent=1, sort_keys=True)
+        if group is not None:
+            os.chown(tmp, 0, group)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def problem(pid, title, detail='', fix='', kind='setting', can_mark_known=False):
+    return {'id': pid, 'title': title, 'detail': detail.strip(), 'fix': fix.strip(),
+            'kind': kind, 'can_mark_known': can_mark_known}
+
+
+def clock(ts):
+    t = datetime.datetime.fromtimestamp(ts)
+    return t.strftime('%H:%M') if t.date() == datetime.date.today() else t.strftime('%d %b %H:%M')
+
+
+# ------------------------------------------------------------------ the checks file
+class Config:
+    """checks.conf: [NAME] sections are checks, [log NAME] sections log messages."""
+
+    def __init__(self):
+        self.contracts, self.logs, self.errors = [], [], []
+        try:
+            st = os.stat(CONF)
+        except OSError as e:
+            self.errors.append(f'cannot read {CONF}: {e.strerror}')
+            return
+        if os.geteuid() == 0 and (st.st_uid != 0 or st.st_mode & 0o022):
+            # root runs the tests in it: refuse a file others could have changed
+            self.errors.append(f'{CONF} must belong to root and be writable only by root')
+            return
+        parser = configparser.ConfigParser(interpolation=None, strict=True,
+                                           default_section='this section is not used')
+        try:
+            with open(CONF) as f:
+                parser.read_file(f)
+        except (OSError, configparser.Error) as e:
+            self.errors.append(f'{CONF}: {e}')
+            return
+        for name in parser.sections():
+            sec = parser[name]
+            if name.startswith('log '):
+                self.add_log(name[4:].strip(), sec)
+            else:
+                self.add_contract(name.strip(), sec)
+
+    def bad_keys(self, name, sec, allowed, required):
+        extra = set(sec) - allowed
+        missing = {k for k in required if not sec.get(k, '').strip()}
+        if extra:
+            self.errors.append(f'[{name}]: unknown key {", ".join(sorted(extra))}')
+        if missing:
+            self.errors.append(f'[{name}]: missing {", ".join(sorted(missing))}')
+        return bool(extra or missing)
+
+    def add_contract(self, name, sec):
+        if self.bad_keys(name, sec, CONTRACT_KEYS, ('title', 'test')):
+            return
+        root = sec.get('root', 'no').strip()
+        if root not in ('yes', 'no'):
+            self.errors.append(f'[{name}]: root must be yes or no')
+            return
+        self.contracts.append({'id': name, 'title': sec['title'].strip(), 'about': prose(sec.get('about', '')),
+                               'test': sec['test'].strip(), 'fix': prose(sec.get('fix', '')),
+                               'root': root == 'yes'})
+
+    def add_log(self, name, sec):
+        if self.bad_keys(f'log {name}', sec, LOG_KEYS, ('title', 'file', 'match')):
+            return
+        file = sec['file'].strip()
+        if file not in LOGS:
+            self.errors.append(f'[log {name}]: file must be one of {", ".join(LOGS)}')
+            return
+        try:
+            match = re.compile(sec['match'].strip())
+            more_than = int(sec.get('more-than', '0'))
+        except (re.error, ValueError) as e:
+            self.errors.append(f'[log {name}]: {e}')
+            return
+        self.logs.append({'id': 'log:' + name, 'title': sec['title'].strip(), 'about': prose(sec.get('about', '')),
+                          'file': file, 'match': match, 'more_than': more_than, 'fix': prose(sec.get('fix', ''))})
+
+
+def prose(text):
+    """Lines of an about or fix text joined into sentences; a line that starts with
+    "$ " is a command and stays a line of its own (without the "$ ")."""
+    out, para = [], []
+    for line in text.strip().splitlines():
+        line = line.strip()
+        if line.startswith('$ '):
+            if para:
+                out.append(' '.join(para))
+                para = []
+            out.append(line[2:])
+        elif line:
+            para.append(line)
+    if para:
+        out.append(' '.join(para))
+    return '\n'.join(out)
+
+
+def run_test(test):
+    """(passed, what it printed) of a check's test, a shell command."""
+    env = {k: v for k, v in os.environ.items()
+           if k in ('HOME', 'USER', 'LOGNAME', 'DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS')}
+    env.update(PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL='C')
+    try:
+        p = subprocess.run(['/bin/sh', '-c', test], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors='replace', timeout=TEST_TIMEOUT, env=env, cwd='/')
+    except subprocess.TimeoutExpired:
+        return False, f'The test did not finish in {TEST_TIMEOUT} s.'
+    except OSError as e:
+        return False, f'The test could not run: {e}'
+    out = '\n'.join((p.stdout + p.stderr).strip().splitlines()[-12:])
+    return p.returncode == 0, out
+
+
+def run_confirmed(tests, note=False):
+    """{test: (passed, output)}; the failed ones are run again after CONFIRM seconds,
+    and that second result counts."""
+    results = {t: run_test(t) for t in tests}
+    failed = [t for t, (ok, _out) in results.items() if not ok]
+    if failed:
+        if note:
+            print(f'{len(failed)} check(s) failed, checking again in {CONFIRM} s...', file=sys.stderr, flush=True)
+        time.sleep(CONFIRM)
+        results.update({t: run_test(t) for t in failed})
+    return results
+
+
+def contract_problem(c, output):
+    detail = c['about'].strip()
+    if output:
+        detail += ('\n\n' if detail else '') + output
+    return problem(c['id'], c['title'], detail, c['fix'])
+
+
+# ------------------------------------------------------------------ root part
+def package_tools_running():
+    for pid in os.listdir('/proc'):
+        if pid.isdigit():
+            try:
+                with open(f'/proc/{pid}/comm') as f:
+                    if f.read().strip() in PACKAGE_TOOLS:
+                        return True
+            except OSError:
+                pass
+    return False
+
+
+def wait_for_dpkg(limit=3600):
+    """Until neither dpkg nor apt ran for DPKG_QUIET seconds (or limit passed)."""
+    quiet_since, end = time.time(), time.time() + limit
+    while time.time() < end:
+        if package_tools_running():
+            quiet_since = time.time()
+        elif time.time() - quiet_since >= DPKG_QUIET:
+            return
+        time.sleep(2)
+
+
+def log_lines(path, pos):
+    """New complete lines of a log since pos, following one rotation (path.1)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return [], pos
+    parts = []
+    if pos and pos.get('inode') == st.st_ino and pos.get('offset', 0) <= st.st_size:
+        parts.append((path, pos['offset']))
+    else:
+        try:   # rotated since the last run, or the first run: the rest of the old file first
+            st1 = os.stat(path + '.1')
+            start = pos['offset'] if pos and pos.get('inode') == st1.st_ino else 0
+            if not pos or pos.get('inode') == st1.st_ino:
+                parts.append((path + '.1', start))
+        except OSError:
+            pass
+        parts.append((path, 0))
+    lines, offset = [], 0
+    for name, start in parts:
+        with open(name, 'rb') as f:
+            f.seek(start)
+            data = f.read()
+        end = data.rfind(b'\n') + 1      # a line still being written is read next time
+        lines += data[:end].decode('utf-8', 'replace').splitlines()
+        offset = start + end
+    return lines, {'inode': st.st_ino, 'offset': offset}
+
+
+def line_time(line):
+    try:
+        return datetime.datetime.fromisoformat(line.split(' ', 1)[0]).timestamp()
+    except ValueError:
+        return None
+
+
+def scan_logs(config):
+    """Each log message of checks.conf: how often it came in the last day."""
+    state = read_json(LOG_STATE, {})
+    positions, seen = state.get('positions', {}), state.get('seen', {})
+    now = time.time()
+    for name, path in LOGS.items():
+        wanted = [s for s in config.logs if s['file'] == name]
+        lines, positions[path] = log_lines(path, positions.get(path))
+        for line in lines:
+            for s in wanted:
+                if s['match'].search(line):
+                    ts = line_time(line) or now
+                    entry = seen.setdefault(s['id'], {'times': [], 'example': ''})
+                    entry['times'].append(ts)
+                    entry['example'] = line[:400]
+    result = {}
+    for sid in list(seen):
+        if sid not in {s['id'] for s in config.logs}:
+            del seen[sid]
+            continue
+        times = [t for t in seen[sid]['times'] if now - t < WINDOW][-1000:]
+        seen[sid]['times'] = times
+        if times:
+            result[sid] = {'count': len(times), 'last': max(times), 'example': seen[sid]['example'],
+                           'times': times}
+    write_json(LOG_STATE, {'positions': positions, 'seen': seen}, 0o600)
+    return result
+
+
+def normalize(msg):
+    msg = re.sub(r'\b[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]\b', 'PCI', msg, flags=re.I)
+    msg = re.sub(r'\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b', 'MAC', msg, flags=re.I)
+    msg = re.sub(r'\b0x[0-9a-f]+\b', '0x#', msg, flags=re.I)
+    msg = re.sub(r'\d+', '#', msg)
+    return re.sub(r'\s+', ' ', msg).strip()
+
+
+def kernel_errors():
+    out = subprocess.run(['dmesg', '--level=' + KERNEL_LEVELS], capture_output=True, text=True,
+                         errors='replace', timeout=30, check=True).stdout
+    found = {}
+    for line in out.splitlines():
+        msg = re.sub(r'^\[[^\]]*\]\s*', '', line).strip()
+        if not msg:
+            continue
+        norm = normalize(msg)
+        key = 'kernel:' + hashlib.sha256(norm.encode()).hexdigest()[:12]
+        entry = found.setdefault(key, {'message': norm, 'example': msg[:400], 'count': 0})
+        entry['count'] += 1
+    return found
+
+
+def root_run():
+    if os.geteuid() != 0:
+        sys.exit('system-check --root must run as root')
+    os.makedirs(ROOT_DIR, exist_ok=True)
+    with open(LOCK, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)        # one root run at a time
+        config = Config()
+        errors = list(config.errors)
+        mine = [c for c in config.contracts if c['root']]
+        done = run_confirmed([c['test'] for c in mine])
+        results = {c['id']: {'ok': done[c['test']][0], 'output': done[c['test']][1]} for c in mine}
+        try:
+            logs = scan_logs(config)
+        except Exception as e:  # noqa: BLE001 - reported, not hidden
+            errors.append(f'reading the logs failed: {e!r}')
+            logs = {}
+        try:
+            kernel = kernel_errors()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f'reading kernel errors failed: {e!r}')
+            kernel = {}
+        with open('/proc/sys/kernel/random/boot_id') as f:
+            boot = f.read().strip()
+        write_json(ROOT_STATE, {'version': 1, 'time': time.time(), 'boot': boot, 'results': results,
+                                'logs': logs, 'kernel': kernel, 'errors': errors},
+                   0o640, grp.getgrnam(ROOT_GROUP).gr_gid)
+        for e in errors:
+            subprocess.run(['logger', '-t', 'system-check', e], check=False)
+
+
+def hook():
+    """From apt (DPkg::Post-Invoke) and /etc/kernel/postinst.d: never fails, never waits."""
+    try:
+        with open(TRIGGER, 'a'):
+            pass
+        os.utime(TRIGGER)
+        os.chmod(TRIGGER, 0o644)
+        # The detached run's stderr (a traceback, if any) goes to syslog, not nowhere.
+        logger = subprocess.Popen(['logger', '-t', 'system-check', '-p', 'daemon.err'],
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                  start_new_session=True)
+        subprocess.Popen([sys.executable, '-I', SELF, '--root-after-dpkg'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=logger.stdin, start_new_session=True)
+        logger.stdin.close()
+    except OSError as e:
+        log(f'hook: {e}')
+    return 0
+
+
+# ------------------------------------------------------------------ built-in checks (were update-watch)
+def kernel_releases():
+    """kernel.org's release list, fetched at most once a day."""
+    if (time.time() - (mtime(RELEASES) or 0)) >= DAY:
+        try:
+            req = urllib.request.Request(RELEASES_URL, headers={'User-Agent': 'system-check'})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = resp.read()
+            json.loads(data)
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(RELEASES + '.tmp', 'wb') as f:
+                f.write(data)
+            os.replace(RELEASES + '.tmp', RELEASES)
+        except (OSError, ValueError) as e:
+            log(f'cannot fetch {RELEASES_URL}: {e}')
+    return read_json(RELEASES, None)
+
+
+def check_kernel():
+    custom = [k for k in os.listdir('/lib/modules') if k.endswith('-custom')]
+    if not custom:
+        return []
+    newest = max(custom, key=vtuple)
+    have = vtuple(newest)
+    series = '%d.%d' % have[:2]
+    data = kernel_releases()
+    if not data:
+        return []
+    latest = data.get('latest_stable', {}).get('version', '?')
+    fix = f'Rebuild steps: {REBUILD_DOC}'
+    for rel in data.get('releases', []):
+        ver = rel.get('version', '')
+        if rel.get('moniker') not in ('stable', 'longterm') or vtuple(ver)[:2] != have[:2]:
+            continue
+        if rel.get('iseol'):
+            return [problem(f'kernel-eol:{ver}', f'Kernel {series} is end of life',
+                            f'kernel.org no longer fixes {series}; you run {newest}. Latest stable: {latest}.',
+                            fix, 'update')]
+        if vtuple(ver) > have:
+            date = rel.get('released', {}).get('isodate', '')
+            return [problem(f'kernel:{ver}', f'Kernel {ver} is out',
+                            f'You run {newest}, which gets no automatic security updates. '
+                            f'{ver} was released on {date}.', fix, 'update')]
+        return []
+    return [problem(f'kernel-gone:{series}', f'Kernel {series} is no longer maintained',
+                    f'kernel.org lists no {series} release any more; you run {newest}. Latest stable: {latest}.',
+                    fix, 'update')]
+
+
+def check_dunst():
+    if not os.path.exists(os.path.join(HOME, '.local/bin/dunst')):
+        return []
+    try:
+        debian = subprocess.run(['dpkg-query', '-W', '-f=${Version}', 'dunst'],
+                                capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    try:
+        with open(DUNST_STAMP) as f:
+            built = f.read().strip()
+    except OSError:
+        built = 'an unknown version'
+    if debian == built:
+        return []
+    return [problem(f'dunst:{debian}', 'Rebuild the dunst countdown build',
+                    f'Debian dunst is now {debian}, but ~/.local/bin/dunst was built from {built}.',
+                    'sh ~/.local/src/desktop-patches/dunst-countdown/build.sh\nthen restart dunst: '
+                    'dwm-services restart dunst', 'update')]
+
+
+def check_xorg():
+    try:
+        with open(XORG_STATE) as f:
+            state = json.load(f)
+        with open(XORG, 'rb') as f:
+            current = hashlib.sha256(f.read()).hexdigest()
+    except (OSError, ValueError):
+        return []
+    if current == state.get('patched_sha256'):
+        return []
+    return [problem(f'xorg:{current[:16]}', 'Xorg exit fix not applied',
+                    f'The installed Xorg is not the patched one ({state.get("last", "not patched yet")}). '
+                    'Without it, shutdown can hang on Xorg (Devuan bug #994).',
+                    'sudo /usr/local/sbin/xorg-seat-lock-fix apply\nIf Devuan fixed bug #994, remove the fix '
+                    'instead; see ~/.local/src/desktop-patches/xorg-exit-hang/README.md')]
+
+
+DKMS_VARS = ('PACKAGE_NAME', 'PACKAGE_VERSION', 'BUILD_EXCLUSIVE_KERNEL',
+             'BUILD_EXCLUSIVE_KERNEL_MIN', 'BUILD_EXCLUSIVE_KERNEL_MAX',
+             'BUILD_EXCLUSIVE_ARCH', 'BUILD_EXCLUSIVE_CONFIG')
+
+
+def dkms_conf(conf, kernel):
+    """Evaluate a dkms.conf the way dkms does: as bash, for one kernel."""
+    script = ('kernelver=$1; arch=$(uname -m); kernel_source_dir=/lib/modules/$1/build; '
+              'dkms_tree=/var/lib/dkms; source_tree=/usr/src; . "$2" >/dev/null 2>&1; '
+              'printf "%s\\n" ' + ' '.join(f'"${v}"' for v in DKMS_VARS))
+    out = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script, '_', kernel, conf],
+                         capture_output=True, text=True, timeout=30).stdout.split('\n')
+    return dict(zip(DKMS_VARS, out))
+
+
+def kernel_config(kernel):
+    for path in (f'/boot/config-{kernel}', f'/lib/modules/{kernel}/build/.config'):
+        try:
+            with open(path) as f:
+                return f.read()
+        except OSError:
+            continue
+    return None
+
+
+def applies(conf, kernel):
+    if conf['BUILD_EXCLUSIVE_KERNEL'] and not re.search(conf['BUILD_EXCLUSIVE_KERNEL'], kernel):
+        return False
+    if conf['BUILD_EXCLUSIVE_KERNEL_MIN'] and vtuple(kernel) < vtuple(conf['BUILD_EXCLUSIVE_KERNEL_MIN']):
+        return False
+    if conf['BUILD_EXCLUSIVE_KERNEL_MAX'] and vtuple(kernel) > vtuple(conf['BUILD_EXCLUSIVE_KERNEL_MAX']):
+        return False
+    if conf['BUILD_EXCLUSIVE_ARCH'] and not re.search(conf['BUILD_EXCLUSIVE_ARCH'], os.uname().machine):
+        return False
+    if conf['BUILD_EXCLUSIVE_CONFIG']:
+        config = kernel_config(kernel)
+        if config is not None:
+            for opt in conf['BUILD_EXCLUSIVE_CONFIG'].split():
+                want = not opt.startswith('!')
+                opt = opt.lstrip('!')
+                present = re.search(rf'^{re.escape(opt)}=[ym]$', config, re.M) is not None
+                if present != want:
+                    return False
+    return True
+
+
+def dkms_key():
+    """Changes whenever a kernel, a DKMS source or an installed DKMS module changes."""
+    paths = ['/lib/modules', '/usr/src', '/var/lib/dkms']
+    for k in os.listdir('/lib/modules'):
+        paths += [f'/lib/modules/{k}', f'/lib/modules/{k}/updates/dkms']
+    for d in os.listdir('/usr/src'):
+        paths.append(f'/usr/src/{d}/dkms.conf')
+    for root, dirs, _files in os.walk('/var/lib/dkms'):
+        if root.count('/') >= 6:        # /var/lib/dkms/NAME/VERSION/KERNEL
+            dirs[:] = []
+        paths += [os.path.join(root, d) for d in dirs]
+    return hashlib.sha256(repr(sorted((p, mtime(p)) for p in paths)).encode()).hexdigest()
+
+
+DKMS_CACHE = os.path.join(STATE_DIR, 'dkms.json')
+
+
+def check_dkms():
+    """DKMS status costs about 0.3 s of CPU; it is reused while nothing it depends on
+    changed, at most for a day."""
+    if not os.access(DKMS, os.X_OK):
+        return []
+    key = dkms_key()
+    cache = read_json(DKMS_CACHE, {})
+    if cache.get('key') == key and time.time() - cache.get('time', 0) < DAY:
+        return cache['found']
+    found = dkms_findings()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_json(DKMS_CACHE, {'key': key, 'time': time.time(), 'found': found})
+    return found
+
+
+def dkms_findings():
+    kernels = [k for k in os.listdir('/lib/modules') if os.path.exists(f'/lib/modules/{k}/build/Makefile')]
+    status = subprocess.run([DKMS, 'status'], capture_output=True, text=True, timeout=60).stdout
+    installed = set()
+    for line in status.splitlines():
+        m = re.match(r'^([^/]+)/([^,]+), ([^,]+), [^:]+: installed', line)
+        if m:
+            installed.add((m.group(1), m.group(2), m.group(3)))
+    found = []
+    for conf_path in sorted(f'/usr/src/{d}/dkms.conf' for d in os.listdir('/usr/src')):
+        if not os.path.isfile(conf_path):
+            continue
+        for kernel in sorted(kernels, key=vtuple):
+            conf = dkms_conf(conf_path, kernel)
+            name, version = conf['PACKAGE_NAME'], conf['PACKAGE_VERSION']
+            if not name or (name, version, kernel) in installed:
+                continue
+            if name == 'vmd-mtl016' and re.match(r'^6\.12\.', kernel):
+                found.append(problem(f'vmd:{kernel}', f'NVMe fix missing for {kernel}',
+                                     f'vmd-mtl016 was skipped for {kernel}: its vmd source changed. That kernel '
+                                     'boots with the freeze-prone NVMe driver until the patch is ported.',
+                                     f'Port the patch: /usr/src/vmd-mtl016-{version}'))
+            elif applies(conf, kernel):
+                found.append(problem(f'dkms:{name}:{kernel}', f'Driver missing for {kernel}',
+                                     f'{name} {version} is not installed for {kernel}.',
+                                     f'sudo /usr/sbin/dkms autoinstall -k {kernel}'))
+    return found
+
+
+def check_disk():
+    """Warnings from smartd, kept by /etc/smartmontools/run.d/20desktop."""
+    try:
+        with open(DISK_WARNING) as f:
+            lines = [x for x in f.read().split('\n') if x.strip()]
+    except FileNotFoundError:
+        return []
+    if not lines:
+        return []
+    key = hashlib.sha256(lines[-1].encode()).hexdigest()[:16]
+    return [problem(f'disk:{key}', 'Disk problem', '\n'.join(lines[-3:]),
+                    f'Back up your files now. When it is solved: sudo rm {DISK_WARNING}', 'disk')]
+
+
+def check_history():
+    """file-history records our programs and settings every hour (crontab -l)."""
+    if not os.path.isdir(HISTORY):
+        return []
+    with open('/proc/uptime') as f:
+        uptime = float(f.read().split()[0])
+    last = mtime(os.path.join(HISTORY, 'last-save')) or 0
+    if min(uptime, time.time() - last) < HISTORY_LATE:
+        return []
+    try:
+        with open(os.path.join(HISTORY, 'last-error')) as f:
+            reason = f.read().strip()
+    except FileNotFoundError:
+        reason = 'cron did not run it; see crontab -l'
+    return [problem('history', 'File history has stopped', reason, 'Try it by hand: file-history save')]
+
+
+BUILTIN = (check_disk, check_history, check_kernel, check_dunst, check_xorg, check_dkms)
+BUILTIN_NAMES = {
+    'disk': 'smartd found no disk problem',
+    'history': 'file-history saved in the last 3 hours',
+    'kernel': 'the self-built kernel is the newest of its series',
+    'dunst': 'the dunst countdown build matches Debian dunst',
+    'xorg': 'Xorg is the patched binary (exit hang fix)',
+    'dkms': 'every DKMS driver is installed for every kernel it applies to',
+}
+
+
+# ------------------------------------------------------------------ user part
+USER_RESULTS = {}      # the watcher's last results of the user's own checks
+
+
+def collect(verbose=None, reuse=False):
+    """All problems, as the user sees them, and the number of checks. With reuse, the
+    user's own checks are not run again (the watcher, when only the root part changed)."""
+    if not reuse:
+        USER_RESULTS.clear()
+    config = Config()
+    todo = [c['test'] for c in config.contracts if not c['root'] and c['test'] not in USER_RESULTS]
+    if todo:
+        USER_RESULTS.update(run_confirmed(todo, note=verbose is not None or sys.stderr.isatty()))
+    problems, total = [], 0
+    for e in config.errors:
+        problems.append(problem('checks.conf', 'The checks file has an error', e,
+                                f'Edit {CONF} (sudo), then run system-check'))
+    rootdata = read_json(ROOT_STATE, None)
+    readable = rootdata is not None
+    if readable and time.time() - rootdata.get('time', 0) > ROOT_LATE:
+        with open('/proc/uptime') as f:
+            if float(f.read().split()[0]) > ROOT_LATE:
+                problems.append(problem('root-late', 'The root checks stopped',
+                                        f'The root part last ran at {clock(rootdata.get("time", 0))}; '
+                                        'cron runs it every 15 minutes.',
+                                        'sudo system-check --root\nand see /etc/cron.d/system-check'))
+    rootdata = rootdata or {}
+    for e in rootdata.get('errors', []):
+        if not e.startswith(CONF) and e not in config.errors:   # those are shown above
+            problems.append(problem('root-error', 'The root checks had an error', e,
+                                    'sudo system-check --root, and read what it prints'))
+    for c in config.contracts:
+        total += 1
+        if c['root']:
+            res = rootdata.get('results', {}).get(c['id'])
+            if res is None:
+                total -= 1      # not counted until the root part ran
+                if verbose is not None:
+                    verbose.append(('?', c['id'], 'the root part has not run yet'))
+                continue
+            ok, out = res['ok'], res['output']
+        else:
+            if c['test'] not in USER_RESULTS:      # the file changed meanwhile
+                USER_RESULTS[c['test']] = run_test(c['test'])
+            ok, out = USER_RESULTS[c['test']]
+        if verbose is not None:
+            verbose.append(('ok' if ok else 'FAIL', c['id'], '' if ok else c['title']))
+        if not ok:
+            problems.append(contract_problem(c, out))
+    logs = rootdata.get('logs', {})
+    solved = read_json(SOLVED, {})
+    for s in config.logs:
+        total += readable
+        seen = logs.get(s['id'])
+        after = solved.get(s['id'], 0)
+        if seen is not None and after:
+            times = [t for t in seen.get('times', [seen['last']]) if t > after]
+            seen = dict(seen, count=len(times), last=max(times)) if times else None
+        bad = seen is not None and seen['count'] > s['more_than']
+        if verbose is not None:
+            verbose.append(('FAIL' if bad else 'ok' if readable else '?', s['id'], s['title'] if bad else
+                            '' if readable else 'the root part has not run yet'))
+        if bad:
+            times = 'once' if seen['count'] == 1 else f'{seen["count"]} times'
+            span = f'since it was marked solved at {clock(after)}' if after else 'in the last 24 hours'
+            detail = (s['about'].strip() + '\n\n' if s['about'].strip() else '') + \
+                f'Seen {times} {span}, last at {clock(seen["last"])}:\n{seen["example"]}'
+            problems.append(problem(s['id'], s['title'], detail,
+                                    s['fix'] + '\nWhen it is solved: system-check solved ' + s['id'],
+                                    'log', True))
+    known = read_json(KNOWN, {})
+    kernel = rootdata.get('kernel', {})
+    total += readable
+    kern_logs = [s['match'] for s in config.logs if s['file'] == 'kern']
+    # an error a log check already counts is shown there only
+    new = {k: v for k, v in kernel.items()
+           if k not in known and not any(m.search(v['example']) for m in kern_logs)}
+    if verbose is not None:
+        verbose.append(('FAIL' if new else 'ok' if readable else '?', 'kernel-errors',
+                        f'{len(new)} new kernel errors this boot' if new else
+                        '' if readable else 'the root part has not run yet'))
+    for key, e in new.items():
+        times = '' if e['count'] == 1 else f' ({e["count"]} times this boot)'
+        problems.append(problem(key, 'New kernel error', e['example'] + times,
+                                'If it is harmless, mark it as known: system-check known ' + key,
+                                'kernel-error', True))
+    for check in BUILTIN:
+        total += 1
+        name = check.__name__[6:]
+        try:
+            if name not in USER_RESULTS:
+                USER_RESULTS[name] = check()
+            found = [dict(p) for p in USER_RESULTS[name]]
+        except Exception as e:  # noqa: BLE001 - one broken check must not stop the others
+            found = [problem(f'builtin:{name}', f'The {name} check failed', repr(e),
+                             'Report it; see system-check in /usr/local/bin')]
+        if verbose is not None:
+            verbose.append(('FAIL' if found else 'ok', name, ', '.join(p['title'] for p in found)))
+        problems += found
+    return problems, total, rootdata.get('time') if readable else None
+
+
+def publish(problems, total, root_time, notify=True):
+    """Write state.json, the badge and notified.json; one writer at a time (the
+    watcher, 'Check again' in bar-panel, known and solved can overlap)."""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(os.path.join(STATE_DIR, '.lock'), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        publish_locked(problems, total, root_time, notify)
+
+
+def publish_locked(problems, total, root_time, notify):
+    old = {p['id']: p.get('since') for p in read_json(STATE, {}).get('problems', [])}
+    now = time.time()
+    for p in problems:
+        p['since'] = old.get(p['id']) or now
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_json(STATE, {'version': 1, 'checked': now, 'root_checked': root_time,
+                       'checks': total, 'problems': problems})
+    if problems:
+        text = '1 PROBLEM' if len(problems) == 1 else f'{len(problems)} PROBLEMS'
+        try:
+            with open(BADGE) as f:
+                same = f.read() == text + '\n'
+        except OSError:
+            same = False
+        if not same:
+            with open(BADGE + '.tmp', 'w') as f:
+                f.write(text + '\n')
+            os.replace(BADGE + '.tmp', BADGE)
+    elif os.path.exists(BADGE):
+        os.remove(BADGE)
+    sent = read_json(NOTIFIED, {})
+    keep = {}
+    for p in problems:
+        last = sent.get(p['id'])
+        due = last is None or (p['kind'] == 'disk' and now - last >= REMIND_DISK)
+        if due and notify:
+            last = now if send(p) else None
+        elif due:
+            last = now      # printed in a terminal: seen
+        if last is not None:
+            keep[p['id']] = last
+    write_json(NOTIFIED, keep)
+
+
+def send(p):
+    app, urgency, icon = (('disk-warning', 'critical', 'drive-harddisk') if p['kind'] == 'disk'
+                          else ('system-check', 'normal', 'dialog-warning'))
+    first = p['detail'].split('\n\n')[0].split('\n')[0]
+    body = html.escape(first[:300], quote=False) + '\nDetails and the fix: the badge in the bar, or system-check'
+    try:
+        subprocess.run(['notify-send', '-a', app, '-u', urgency, '-i', icon, p['title'], body],
+                       check=True, timeout=10)
+        return True
+    except (OSError, subprocess.SubprocessError) as e:   # not shown: try again next time
+        log(f'cannot notify: {e}')
+        return False
+
+
+def watch():
+    time.sleep(WATCH_DELAY)
+    last, root_seen, trigger_seen = 0.0, None, mtime(TRIGGER)
+    while True:
+        due = time.time() - last >= WATCH_EVERY
+        root_now, trigger_now = mtime(ROOT_STATE), mtime(TRIGGER)
+        if trigger_now != trigger_seen and not package_tools_running():
+            trigger_seen, due = trigger_now, True
+        if due or root_now != root_seen:
+            root_seen = root_now
+            try:
+                publish(*collect(reuse=not due))     # new root results only: merge them
+            except Exception as e:  # noqa: BLE001 - the helper must keep running
+                log(f'check failed: {e!r}')
+            if due:
+                last = time.time()
+        time.sleep(WATCH_POLL)
+
+
+def print_report(problems, total, root_time, verbose):
+    if verbose:
+        for mark, cid, title in verbose:
+            print(f'{mark:4}  {cid:24}  {title}'.rstrip())
+        print()
+    for p in problems:
+        print(f'PROBLEM  {p["title"]}  [{p["id"]}]')
+        for line in p['detail'].splitlines():
+            print(f'  {line}')
+        if p['fix']:
+            print('  Fix:')
+            for line in p['fix'].splitlines():
+                print(f'    {line}')
+        print()
+    root = f'root part {clock(root_time)}' if root_time else 'root part not readable or not run yet'
+    if problems:
+        print(f'{len(problems)} of {total} checks found a problem ({root}).')
+    else:
+        print(f'All {total} checks pass ({root}).')
+
+
+def list_checks():
+    config = Config()
+    for c in config.contracts:
+        print(f'{c["id"]:28}  {"root " if c["root"] else "     "} {c["title"]}')
+    for s in config.logs:
+        print(f'{s["id"]:28}  root  {s["title"]}')
+    print(f'{"kernel-errors":28}  root  no new kernel errors this boot')
+    for name, title in BUILTIN_NAMES.items():
+        print(f'{name:28}        {title}')
+    for e in config.errors:
+        print(f'error: {e}', file=sys.stderr)
+
+
+def mark_solved(key):
+    if key not in {s['id'] for s in Config().logs}:
+        print(f'system-check: {key} is not a log check', file=sys.stderr)
+        return 1
+    now = time.time()
+    solved = {k: v for k, v in read_json(SOLVED, {}).items() if now - v < WINDOW}
+    solved[key] = now
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_json(SOLVED, solved)
+    publish(*collect(), notify=False)
+    print(f'marked as solved: {key}; only messages from now on count')
+    return 0
+
+
+def mark_known(key, note=''):
+    if key.startswith('log:'):
+        return mark_solved(key)
+    rootdata = read_json(ROOT_STATE, {})
+    entry = rootdata.get('kernel', {}).get(key)
+    if not entry:
+        print(f'system-check: {key} is not a kernel error of this boot', file=sys.stderr)
+        return 1
+    known = read_json(KNOWN, {})
+    known[key] = {'message': entry['message'], 'marked': time.time(), 'note': note}
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_json(KNOWN, known)
+    publish(*collect(), notify=False)
+    print(f'marked as known: {entry["message"]}')
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    mode = args[0] if args else ''
+    if mode == '--root':
+        root_run()
+        return 0
+    if mode == '--root-after-dpkg':
+        wait_for_dpkg()
+        root_run()
+        return 0
+    if mode == '--hook':
+        return hook() if os.geteuid() == 0 else 0
+    if os.geteuid() == 0 and mode in ('', '-v'):
+        root_run()
+        print(f'Root part done: {ROOT_STATE}. Run system-check without sudo for the report.')
+        return 0
+    if mode == '--watch':
+        watch()
+    if mode == '--now':
+        publish(*collect())
+        return 0
+    if mode in ('', '-v'):
+        verbose = [] if mode == '-v' else None
+        problems, total, root_time = collect(verbose)
+        publish(problems, total, root_time, notify=False)
+        print_report(problems, total, root_time, verbose)
+        return 1 if problems else 0
+    if mode == 'list':
+        list_checks()
+        return 0
+    if mode == 'known' and len(args) in (2, 3):
+        return mark_known(args[1], args[2] if len(args) == 3 else '')
+    if mode == 'solved' and len(args) == 2:
+        return mark_solved(args[1])
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
