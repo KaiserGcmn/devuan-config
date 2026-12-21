@@ -5,7 +5,9 @@ The battery is warned about once at 20 % and again at 10 % (a critical alert
 that stays until it is clicked or the charger is connected). Plugging and
 unplugging the charger shows the charge level and an estimated time; the
 charger sounds themselves stay with usb-sounds, so these notifications are
-silent (see ~/.config/dunst/notification-sound).
+silent (see ~/.config/dunst/notification-sound). They also name the power mode
+TLP really switched to (udev runs 'tlp auto' on a charger change), so a switch
+that did not happen is seen at once.
 
 The helper sleeps on `udevadm monitor` for power_supply events and re-reads
 the battery once a minute, since the ACPI battery does not announce every
@@ -35,6 +37,9 @@ APP = 'battery-alerts'
 BATTERY_TAG = 'battery-power'
 CHARGER_TAG = 'battery-power-ac'
 ICONS = Path.home() / '.config/dunst/icons'
+TLP_STATE = Path('/run/tlp')
+# TLP switches within about a second of the charger event (measured 2026-12-19).
+TLP_WAIT_SECONDS = 5
 
 
 def read_int(path):
@@ -105,8 +110,41 @@ def duration(minutes):
     return f'{hours} h {minutes:02d} min' if hours else f'{minutes} min'
 
 
-def message(kind, state):
-    """Return (urgency, timeout ms, stack tag, icon, summary, body)."""
+def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
+    """The power mode in effect after a charger change: (text, switched).
+
+    text is None without TLP. In auto mode TLP's last_pwr must follow the
+    charger (0 = AC settings, 1 = battery settings); switched is False when it
+    still holds the other value after `wait` seconds. A mode set by hand
+    (power-mode, Super+P) does not follow the charger, and the text says so.
+    """
+    def read(name):
+        try:
+            return (run / name).read_text().strip()
+        except OSError:
+            return None
+    names = {'0': 'Performance', '1': 'Power saver'}
+    manual = read('manual_mode')
+    if manual in names:
+        # Not 'set by hand': that reads as if someone just changed it.
+        return f'{names[manual]} (Auto is off)', True
+    want = '0' if online else '1'
+    end = time.monotonic() + wait
+    while True:
+        last = read('last_pwr')
+        if last is None:
+            return None, True
+        if last == want:
+            return names[want], True
+        if time.monotonic() >= end:
+            return f'{names[want]} did not turn on', False
+        time.sleep(0.25)
+
+
+def message(kind, state, mode=(None, True)):
+    """Return (urgency, timeout ms, stack tag, icon, summary, body).
+
+    mode: tlp_mode() after a charger change."""
     left = duration(minutes_left(state))
     # Right after a plug change the battery can still report the old status;
     # an estimate in the wrong direction is worse than none.
@@ -128,10 +166,16 @@ def message(kind, state):
                 body += f' to {limit} %'
             if left:
                 body += f' · {left}'
-        return 'low', 3000, CHARGER_TAG, 'battery-charging', 'Charger connected', body
     if kind == 'discharge':
         body = f'{left} left' if left else 'Running on battery'
-        return 'low', 3000, CHARGER_TAG, 'battery', 'Charger disconnected', body
+    if kind in ('charge', 'discharge'):
+        text, switched = mode
+        if text:
+            body += f' · {text}'
+        urgency, timeout = ('low', 3000) if switched else ('normal', 12000)
+        if kind == 'charge':
+            return urgency, timeout, CHARGER_TAG, 'battery-charging', 'Charger connected', body
+        return urgency, timeout, CHARGER_TAG, 'battery', 'Charger disconnected', body
     # Plugged in but still draining: the charger is too weak for the load.
     advice = 'Charger too weak' if state['online'] else 'Connect the charger'
     body = f'{advice} · {left} left' if left else advice
@@ -196,7 +240,13 @@ class Notifier:
 
     def show(self, kind, state):
         """Show one notification. False when it did not get through."""
-        urgency, timeout, tag, icon, summary, body = message(kind, state)
+        mode = (None, True)
+        if kind in ('charge', 'discharge'):
+            mode = tlp_mode(state['online'])
+            if not mode[1]:
+                print(f'battery-alerts: charger {"connected" if state["online"] else "disconnected"}, '
+                      f'but TLP did not switch within {TLP_WAIT_SECONDS} s', file=sys.stderr, flush=True)
+        urgency, timeout, tag, icon, summary, body = message(kind, state, mode)
         if kind == 'charge' and self.battery_id:
             # The charger answers the low battery alert: take it down.
             self.run(['-C', self.battery_id])

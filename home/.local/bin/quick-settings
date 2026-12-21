@@ -74,6 +74,7 @@ BT_STATE = os.path.join(STATE, 'bluetooth')       # 'on' or 'off': the last choi
 RFKILL = '/usr/sbin/rfkill'
 POWER_MODE = os.path.join(HERE, 'power-mode')
 TLP_MANUAL = '/run/tlp/manual_mode'     # TLP's manual mode: 0 = AC settings, 1 = battery settings
+TLP_LAST = '/run/tlp/last_pwr'         # the settings TLP applied last: 0 = AC, 1 = battery
 POWER_ORDER = ('auto', 'performance', 'saver')
 NIGHT_LIGHT = (1, 0.81, 0.65)           # red, green and blue of white with night light (about 4000 K)
 POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode in effect
@@ -793,9 +794,22 @@ def power_mode():
         return 'auto'
 
 
+def power_in_effect():
+    """The settings TLP runs now: 'performance' or 'saver'. In auto mode this is what
+    TLP really switched to, so a switch that did not happen shows."""
+    try:
+        with open(TLP_LAST) as f:
+            last = f.read().strip()
+    except OSError:
+        last = None
+    if last in ('0', '1'):
+        return 'performance' if last == '0' else 'saver'
+    return 'performance' if on_charger() else 'saver'
+
+
 def power_icon(mode):
     if mode == 'auto':
-        mode = 'performance' if on_charger() else 'saver'
+        mode = power_in_effect()
     return POWER[mode][1]
 
 
@@ -1308,10 +1322,13 @@ class Panel(BarWindow):
         mode = self.power_busy or power_mode()
         name = POWER[mode][0]
         tip = self.power_error
-        if not tip and mode == 'auto':
-            tip = 'Auto, %s now' % ('performance' if on_charger() else 'power saver')
+        if mode == 'auto':
+            # The mode in effect, short enough for the tile ('Auto · performance' is not).
+            now = power_in_effect()
+            name = 'Auto · saver' if now == 'saver' else 'Auto · turbo'
+            tip = tip or 'Auto, %s now' % ('power saver' if now == 'saver' else 'performance')
         self.t_power.set(mode != 'auto', name, power_icon(mode), tip=tip)
-        sig = (mode, on_charger(), self.power_busy, self.power_error)
+        sig = (mode, on_charger(), power_in_effect(), self.power_busy, self.power_error)
         if self.stack.get_visible_child_name() == 'power' and sig != self.power_sig:
             self.rebuild_power()
 
@@ -1862,7 +1879,7 @@ class Panel(BarWindow):
             box.pack_start(lab, False, False, 0)
         self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
                   + ' Super+P switches the mode too. The choice stays after a restart.')
-        self.power_sig = (now, on_charger(), self.power_busy, self.power_error)
+        self.power_sig = (now, on_charger(), power_in_effect(), self.power_busy, self.power_error)
         box.show_all()
         self.fit()
 
