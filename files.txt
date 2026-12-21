@@ -76,6 +76,8 @@
 /usr/local/libexec/dwm-*
 /usr/local/libexec/expertbook-*
 /usr/local/libexec/nvme-shutdown-audit
+/usr/local/libexec/camera-switch
+/usr/local/libexec/charge-limit
 /usr/local/libexec/greetd
 /usr/local/sbin/xorg-seat-lock-fix
 

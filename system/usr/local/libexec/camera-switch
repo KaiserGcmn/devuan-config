@@ -1,0 +1,57 @@
+#!/bin/sh
+# camera-switch off|on (2026-12-22): turn the cameras off for every program, and on again.
+#
+# 'off' de-authorizes each USB device that has a video interface: the kernel drops it,
+# so there is no /dev/video* any more and the camera light cannot come on. The devices
+# are listed in /run/camera-off, which 'on' authorizes again. A reboot turns them on
+# too; quick-tray then turns them off again if the user left the Camera tile off
+# (~/.local/state/quick-settings/camera).
+#
+# The quick settings panel runs this with sudo: /etc/sudoers.d/31-quick-settings
+# allows exactly 'camera-switch off' and 'camera-switch on'.
+set -eu
+export LC_ALL=C
+LIST=/run/camera-off
+USB=/sys/bus/usb/devices
+
+case ${1:-} in
+off)
+    found=
+    for intf in "$USB"/*:*; do
+        [ "$(cat "$intf/bInterfaceClass" 2>/dev/null)" = 0e ] || continue   # 0e: video
+        dev=${intf##*/}
+        dev=${dev%%:*}
+        case " $found " in *" $dev "*) continue ;; esac
+        found="$found $dev"
+    done
+    if [ -z "$found" ]; then
+        [ -e "$LIST" ] && exit 0                 # already off
+        echo 'camera-switch: no camera found' >&2
+        exit 1
+    fi
+    # Write the list first: if a step fails, 'on' still finds every device.
+    for dev in $found; do
+        grep -qx "$dev" "$LIST" 2>/dev/null || echo "$dev" >>"$LIST"
+    done
+    for dev in $found; do
+        echo 0 >"$USB/$dev/authorized"
+    done ;;
+on)
+    [ -e "$LIST" ] || exit 0
+    status=0
+    while read -r dev; do
+        case $dev in
+            [0-9]*-[0-9]*) ;;
+            *) continue ;;
+        esac
+        case $dev in *[!0-9.-]*) continue ;; esac
+        if [ -e "$USB/$dev/authorized" ]; then
+            echo 1 >"$USB/$dev/authorized" || status=1
+        fi
+    done <"$LIST"
+    [ "$status" = 0 ] && rm -f "$LIST"
+    exit "$status" ;;
+*)
+    echo 'usage: camera-switch off|on' >&2
+    exit 2 ;;
+esac

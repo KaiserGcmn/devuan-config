@@ -1,0 +1,3 @@
+# quick-settings (~/.local/bin/quick-settings), 2026-12-22: the Camera tile and the
+# Battery care switch on the Power mode page. Only these four exact commands.
+USER ALL=(root) NOPASSWD: /usr/local/libexec/camera-switch off, /usr/local/libexec/camera-switch on, /usr/local/libexec/charge-limit 80, /usr/local/libexec/charge-limit 100

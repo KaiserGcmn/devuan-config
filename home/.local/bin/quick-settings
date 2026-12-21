@@ -3,8 +3,8 @@
 
   quick-settings   opens or closes the panel (tray click, Super+A)
   quick-settings power
-                   opens it on one page: power, sound, wifi or bluetooth (bar-panel
-                   uses power for a click on the battery)
+                   opens it on one page: power, sound, input, wifi, bluetooth or session
+                   (bar-panel uses power for a click on the battery)
   quick-tray       the first two icons of the dwm systray, in one window: quick settings
                    (power symbol) and the notification list (bell, see notif-center).
                    dwm-services keeps it running (/etc/dwm/services.conf). It also rings when the
@@ -19,12 +19,18 @@ setting uses this backend:
   - Wi-Fi: NetworkManager (libnm).
   - Bluetooth: BlueZ. quick-tray is the pairing agent (code and PIN prompts) and keeps
     Bluetooth off at start when it was left off; blueman is not used.
-  - Sound: PulseAudio (pactl).
-  - Brightness: brightnessctl.
+  - Sound and microphone: PulseAudio (pactl).
+  - Brightness: brightnessctl. Keyboard light: elogind's Session.SetBrightness (no root).
+  - Camera: camera-switch, a root helper allowed by /etc/sudoers.d/31-quick-settings; it
+    de-authorizes the USB camera. quick-tray turns it off again at login if it was left off.
+  - Battery care (Power mode page): charge-limit 80|100, the other root helper; it keeps
+    the limit in TLP's config.
+  - Screenshot: flameshot gui. Lock: xset s activate (xss-lock). Log out: TERM to dwm, so
+    dwm-session ends the session. Restart and shut down: loginctl (elogind).
   - Night light: the colour matrix (CTM) of the outputs, through xrandr. Only the button
     turns it on and off; it ends with the X session.
   - Do not disturb: dwm-dnd.
-  - Power mode: TLP, through power-mode (auto, performance, power saver; Super+P
+  - Power mode: TLP, through power-mode (auto, performance, turbo, power saver; Super+P
     cycles it too).
 nm-applet keeps running without a tray icon, because it still handles Wi-Fi
 password prompts (802.1X and the like).
@@ -73,17 +79,35 @@ BACKLIGHT = '/sys/class/backlight'
 BT_STATE = os.path.join(STATE, 'bluetooth')       # 'on' or 'off': the last choice in the panel
 RFKILL = '/usr/sbin/rfkill'
 POWER_MODE = os.path.join(HERE, 'power-mode')
+LEDS = '/sys/class/leds'
+KBD_NAMES = ('Off', 'Low', 'Medium', 'High')        # the steps of a keyboard light with 3 levels
+VIDEO = '/sys/class/video4linux'
+# Root helpers, allowed without a password by /etc/sudoers.d/31-quick-settings.
+CAMERA_SWITCH = '/usr/local/libexec/camera-switch'  # camera-switch off|on
+CAMERA_OFF = '/run/camera-off'                      # camera-switch keeps it while the cameras are off
+CAMERA_STATE = os.path.join(STATE, 'camera')        # 'off' or 'on': the last choice; quick-tray restores 'off'
+CHARGE_LIMIT = '/usr/local/libexec/charge-limit'    # charge-limit 80|100
+CARE_LIMIT = 80                                     # battery care stops charging here
+SESSION_ACTIONS = (   # key, name, icon, what it does. Lock acts at once, the others ask first.
+    ('lock', 'Lock', 'system-lock-screen-symbolic', 'Alt+Ctrl+L too'),
+    ('logout', 'Log out', 'system-log-out-symbolic', 'Close all programs and end the session'),
+    ('reboot', 'Restart', 'system-reboot-symbolic', 'Close all programs and start again'),
+    ('poweroff', 'Shut down', 'system-shutdown-symbolic', 'Close all programs and turn off'),
+)
 TLP_MANUAL = '/run/tlp/manual_mode'     # TLP's manual mode: 0 = AC settings, 1 = battery settings
 TLP_LAST = '/run/tlp/last_pwr'         # the settings TLP applied last: 0 = AC, 1 = battery
-POWER_ORDER = ('auto', 'performance', 'saver')
+POWER_ORDER = ('auto', 'performance', 'turbo', 'saver')
 NIGHT_LIGHT = (1, 0.81, 0.65)           # red, green and blue of white with night light (about 4000 K)
 POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode in effect
     'auto': ('Auto', None, 'AC: performance, battery: saver'),
-    'performance': ('Performance', 'power-profile-performance-symbolic',
-                    'Full speed with turbo, always'),
+    'performance': ('Performance', 'power-profile-balanced-symbolic',
+                    'Full speed without turbo, always'),
+    'turbo': ('Turbo', 'power-profile-performance-symbolic',
+              'Turbo boost on: the most speed and heat'),
     'saver': ('Power saver', 'power-profile-power-saver-symbolic',
               'Longest battery life, no turbo'),
 }
+NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # 0 = turbo on
 
 AP_FLAGS = getattr(NM, '80211ApFlags')
 AP_SEC = getattr(NM, '80211ApSecurityFlags')
@@ -647,6 +671,8 @@ class Audio:
         mic = out(['pactl', 'get-source-mute', '@DEFAULT_SOURCE@'])
         self.has_mic = bool(mic)
         self.mic_muted = 'yes' in mic
+        m = re.search(r'(\d+)%', out(['pactl', 'get-source-volume', '@DEFAULT_SOURCE@'])) if mic else None
+        self.mic_volume = int(m.group(1)) if m else 0
 
     def subscribe(self):
         try:
@@ -702,6 +728,35 @@ class Audio:
         return res, default
 
     @staticmethod
+    def sources():
+        """Microphones and other inputs, without the monitors of the outputs."""
+        try:
+            data = json.loads(out(['pactl', '-f', 'json', 'list', 'sources']) or '[]')
+        except ValueError:
+            data = []
+        default = out(['pactl', 'get-default-source']).strip()
+        res = []
+        for s in data:
+            name = s.get('name', '')
+            if name.endswith('.monitor'):
+                continue
+            ports = {p.get('name'): p for p in s.get('ports') or []}
+            port = ports.get(s.get('active_port')) or {}
+            if port.get('availability') == 'not available' and name != default:   # a headset not plugged in
+                continue
+            kind = (port.get('type') or '').lower() + ' ' + (port.get('name') or '').lower()
+            icon = 'audio-headset-symbolic' if 'headset' in kind else 'audio-input-microphone-symbolic'
+            res.append({'name': name, 'desc': s.get('description') or name, 'icon': icon})
+        return res, default
+
+    @staticmethod
+    def use_source(name):
+        out(['pactl', 'set-default-source', name])
+        for line in out(['pactl', 'list', 'short', 'source-outputs']).splitlines():
+            if line.split():
+                out(['pactl', 'move-source-output', line.split()[0], name])
+
+    @staticmethod
     def use_sink(name):
         out(['pactl', 'set-default-sink', name])
         for line in out(['pactl', 'list', 'short', 'sink-inputs']).splitlines():
@@ -720,6 +775,79 @@ def backlight():
         return cur, top
     except (OSError, IndexError, ValueError):
         return 0, 0
+
+
+def kbd_light():
+    """(name, level, top) of the keyboard light, from sysfs, or None without one."""
+    try:
+        name = sorted(n for n in os.listdir(LEDS) if n.endswith('kbd_backlight'))[0]
+        with open(os.path.join(LEDS, name, 'brightness')) as f:
+            level = int(f.read())
+        with open(os.path.join(LEDS, name, 'max_brightness')) as f:
+            top = int(f.read())
+    except (OSError, IndexError, ValueError):
+        return None
+    return (name, level, top) if top > 0 else None
+
+
+def camera_state():
+    """'off' while camera-switch has the cameras off, 'on' with a camera, 'none' without one."""
+    if os.path.exists(CAMERA_OFF):
+        return 'off'
+    try:
+        return 'on' if os.listdir(VIDEO) else 'none'
+    except OSError:
+        return 'none'
+
+
+def charge_limit():
+    """The battery's charge limit in percent, or None if it has none."""
+    try:
+        with open(os.path.join(BATTERY, 'charge_control_end_threshold')) as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def run_async(argv, done):
+    """Run argv without waiting. done(error) gets None if it worked, else its message."""
+    try:
+        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
+    except GLib.Error as e:
+        done(e.message)
+        return
+
+    def finished(p, res):
+        try:
+            _, _, err = p.communicate_utf8_finish(res)
+            ok = p.get_successful()
+        except GLib.Error as e:
+            err, ok = e.message, False
+        if not ok:
+            print('quick-settings: %s: %s' % (' '.join(argv), (err or '').strip()), file=sys.stderr)
+        done(None if ok else (err or '').strip() or '%s failed' % os.path.basename(argv[-2]))
+    proc.communicate_utf8_async(None, None, finished)
+
+
+def restore_camera():
+    """At login: the cameras come back on at every boot, so turn them off again if the
+    user left the Camera tile off."""
+    try:
+        with open(CAMERA_STATE) as f:
+            want = f.read().strip()
+    except OSError:
+        return
+    if want == 'off' and camera_state() == 'on':
+        run_async(['sudo', '-n', CAMERA_SWITCH, 'off'], lambda err: None)
+
+
+def save_choice(path, value):
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(value + '\n')
+    except OSError as e:
+        print('quick-settings: %s: %s' % (path, e), file=sys.stderr)
 
 
 def battery():
@@ -786,12 +914,20 @@ def battery_details():
 
 
 def power_mode():
-    """TLP's mode, as power-mode sets it: 'auto', 'performance' or 'saver'."""
+    """TLP's mode, as power-mode sets it: 'auto', 'performance', 'turbo' or 'saver'. Turbo is
+    TLP's AC mode with turbo boost on, told from Performance by the CPU's no_turbo switch."""
     try:
         with open(TLP_MANUAL) as f:
-            return {'0': 'performance', '1': 'saver'}.get(f.read().strip(), 'auto')
+            manual = f.read().strip()
     except OSError:
         return 'auto'
+    if manual == '0':
+        try:
+            with open(NO_TURBO) as f:
+                return 'turbo' if f.read().strip() == '0' else 'performance'
+        except OSError:
+            return 'performance'
+    return 'saver' if manual == '1' else 'auto'
 
 
 def power_in_effect():
@@ -828,7 +964,9 @@ def on_charger():
 
 
 def bar_geometry(geo):
-    """dwm's bar on this monitor as (y, height), read from the bar window itself."""
+    """dwm's bar on this monitor as (y, height, x), read from the bar window itself. Since
+    2026-12-21 dwm puts the pinned tray buttons (quick-tray) before the bar, so the bar
+    starts right of the monitor's left end (x > geo.x) while they are at the left end."""
     for line in out(['xwininfo', '-root', '-children'], timeout=2).splitlines():
         if '("dwm" "dwm")' not in line:
             continue
@@ -836,8 +974,8 @@ def bar_geometry(geo):
         if m:
             _, h, x, y = map(int, m.groups())
             if geo.x <= x < geo.x + geo.width and geo.y <= y < geo.y + geo.height:
-                return y, h
-    return geo.y, 28   # bar hidden or not found: as if it were on top
+                return y, h, x
+    return geo.y, 28, geo.x   # bar hidden or not found: as if it were on top
 
 
 def dnd_level(bus, done):
@@ -997,7 +1135,8 @@ class Tile(Gtk.Box):
         self.status.set_max_width_chars(1)      # a long network name must not widen the window
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         texts.set_valign(Gtk.Align.CENTER)
-        texts.pack_start(text_label(esc(name), 0.0, 'qs-name'), False, False, 0)
+        self.title = text_label(esc(name), 0.0, 'qs-name')
+        texts.pack_start(self.title, False, False, 0)
         texts.pack_start(self.status, False, False, 0)
         row = Gtk.Box(spacing=12)
         row.pack_start(self.image, False, False, 0)
@@ -1012,6 +1151,10 @@ class Tile(Gtk.Box):
             more.connect('clicked', lambda *_: on_more())
             self.pack_start(more, False, False, 0)
             self.buttons.append(more)
+
+    def set_title(self, name):
+        if self.title.get_text() != name:
+            self.title.set_markup(esc(name))
 
     def set(self, on, status, icon=None, sensitive=True, tip=None):
         ctx = self.get_style_context()
@@ -1045,10 +1188,12 @@ class BarWindow(Gtk.Window):
         geo = disp.get_monitor_at_point(px, py).get_geometry()
         # Hang right on the bar, by the tray icons: with a gap the pointer would cross a
         # tiled window on its way back, dwm would move focus there and the panel would close.
-        bar_y, bar_h = bar_geometry(geo)
-        self.left = geo.x + geo.width - self.WIDTH - 16
+        bar_y, bar_h, bar_x = bar_geometry(geo)
+        lo, hi = geo.x + 16, geo.x + geo.width - self.WIDTH - 16
         if middle is not None:
-            self.left = max(geo.x + 16, min(self.left, middle - self.WIDTH // 2))
+            self.left = max(lo, min(hi, middle - self.WIDTH // 2))
+        else:   # the tray buttons are at the left end when the bar starts after them
+            self.left = lo if bar_x > geo.x else hi
         self.bottom = bar_y if bar_y > geo.y + geo.height // 2 else None
         self.placed_h = None
         self.set_size_request(self.WIDTH, -1)
@@ -1123,7 +1268,7 @@ class Panel(BarWindow):
         super().__init__('Quick settings')
         self.start_page = page
         self.updating = False
-        self.touched = {'volume': 0.0, 'light': 0.0}
+        self.touched = {'volume': 0.0, 'light': 0.0, 'mic': 0.0}
         self.pending = {}
         self.wifi_open = self.bt_open = None    # the expanded row of each list
         self.bt_adding, self.bt_sig = False, None   # searching for new devices; what the page shows
@@ -1132,6 +1277,9 @@ class Panel(BarWindow):
         self.wifi_need_pw = set()
         self.wifi_dev = None                    # interface of the adapter chosen on the Wi-Fi page
         self.power_busy = self.power_error = self.power_sig = None
+        self.cam_busy = self.cam_error = None   # the camera is being switched; why it failed
+        self.care_busy = self.care_error = None    # the same for battery care
+        self.session_open = self.session_error = None    # the action that asks first; why it failed
 
         self.session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.net = Network(self.net_changed)
@@ -1152,6 +1300,10 @@ class Panel(BarWindow):
         self.stack.add_named(page, 'bluetooth')
         page, self.sound_box, _ = self.sub_page('Sound output', None, 'More volume settings', ['pavucontrol'])
         self.stack.add_named(page, 'sound')
+        page, self.input_box, _ = self.sub_page('Sound input', None, 'More volume settings', ['pavucontrol'])
+        self.stack.add_named(page, 'input')
+        page, self.session_box, _ = self.sub_page('Power', None, None, None)
+        self.stack.add_named(page, 'session')
         page, self.power_box, _ = self.sub_page('Power mode', None, None, None)
         self.power_bat = margins(text_label(''), 12, 22, 2, 22)
         page.pack_start(self.power_bat, False, False, 0)
@@ -1186,8 +1338,12 @@ class Panel(BarWindow):
         self.t_air = Tile('airplane-mode-symbolic', 'Airplane mode', self.toggle_airplane)
         self.t_dnd = Tile('notifications-disabled-symbolic', 'Do not disturb', self.toggle_dnd)
         self.t_mic = Tile('audio-input-microphone-symbolic', 'Microphone', self.toggle_mic)
+        self.t_cam = Tile('camera-web-symbolic', 'Camera', self.toggle_camera)
         self.t_power = Tile(power_icon('auto'), 'Power mode', self.cycle_power, lambda: self.go('power'))
-        for i, t in enumerate((self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_power)):
+        self.t_kbd = Tile(icon_or('keyboard-brightness-symbolic', 'input-keyboard-symbolic'), 'Keyboard light',
+                          self.cycle_kbd)
+        for i, t in enumerate((self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_cam,
+                               self.t_power, self.t_kbd)):
             grid.attach(t, i % 2, i // 2, 1, 1)
         body.pack_start(grid, False, False, 0)
 
@@ -1205,6 +1361,12 @@ class Panel(BarWindow):
         more.connect('clicked', lambda *_: self.go('sound'))
         self.vol_scale, self.vol_value, row = self.slider_row(self.mute_btn, self.on_volume, more)
         sliders.pack_start(row, False, False, 0)
+        self.mic_btn = icon_button('audio-input-microphone-symbolic', tip='Mute the microphone')
+        self.mic_btn.connect('clicked', lambda *_: self.toggle_mic())
+        more = icon_button('pan-end-symbolic', tip='Sound input')
+        more.connect('clicked', lambda *_: self.go('input'))
+        self.mic_scale, self.mic_value, row = self.slider_row(self.mic_btn, self.on_mic_volume, more)
+        sliders.pack_start(row, False, False, 0)
         body.pack_start(sliders, False, False, 0)
         page.pack_start(body, False, False, 0)
 
@@ -1216,6 +1378,14 @@ class Panel(BarWindow):
         self.bat_label = text_label('')
         foot.pack_start(self.bat_icon, False, False, 0)
         foot.pack_start(self.bat_label, True, True, 0)
+        shot = icon_button(icon_or('applets-screenshooter-symbolic', 'camera-photo-symbolic'),
+                           tip='Screenshot (the Print key too)')
+        shot.connect('clicked', lambda *_: self.screenshot())
+        off = icon_button('system-shutdown-symbolic', tip='Lock, log out, restart or shut down')
+        off.connect('clicked', lambda *_: self.go('session'))
+        for b in (shot, off):
+            b.image.set_pixel_size(18)
+            foot.pack_start(b, False, False, 0)
         page.pack_start(wrap, False, False, 0)
         return page
 
@@ -1283,8 +1453,13 @@ class Panel(BarWindow):
             self.rebuild_bt()
         elif name == 'sound':
             self.rebuild_sound()
+        elif name == 'input':
+            self.rebuild_input()
         elif name == 'power':
             self.rebuild_power()
+        elif name == 'session':
+            self.session_open = self.session_error = None
+            self.rebuild_session()
 
     def on_transition(self, *_):
         if not self.stack.get_transition_running():
@@ -1316,21 +1491,46 @@ class Panel(BarWindow):
         self.t_mic.set(a.has_mic and not a.mic_muted, 'None' if not a.has_mic else 'Muted' if a.mic_muted else 'On',
                        'microphone-sensitivity-muted-symbolic' if a.mic_muted else 'audio-input-microphone-symbolic',
                        a.has_mic)
+        self.update_camera()
+        self.update_kbd()
         self.update_power()
+
+    def update_camera(self):
+        state = camera_state()
+        status = 'Switching...' if self.cam_busy else {'on': 'On', 'off': 'Off', 'none': 'None'}[state]
+        tip = self.cam_error or ('Off for every program' if state == 'off' else None)
+        self.t_cam.set(state == 'on', status, 'camera-disabled-symbolic' if state == 'off' else 'camera-web-symbolic',
+                       state != 'none', tip)
+
+    def update_kbd(self, level=None):
+        k = kbd_light()
+        if k is None:
+            self.t_kbd.set(False, 'None', sensitive=False)
+            return
+        _, now, top = k
+        level = now if level is None else level
+        status = KBD_NAMES[level] if top == len(KBD_NAMES) - 1 else '%d %%' % round(100 * level / top)
+        self.t_kbd.set(level > 0, status)
 
     def update_power(self):
         mode = self.power_busy or power_mode()
         name = POWER[mode][0]
         tip = self.power_error
         if mode == 'auto':
-            # The mode in effect, short enough for the tile ('Auto · performance' is not).
+            # The tile's first line says Auto and the second the mode in effect
+            # ('Auto · performance' does not fit on one line).
             now = power_in_effect()
-            name = 'Auto · saver' if now == 'saver' else 'Auto · turbo'
-            tip = tip or 'Auto, %s now' % ('power saver' if now == 'saver' else 'performance')
+            name = POWER[now][0]
+            tip = tip or 'Auto, %s now' % name.lower()
+        self.t_power.set_title('Power · auto' if mode == 'auto' else 'Power mode')
         self.t_power.set(mode != 'auto', name, power_icon(mode), tip=tip)
-        sig = (mode, on_charger(), power_in_effect(), self.power_busy, self.power_error)
-        if self.stack.get_visible_child_name() == 'power' and sig != self.power_sig:
+        if self.stack.get_visible_child_name() == 'power' and self.power_signature() != self.power_sig:
             self.rebuild_power()
+
+    def power_signature(self):
+        """What the power page shows: it is built again when this changes."""
+        return (self.power_busy or power_mode(), on_charger(), power_in_effect(), self.power_busy,
+                self.power_error, charge_limit(), self.care_busy, self.care_error)
 
     def update_audio(self):
         a = self.audio
@@ -1340,6 +1540,18 @@ class Panel(BarWindow):
             self.set_scale(self.vol_scale, min(a.volume, 100))
         self.vol_value.set_text('%d %%' % a.volume)
         self.vol_scale.set_sensitive(a.has_sink)
+        if a.mic_muted:
+            icon = 'microphone-sensitivity-muted-symbolic'
+        else:
+            icon = 'microphone-sensitivity-%s-symbolic' % (
+                'low' if a.mic_volume < 34 else 'medium' if a.mic_volume < 67 else 'high')
+        self.mic_btn.image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        self.mic_btn.set_tooltip_text('Unmute the microphone' if a.mic_muted else 'Mute the microphone')
+        if time.monotonic() - self.touched['mic'] > 0.8:
+            self.set_scale(self.mic_scale, min(a.mic_volume, 100))
+        self.mic_value.set_text('%d %%' % a.mic_volume)
+        self.mic_scale.set_sensitive(a.has_mic)
+        self.mic_btn.set_sensitive(a.has_mic)
 
     def tick(self):
         cur, top = backlight()
@@ -1348,6 +1560,8 @@ class Panel(BarWindow):
             self.light_value.set_text('%d %%' % round(100 * cur / top))
         self.light_scale.set_sensitive(bool(top))
         self.update_power()     # the mode can change outside the panel (Super+P), the charger too
+        self.update_kbd()       # the Fn keys change the keyboard light
+        self.update_camera()
         b = battery()
         self.power_bat.set_visible(b is not None)
         if b is None:
@@ -1388,6 +1602,8 @@ class Panel(BarWindow):
         self.update_tiles()
         if self.stack.get_visible_child_name() == 'sound':
             self.rebuild_sound()
+        elif self.stack.get_visible_child_name() == 'input':
+            self.rebuild_input()
 
     def set_dnd(self, level):
         self.dnd = level
@@ -1449,6 +1665,77 @@ class Panel(BarWindow):
     def toggle_mic(self):
         spawn(['pactl', 'set-source-mute', '@DEFAULT_SOURCE@', 'toggle'])
 
+    def toggle_camera(self):
+        state = camera_state()
+        if self.cam_busy or state == 'none':
+            return
+        want = 'on' if state == 'off' else 'off'
+        self.cam_busy, self.cam_error = want, None
+        self.update_camera()
+
+        def done(error):
+            self.cam_busy, self.cam_error = None, error
+            if error is None:
+                save_choice(CAMERA_STATE, want)
+            self.update_camera()
+        run_async(['sudo', '-n', CAMERA_SWITCH, want], done)
+
+    def cycle_kbd(self):
+        k = kbd_light()
+        if k is None:
+            return
+        name, level, top = k
+        level = (level + 1) % (top + 1)
+        # elogind sets it for the session's user; the sysfs file is writable by root and the
+        # input group only, and brightnessctl does not ask elogind for LEDs.
+        try:
+            Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+                'org.freedesktop.login1', '/org/freedesktop/login1/session/auto', 'org.freedesktop.login1.Session',
+                'SetBrightness', GLib.Variant('(ssu)', ('leds', name, level)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        except GLib.Error as e:
+            print('quick-settings: keyboard light: %s' % e.message, file=sys.stderr)
+            return
+        self.update_kbd(level)      # the driver applies it a moment later
+
+    def set_care(self, on):
+        if self.care_busy:
+            return
+        self.care_busy, self.care_error = True, None
+        self.rebuild_power()
+
+        def done(error):
+            self.care_busy, self.care_error = None, error
+            self.rebuild_power()
+        run_async(['sudo', '-n', CHARGE_LIMIT, str(CARE_LIMIT if on else 100)], done)
+
+    def screenshot(self):
+        # The panel closes first; flameshot waits until it is gone from the screen.
+        spawn(['flameshot', 'gui', '--delay', '400'])
+        self.destroy()
+
+    def session_click(self, key):
+        if key == 'lock':
+            self.session_do(key)
+            return
+        self.session_open = None if self.session_open == key else key
+        self.session_error = None
+        self.rebuild_session()
+
+    def session_do(self, key):
+        if key == 'lock':
+            spawn(['xset', 's', 'activate'])     # xss-lock runs dwm-lock, like Alt+Ctrl+L
+            self.destroy()
+        elif key == 'logout':
+            # dwm-session ends the session when dwm ends with TERM, as after Alt+Shift+Q.
+            spawn(['pkill', '-TERM', '-x', '-u', str(os.getuid()), 'dwm'])
+            self.destroy()
+        else:
+            def done(error):
+                self.session_error = error
+                if error:
+                    self.rebuild_session()
+            run_async(['loginctl', key], done)
+
     def cycle_power(self):
         mode = self.power_busy or power_mode()
         self.set_power_mode(POWER_ORDER[(POWER_ORDER.index(mode) + 1) % len(POWER_ORDER)])
@@ -1484,6 +1771,19 @@ class Panel(BarWindow):
         if key in self.pending:
             GLib.source_remove(self.pending[key])
         self.pending[key] = GLib.timeout_add(40, lambda: (self.pending.pop(key, None), fn(), False)[2])
+
+    def on_mic_volume(self, scale):
+        if self.updating:
+            return
+        self.touched['mic'] = time.monotonic()
+        v = int(scale.get_value())
+        self.mic_value.set_text('%d %%' % v)
+
+        def apply():
+            spawn(['pactl', 'set-source-volume', '@DEFAULT_SOURCE@', '%d%%' % v])
+            if self.audio.mic_muted and v > 0:
+                spawn(['pactl', 'set-source-mute', '@DEFAULT_SOURCE@', '0'])
+        self.later('mic', apply)
 
     def on_volume(self, scale):
         if self.updating:
@@ -1862,6 +2162,70 @@ class Panel(BarWindow):
         box.show_all()
         self.fit()
 
+    def rebuild_input(self):
+        box = self.input_box
+        self.clear(box)
+        sources, default = Audio.sources()
+        if not sources:
+            self.note(box, 'No microphones.')
+        for s in sources:
+            here = s['name'] == default
+            self.row(box, s['icon'], s['desc'], 'In use' if here else None, False,
+                     lambda n=s['name']: self.use_source(n), bold=here,
+                     mark='object-select-symbolic' if here else None)
+        box.show_all()
+        self.fit()
+
+    def use_source(self, name):
+        Audio.use_source(name)
+        self.rebuild_input()
+
+    def rebuild_session(self):
+        box = self.session_box
+        self.clear(box)
+        for key, name, icon, about in SESSION_ACTIONS:
+            opened = key == self.session_open
+            outer = self.row(box, icon, name, about, opened, lambda k=key: self.session_click(k))
+            if opened:
+                self.actions(outer, [(name, True, lambda k=key: self.session_do(k)),
+                                     ('Cancel', False, lambda k=key: self.session_click(k))],
+                             error=self.session_error)
+        box.show_all()
+        self.fit()
+
+    def care_row(self, box):
+        limit = charge_limit()
+        if limit is None:
+            return
+        if self.care_busy:
+            status = 'Switching...'
+        elif self.care_error:
+            status = self.care_error
+        elif limit < 100:
+            status = 'Charging stops at %d %%: the battery lasts more years' % limit
+        else:
+            status = 'Off: charges to 100 %%. On: stops at %d %%' % CARE_LIMIT
+        line = margins(Gtk.Box(spacing=14), 8, 12, 8, 12)
+        img = Gtk.Image.new_from_icon_name('battery-good-symbolic', Gtk.IconSize.BUTTON)
+        img.set_pixel_size(18)
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        texts.pack_start(text_label("<span foreground='#dcdfe3'>Battery care</span>"), False, False, 0)
+        lab = text_label("<span foreground='%s' size='small'>%s</span>"
+                         % ('#e5646e' if self.care_error else '#8a959d', esc(status)))
+        lab.set_ellipsize(Pango.EllipsizeMode.NONE)
+        lab.set_line_wrap(True)
+        texts.pack_start(lab, False, False, 0)
+        switch = Gtk.Switch()
+        switch.set_valign(Gtk.Align.CENTER)
+        switch.set_can_focus(False)
+        self.set_switch(switch, limit < 100)
+        switch.set_sensitive(not self.care_busy)
+        switch.connect('notify::active', lambda s, _p: None if self.updating else self.set_care(s.get_active()))
+        line.pack_start(img, False, False, 0)
+        line.pack_start(texts, True, True, 0)
+        line.pack_end(switch, False, False, 0)
+        box.pack_start(line, False, False, 0)
+
     def rebuild_power(self):
         box = self.power_box
         self.clear(box)
@@ -1877,9 +2241,10 @@ class Panel(BarWindow):
             lab.set_ellipsize(Pango.EllipsizeMode.NONE)
             lab.set_line_wrap(True)
             box.pack_start(lab, False, False, 0)
+        self.care_row(box)
         self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
                   + ' Super+P switches the mode too. The choice stays after a restart.')
-        self.power_sig = (now, on_charger(), power_in_effect(), self.power_busy, self.power_error)
+        self.power_sig = self.power_signature()
         box.show_all()
         self.fit()
 
@@ -2382,7 +2747,7 @@ def run_tray():
     WHITE, COBALT, STEEL = (0.988, 0.988, 0.988), (0.353, 0.663, 1.0), (0.663, 0.733, 0.773)
     disp = Gdk.Display.get_default()
     mon = disp.get_primary_monitor() or disp.get_monitor(0)
-    _, bar_h = bar_geometry(mon.get_geometry())
+    _, bar_h, _ = bar_geometry(mon.get_geometry())
     H = bar_h or 28
     GAP = 2                                    # dwm's spacing between tray icons
     W = 2 * H + GAP
@@ -2648,6 +3013,7 @@ def run_tray():
     state_mon.connect('changed', queue_bell)
     refresh_bell()
     redock()
+    restore_camera()
     alarm = TimerAlarm()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
@@ -2664,8 +3030,8 @@ def main():
         sys.exit('quick-settings: cannot open display')
     page = sys.argv[1] if len(sys.argv) > 1 else None
     if page:
-        if page not in ('power', 'sound', 'wifi', 'bluetooth'):
-            sys.exit('usage: quick-settings [power|sound|wifi|bluetooth]')
+        if page not in ('power', 'sound', 'input', 'wifi', 'bluetooth', 'session'):
+            sys.exit('usage: quick-settings [power|sound|input|wifi|bluetooth|session]')
         if click_turn(PANEL_NAME, page):
             run_window(PANEL_NAME, lambda: Panel(page))
         return

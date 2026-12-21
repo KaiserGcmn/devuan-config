@@ -38,6 +38,7 @@ BATTERY_TAG = 'battery-power'
 CHARGER_TAG = 'battery-power-ac'
 ICONS = Path.home() / '.config/dunst/icons'
 TLP_STATE = Path('/run/tlp')
+NO_TURBO = Path('/sys/devices/system/cpu/intel_pstate/no_turbo')   # 0 = turbo on
 # TLP switches within about a second of the charger event (measured 2026-12-19).
 TLP_WAIT_SECONDS = 5
 
@@ -126,8 +127,14 @@ def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
     names = {'0': 'Performance', '1': 'Power saver'}
     manual = read('manual_mode')
     if manual in names:
+        name = names[manual]
+        try:   # Turbo is TLP's AC mode with turbo boost on (power-mode turbo)
+            if manual == '0' and NO_TURBO.read_text().strip() == '0':
+                name = 'Turbo'
+        except OSError:
+            pass
         # Not 'set by hand': that reads as if someone just changed it.
-        return f'{names[manual]} (Auto is off)', True
+        return f'{name} (Auto is off)', True
     want = '0' if online else '1'
     end = time.monotonic() + wait
     while True:

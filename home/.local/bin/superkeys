@@ -17,7 +17,7 @@ import sys
 BINDINGS = {
     'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
     'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
-    'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, saver)
+    'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, turbo, saver)
 }
 
 Mod4Mask, LockMask, Mod2Mask = 1 << 6, 1 << 1, 1 << 4

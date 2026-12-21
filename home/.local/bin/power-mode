@@ -1,27 +1,37 @@
 #!/bin/bash
-# Power mode for TLP (2026-12-16). The quick settings panel and Super+P use this.
+# Power mode for TLP (2026-12-16; Turbo as its own mode since 2026-12-21). The
+# quick settings panel and Super+P use this.
 #
-#   power-mode               print the mode: auto, performance or saver
+#   power-mode               print the mode: auto, performance, turbo or saver
 #   power-mode auto          follow the charger: performance on AC, power saver on battery
-#   power-mode performance   TLP's AC settings, also on battery (tlp ac)
+#   power-mode performance   TLP's AC settings, also on battery (tlp ac): full speed, no turbo
+#   power-mode turbo         the same with turbo boost (tlp ac -- CPU_BOOST_ON_AC=1)
 #   power-mode saver         TLP's battery settings, also on the charger (tlp bat)
 #   power-mode next          the next mode in that order, with a pop-up (Super+P)
 #   power-mode restore       apply the saved choice again (dwm autostart)
 #
 # TLP keeps a manual mode (tlp ac / tlp bat) in /run/tlp/manual_mode until
 # 'tlp start' or a reboot; plugging or unplugging the charger does not end it.
-# The last choice is saved in ~/.local/state/power-mode, so 'restore' brings it
-# back after a reboot. /etc/sudoers.d/30-power-mode lets this user run exactly
-# 'tlp start', 'tlp ac' and 'tlp bat' without a password.
+# Turbo is the AC mode with one setting changed on TLP's command line, so it
+# also stays until the next mode change; the CPU's no_turbo switch tells it
+# from Performance. The last choice is saved in ~/.local/state/power-mode, so
+# 'restore' brings it back after a reboot. /etc/sudoers.d/30-power-mode lets
+# this user run exactly these four TLP commands without a password.
 set -u
 export LC_ALL=C
 TLP=/usr/sbin/tlp
 MANUAL=/run/tlp/manual_mode
+NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo
 SAVED="${XDG_STATE_HOME:-$HOME/.local/state}/power-mode"
 
 current() {
     case $(cat "$MANUAL" 2>/dev/null) in
-        0) echo performance ;;
+        0)
+            if [ "$(cat "$NO_TURBO" 2>/dev/null)" = 0 ]; then
+                echo turbo
+            else
+                echo performance
+            fi ;;
         1) echo saver ;;
         *) echo auto ;;
     esac
@@ -38,6 +48,7 @@ title() {
     case $1 in
         auto) echo Auto ;;
         performance) echo Performance ;;
+        turbo) echo Turbo ;;
         saver) echo "Power saver" ;;
     esac
 }
@@ -50,7 +61,8 @@ about() {
             else
                 echo "On battery: power saver. On the charger: performance."
             fi ;;
-        performance) echo "Full speed with turbo, also on battery." ;;
+        performance) echo "Full speed without turbo: cooler and quieter, also on battery." ;;
+        turbo) echo "Turbo boost on: the most speed, more heat and fan, also on battery." ;;
         saver) echo "Longest battery life: no turbo, quiet fan." ;;
     esac
 }
@@ -66,30 +78,34 @@ notice() {   # notice URGENCY SUMMARY BODY
 # apply MODE: switch TLP; on failure print why and return 1.
 apply() {
     case $1 in
-        auto) arg=start ;;
-        performance) arg=ac ;;
-        saver) arg=bat ;;
+        auto) set -- "$1" start ;;
+        performance) set -- "$1" ac ;;
+        turbo) set -- "$1" ac -- CPU_BOOST_ON_AC=1 ;;
+        saver) set -- "$1" bat ;;
     esac
+    local mode=$1
+    shift
     if [ ! -x "$TLP" ]; then
         echo 'power-mode: TLP is not installed' >&2
         return 1
     fi
-    if ! err=$(sudo -n "$TLP" "$arg" 2>&1 >/dev/null); then
-        printf 'power-mode: tlp %s failed: %s\n' "$arg" "${err:-no message}" >&2
+    if ! err=$(sudo -n "$TLP" "$@" 2>&1 >/dev/null); then
+        printf 'power-mode: tlp %s failed: %s\n' "$*" "${err:-no message}" >&2
         return 1
     fi
-    mkdir -p "$(dirname "$SAVED")" && printf '%s\n' "$1" >"$SAVED"
+    mkdir -p "$(dirname "$SAVED")" && printf '%s\n' "$mode" >"$SAVED"
 }
 
 case ${1:-} in
     '')
         current ;;
-    auto|performance|saver)
+    auto|performance|turbo|saver)
         apply "$1" ;;
     next)
         case $(current) in
             auto) mode=performance ;;
-            performance) mode=saver ;;
+            performance) mode=turbo ;;
+            turbo) mode=saver ;;
             *) mode=auto ;;
         esac
         # Show the new mode at once; TLP takes about a second to apply it.
@@ -102,7 +118,7 @@ case ${1:-} in
     restore)
         mode=$(cat "$SAVED" 2>/dev/null)
         case $mode in
-            auto|performance|saver) ;;
+            auto|performance|turbo|saver) ;;
             *) exit 0 ;;
         esac
         [ "$mode" = "$(current)" ] && exit 0
@@ -112,6 +128,6 @@ case ${1:-} in
             exit 1
         fi ;;
     *)
-        printf 'usage: power-mode [auto|performance|saver|next|restore]\n' >&2
+        printf 'usage: power-mode [auto|performance|turbo|saver|next|restore]\n' >&2
         exit 2 ;;
 esac

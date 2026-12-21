@@ -91,6 +91,9 @@ home/.local/share/applications/vlc.desktop
 
 [power]
 system-root/etc/sudoers.d/30-power-mode -> system/etc/sudoers.d/30-power-mode
+system-root/etc/sudoers.d/31-quick-settings -> system/etc/sudoers.d/31-quick-settings
+system/usr/local/libexec/camera-switch
+system/usr/local/libexec/charge-limit
 
 [system]
 system/etc/cron.weekly/weekly-fstrim
