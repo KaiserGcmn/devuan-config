@@ -415,8 +415,10 @@ def when(t):
 
 
 def bar_geometry(geo):
-    """dwm's bar on this monitor as (y, height), read from the bar window itself, so
-    the panel follows the bar whether it sits at the top or the bottom."""
+    """dwm's bar on this monitor as (y, height, x), read from the bar window itself, so
+    the panel follows the bar whether it sits at the top or the bottom. Since 2026-12-21
+    dwm puts the pinned tray buttons (quick-tray) before the bar: the bar starting right
+    of the monitor's left end (x > geo.x) means they, and the bell, are at the left end."""
     try:
         out = subprocess.run(['xwininfo', '-root', '-children'], capture_output=True,
                              text=True, timeout=2).stdout
@@ -430,8 +432,8 @@ def bar_geometry(geo):
             continue
         _, h, x, y = map(int, m.groups())
         if geo.x <= x < geo.x + geo.width and geo.y <= y < geo.y + geo.height:
-            return y, h
-    return geo.y, 28   # bar hidden or not found: as if it were on top
+            return y, h, x
+    return geo.y, 28, geo.x   # bar hidden or not found: as if it were on top
 
 
 def margins(w, top, end, bottom, start):
@@ -497,9 +499,9 @@ def run_panel():
             # crosses a tiled window, dwm moves focus there and the panel closes first.
             # With the bar at the bottom the panel's lower edge stays on the bar and
             # the panel grows upwards (on_configure).
-            bar_y, bar_h = bar_geometry(geo)
+            bar_y, bar_h, bar_x = bar_geometry(geo)
             self.max_h = max(240, geo.height - bar_h - 16)
-            self.left = geo.x + geo.width - self.WIDTH - 16
+            self.left = geo.x + 16 if bar_x > geo.x else geo.x + geo.width - self.WIDTH - 16
             self.bottom = bar_y if bar_y > geo.y + geo.height // 2 else None
             self.placed_h = None
             self.set_size_request(self.WIDTH, -1)

@@ -100,6 +100,7 @@ struct Client {
 	int bw, oldbw;
 	unsigned int tags;
 	int isfixed, isfloating, isurgent, neverfocus, oldstate, isfullscreen;
+	int pinned;           /* tray icon at the left end of the bar, see systray.h */
 	Client *next;
 	Client *snext;
 	Monitor *mon;
@@ -152,6 +153,7 @@ typedef struct {
 
 typedef struct {
 	Window win;
+	Window pins;            /* the pinned icons, at the left end of the bar */
 	Client *icons;
 	Monitor *mon;           /* the bar it is on */
 	int stale;              /* an icon has moved: lay out again */
@@ -206,6 +208,7 @@ static void propertynotify(XEvent *e);
 static void quit(const Arg *arg);
 static Monitor *recttomon(int x, int y, int w, int h);
 static void resize(Client *c, int x, int y, int w, int h, int interact);
+static int barx(const Monitor *m);
 static void resizebarwin(Monitor *m);
 static void resizeclient(Client *c, int x, int y, int w, int h);
 static void resizemouse(const Arg *arg);
@@ -266,6 +269,7 @@ static int statusbar(int x, int render);
 static void addsystrayicon(Window w, long pin);
 static void cleanupsystray(void);
 static int getsystraywidth(void);
+static int getpinwidth(void);
 static void removesystrayicon(Client *i);
 static void resizerequest(XEvent *e);
 static void resizesystrayicon(Client *i, int w, int h);
@@ -490,7 +494,7 @@ buttonpress(XEvent *e)
 			arg.ui = 1 << i;
 		} else if (ev->x < x + TEXTW(selmon->ltsymbol))
 			click = ClkLtSymbol;
-		else if (ev->x >= selmon->ww - statusbar(0, 0) - getsystraywidth()) {
+		else if (ev->x >= selmon->ww - statusbar(0, 0) - getsystraywidth() - getpinwidth()) {
 			click = ClkStatusText;
 			findpanel(selmon, ev->x);
 		} else
@@ -777,7 +781,7 @@ drawbar(Monitor *m)
 
 	/* draw status first so it can be overdrawn by tags later */
 	if (m == selmon) { /* status and tray are only on the selected monitor */
-		stw = getsystraywidth();
+		stw = getsystraywidth() + getpinwidth(); /* the bar window is this much narrower */
 		tw = statusbar(0, 0);
 		statusbar(m->ww - tw - stw, 1);
 	}
@@ -1371,11 +1375,19 @@ resize(Client *c, int x, int y, int w, int h, int interact)
 		resizeclient(c, x, y, w, h);
 }
 
+/* Left end of m's bar window on the screen: the pinned tray icons are before it on the
+ * selected monitor. */
+int
+barx(const Monitor *m)
+{
+	return m->wx + (m == selmon ? getpinwidth() : 0);
+}
+
 void
 resizebarwin(Monitor *m)
 {
-	XMoveResizeWindow(dpy, m->barwin, m->wx, m->by,
-	                  m->ww - (m == selmon ? getsystraywidth() : 0), bh);
+	XMoveResizeWindow(dpy, m->barwin, barx(m), m->by,
+	                  m->ww - (m == selmon ? getsystraywidth() + getpinwidth() : 0), bh);
 }
 
 void

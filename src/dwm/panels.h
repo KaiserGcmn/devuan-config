@@ -471,7 +471,7 @@ findpanel(const Monitor *m, int x)
 		if (x >= drawn[i].x && x < drawn[i].x + drawn[i].w) {
 			memcpy(panelname, drawn[i].name, sizeof(panelname));
 			snprintf(panelmiddle, sizeof(panelmiddle), "%d",
-			         m->wx + drawn[i].x + drawn[i].w / 2);
+			         barx(m) + drawn[i].x + drawn[i].w / 2);
 		}
 }
 

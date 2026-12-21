@@ -2,11 +2,15 @@
  * the icons of other programs (system tray protocol and XEMBED). dwm.c includes
  * this file; its event handlers call the functions below.
  *
+ * Since 2026-12-21 an icon that docks with PIN_FIRST (quick-tray: the quick settings
+ * and notification buttons) goes into a second window, systray->pins, at the left
+ * end of the bar before the tags. All other icons stay in the tray on the right.
+ *
  * The tray is laid out only when an icon or the bar changes, never on a timer:
  * every layout wakes up all the programs that have an icon.
  *
  * An icon is a Client that is in systray->icons and in no client list. Its tags
- * field says whether it is shown.
+ * field says whether it is shown, its pinned field which of the two windows holds it.
  */
 
 #define SYSTEM_TRAY_REQUEST_DOCK  0
@@ -14,19 +18,34 @@
 #define XEMBED_MAPPED             (1 << 0)
 #define PIN_FIRST                 0x51534231  /* also in quick-settings */
 
-/* Width the tray takes from the bar. */
-int
-getsystraywidth(void)
+/* Width of the shown icons of one window with the spaces around them: pinned is 1 for
+ * the window at the left end. 0 when it has none. */
+static int
+iconswidth(int pinned)
 {
 	int w = 0;
 	Client *i;
 
-	if (!systray)
-		return 0;
-	for (i = systray->icons; i; i = i->next)
-		if (i->tags)
+	for (i = systray ? systray->icons : NULL; i; i = i->next)
+		if (i->tags && i->pinned == pinned)
 			w += i->w + systrayspacing;
-	return w ? w + systrayspacing : 1;
+	return w ? w + systrayspacing : 0;
+}
+
+/* Width the tray on the right takes from the bar; an empty tray is 1 pixel wide. */
+int
+getsystraywidth(void)
+{
+	int w = iconswidth(0);
+
+	return systray && !w ? 1 : w;
+}
+
+/* Width the pinned icons take from the left end of the bar: 0 without them. */
+int
+getpinwidth(void)
+{
+	return iconswidth(1);
 }
 
 Client *
@@ -38,13 +57,14 @@ wintosystrayicon(Window w)
 	return i;
 }
 
-/* Puts the tray at the end of the selected monitor's bar and the icons in a row. */
+/* Puts the tray at the right end of the selected monitor's bar, the pinned icons at
+ * its left end, and the icons of each window in a row. */
 void
 updatesystray(void)
 {
 	XWindowChanges wc;
 	Client *i;
-	int x = systrayspacing;
+	int x[2] = { systrayspacing, systrayspacing }; /* next place: tray, pinned icons */
 
 	if (!systray)
 		return;
@@ -54,22 +74,29 @@ updatesystray(void)
 		i->mon = selmon;
 		if (!i->tags)
 			continue;
-		i->x = x;
+		i->x = x[i->pinned];
 		XMoveResizeWindow(dpy, i->win, i->x, 0, i->w, i->h);
 		XMapWindow(dpy, i->win);
-		x += i->w + systrayspacing;
+		x[i->pinned] += i->w + systrayspacing;
 	}
-	wc.width = getsystraywidth();
 	wc.height = bh;
-	wc.x = selmon->wx + selmon->ww - wc.width;
 	wc.y = selmon->by;
 	wc.sibling = selmon->barwin;
 	wc.stack_mode = Above;
+	wc.width = getsystraywidth();
+	wc.x = selmon->wx + selmon->ww - wc.width;
 	XConfigureWindow(dpy, systray->win, CWX|CWY|CWWidth|CWHeight|CWSibling|CWStackMode, &wc);
+	if ((wc.width = getpinwidth())) {
+		wc.x = selmon->wx;
+		XConfigureWindow(dpy, systray->pins, CWX|CWY|CWWidth|CWHeight|CWSibling|CWStackMode, &wc);
+		XMapWindow(dpy, systray->pins);
+	} else
+		XUnmapWindow(dpy, systray->pins);
 	XSync(dpy, False);
 }
 
-/* The width of the tray may have changed: the bar's right end moves with it. */
+/* The width of the tray or of the pinned icons may have changed: the bar's ends move
+ * with them. */
 void
 systraychanged(void)
 {
@@ -101,8 +128,8 @@ removesystrayicon(Client *i)
 	free(i);
 }
 
-/* A program asks for a place in the tray. The window that pins itself goes first,
- * the others follow in the order they come. */
+/* A program asks for a place in the tray. The window that pins itself goes to the left
+ * end of the bar, the others into the tray on the right in the order they come. */
 void
 addsystrayicon(Window w, long pin)
 {
@@ -123,18 +150,19 @@ addsystrayicon(Window w, long pin)
 	i->mon = selmon;
 	i->isfloating = 1; /* applysizehints: use the size hints */
 	i->tags = 1;
-	for (ii = &systray->icons; *ii && pin != PIN_FIRST; ii = &(*ii)->next);
+	i->pinned = pin == PIN_FIRST;
+	for (ii = &systray->icons; *ii && !i->pinned; ii = &(*ii)->next);
 	i->next = *ii;
 	*ii = i;
 	updatesizehints(i);
 	resizesystrayicon(i, wa.width, wa.height);
 	/* if dwm ends, the X server gives the window back to the root window */
 	XAddToSaveSet(dpy, w);
-	XReparentWindow(dpy, w, systray->win, 0, 0);
+	XReparentWindow(dpy, w, i->pinned ? systray->pins : systray->win, 0, 0);
 	swa.background_pixel = scheme[SchemeNorm][ColBg].pixel;
 	XChangeWindowAttributes(dpy, w, CWBackPixel, &swa);
 	sendevent(w, xatom[Xembed], NoEventMask, CurrentTime, XEMBED_EMBEDDED_NOTIFY,
-	          0, systray->win, 0);
+	          0, i->pinned ? systray->pins : systray->win, 0);
 	systraychanged();
 	setclientstate(i, NormalState);
 }
@@ -207,13 +235,16 @@ setupsystray(void)
 		systray = NULL;
 		return;
 	}
+	systray->pins = XCreateWindow(dpy, root, selmon->wx, selmon->by, 1, bh,
+	                              0, DefaultDepth(dpy, screen), CopyFromParent,
+	                              DefaultVisual(dpy, screen), CWOverrideRedirect|CWBackPixel, &wa);
 	XMapWindow(dpy, systray->win);
 	updatesystray();
 	sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime,
 	          netatom[NetSystemTray], systray->win, 0, 0);
 }
 
-/* The tray window is not destroyed here: that would destroy the icon windows in it,
+/* The tray windows are not destroyed here: that would destroy the icon windows in them,
  * and their programs would end with X errors at every logout. The X server hands
  * them back when the connection closes (save-set) and then removes the tray. */
 void
@@ -222,6 +253,7 @@ cleanupsystray(void)
 	if (!systray)
 		return;
 	XUnmapWindow(dpy, systray->win);
+	XUnmapWindow(dpy, systray->pins);
 	while (systray->icons)
 		removesystrayicon(systray->icons);
 	free(systray);

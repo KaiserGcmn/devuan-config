@@ -28,7 +28,10 @@ Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libxrender-dev, libfon
 ## Things other programs rely on
 
 - The bar window has the class ("dwm", "dwm"); notif-center and quick-settings look for it.
-- A tray icon that docks with `0x51534231` in `data.l[3]` is placed first (quick-tray); all others are added on the right.
+- A tray icon that docks with `0x51534231` in `data.l[3]` is pinned (quick-tray); all others are added on the right of the tray.
+- Since 2026-12-21 that pinned icon sits at the left end of the bar, before the tags, in a window of its own;
+  the other icons stay in the tray on the right. The bar window then starts right of it (x > the monitor's x):
+  quick-settings and notif-center open their panels at the left end when they see that.
 - The status text is the root window's name, with `|` between panels (slstatus, see panels.h). `DND` comes from dwm-dnd.
 - When dwm ends it must not destroy the tray window, or the programs with an icon end with X errors.
 - /etc/dwm/autostart.sh runs once at start.

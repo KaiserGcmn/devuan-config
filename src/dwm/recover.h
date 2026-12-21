@@ -88,7 +88,7 @@ restoreviews(void)
 		if (m->showbar != !!v[i + 4]) {
 			m->showbar = !m->showbar;
 			updatebarpos(m);
-			XMoveResizeWindow(dpy, m->barwin, m->wx, m->by, m->ww, bh);
+			resizebarwin(m);
 		}
 	}
 	return 1;
