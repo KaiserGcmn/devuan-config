@@ -331,21 +331,48 @@ def line_time(line):
         return None
 
 
+def count_line(line, signatures, seen, now):
+    for s in signatures:
+        if s['match'].search(line):
+            ts = line_time(line) or now
+            entry = seen.setdefault(s['id'], {'times': [], 'example': ''})
+            entry['times'].append(ts)
+            entry['example'] = line[:400]
+
+
+def rescan(path, upto, signatures, seen, now):
+    """Count new or changed log messages over what the log still holds (path.1,
+    then path up to the offset just read), so that they do not keep the matches
+    of their old pattern or miss the last day."""
+    for name, end in ((path + '.1', None), (path, upto)):
+        try:
+            with open(name, 'rb') as f:
+                data = f.read() if end is None else f.read(end)
+        except OSError:
+            continue
+        for line in data[:data.rfind(b'\n') + 1].decode('utf-8', 'replace').splitlines():
+            ts = line_time(line)
+            if ts is not None and now - ts < WINDOW:   # an old line without a time is not news
+                count_line(line, signatures, seen, now)
+
+
 def scan_logs(config):
     """Each log message of checks.conf: how often it came in the last day."""
     state = read_json(LOG_STATE, {})
     positions, seen = state.get('positions', {}), state.get('seen', {})
+    patterns = state.get('patterns', {})
     now = time.time()
     for name, path in LOGS.items():
         wanted = [s for s in config.logs if s['file'] == name]
+        changed = [s for s in wanted if patterns.get(s['id']) != s['match'].pattern]
+        same = [s for s in wanted if s not in changed]
         lines, positions[path] = log_lines(path, positions.get(path))
         for line in lines:
-            for s in wanted:
-                if s['match'].search(line):
-                    ts = line_time(line) or now
-                    entry = seen.setdefault(s['id'], {'times': [], 'example': ''})
-                    entry['times'].append(ts)
-                    entry['example'] = line[:400]
+            count_line(line, same, seen, now)
+        for s in changed:
+            seen.pop(s['id'], None)
+        if changed and positions[path]:
+            rescan(path, positions[path]['offset'], changed, seen, now)
     result = {}
     for sid in list(seen):
         if sid not in {s['id'] for s in config.logs}:
@@ -356,7 +383,8 @@ def scan_logs(config):
         if times:
             result[sid] = {'count': len(times), 'last': max(times), 'example': seen[sid]['example'],
                            'times': times}
-    write_json(LOG_STATE, {'positions': positions, 'seen': seen}, 0o600)
+    write_json(LOG_STATE, {'positions': positions, 'seen': seen,
+                           'patterns': {s['id']: s['match'].pattern for s in config.logs}}, 0o600)
     return result
 
 
@@ -471,10 +499,11 @@ def check_kernel():
                             f'kernel.org no longer fixes {series}; you run {newest}. Latest stable: {latest}.',
                             fix, 'update')]
         if vtuple(ver) > have:
+            # A new release is news, not a fault: a note (no badge, one quiet pop-up).
             date = rel.get('released', {}).get('isodate', '')
             return [problem(f'kernel:{ver}', f'Kernel {ver} is out',
-                            f'You run {newest}, which gets no automatic security updates. '
-                            f'{ver} was released on {date}.', fix, 'update')]
+                            f'You run {newest}; {ver} was released on {date}. The self-built kernel '
+                            'gets no automatic updates: rebuild it when it suits you.', fix, 'note')]
         return []
     return [problem(f'kernel-gone:{series}', f'Kernel {series} is no longer maintained',
                     f'kernel.org lists no {series} release any more; you run {newest}. Latest stable: {latest}.',
@@ -765,7 +794,8 @@ def collect(verbose=None, reuse=False):
             found = [problem(f'builtin:{name}', f'The {name} check failed', repr(e),
                              'Report it; see system-check in /usr/local/bin')]
         if verbose is not None:
-            verbose.append(('FAIL' if found else 'ok', name, ', '.join(p['title'] for p in found)))
+            mark = 'ok' if not found else 'note' if all(p['kind'] == 'note' for p in found) else 'FAIL'
+            verbose.append((mark, name, ', '.join(p['title'] for p in found)))
         problems += found
     return problems, total, rootdata.get('time') if readable else None
 
@@ -780,13 +810,16 @@ def publish(problems, total, root_time, notify=True):
 
 
 def publish_locked(problems, total, root_time, notify):
-    old = {p['id']: p.get('since') for p in read_json(STATE, {}).get('problems', [])}
+    notes = [p for p in problems if p['kind'] == 'note']      # news, not faults: no badge
+    problems = [p for p in problems if p['kind'] != 'note']
+    state = read_json(STATE, {})
+    old = {p['id']: p.get('since') for key in ('problems', 'notes') for p in state.get(key, [])}
     now = time.time()
-    for p in problems:
+    for p in problems + notes:
         p['since'] = old.get(p['id']) or now
     os.makedirs(STATE_DIR, exist_ok=True)
     write_json(STATE, {'version': 1, 'checked': now, 'root_checked': root_time,
-                       'checks': total, 'problems': problems})
+                       'checks': total, 'problems': problems, 'notes': notes})
     if problems:
         text = '1 PROBLEM' if len(problems) == 1 else f'{len(problems)} PROBLEMS'
         try:
@@ -802,7 +835,7 @@ def publish_locked(problems, total, root_time, notify):
         os.remove(BADGE)
     sent = read_json(NOTIFIED, {})
     keep = {}
-    for p in problems:
+    for p in problems + notes:
         last = sent.get(p['id'])
         due = last is None or (p['kind'] == 'disk' and now - last >= REMIND_DISK)
         if due and notify:
@@ -816,9 +849,11 @@ def publish_locked(problems, total, root_time, notify):
 
 def send(p):
     app, urgency, icon = (('disk-warning', 'critical', 'drive-harddisk') if p['kind'] == 'disk'
+                          else ('system-check', 'low', 'dialog-information') if p['kind'] == 'note'
                           else ('system-check', 'normal', 'dialog-warning'))
     first = p['detail'].split('\n\n')[0].split('\n')[0]
-    body = html.escape(first[:300], quote=False) + '\nDetails and the fix: the badge in the bar, or system-check'
+    more = 'Details: system-check' if p['kind'] == 'note' else 'Details and the fix: the badge in the bar, or system-check'
+    body = html.escape(first[:300], quote=False) + '\n' + more
     try:
         subprocess.run(['notify-send', '-a', app, '-u', urgency, '-i', icon, p['title'], body],
                        check=True, timeout=10)
@@ -852,8 +887,10 @@ def print_report(problems, total, root_time, verbose):
         for mark, cid, title in verbose:
             print(f'{mark:4}  {cid:24}  {title}'.rstrip())
         print()
-    for p in problems:
-        print(f'PROBLEM  {p["title"]}  [{p["id"]}]')
+    notes = [p for p in problems if p['kind'] == 'note']
+    problems = [p for p in problems if p['kind'] != 'note']
+    for p in problems + notes:
+        print(f'{"NOTE" if p["kind"] == "note" else "PROBLEM":7}  {p["title"]}  [{p["id"]}]')
         for line in p['detail'].splitlines():
             print(f'  {line}')
         if p['fix']:
@@ -862,10 +899,11 @@ def print_report(problems, total, root_time, verbose):
                 print(f'    {line}')
         print()
     root = f'root part {clock(root_time)}' if root_time else 'root part not readable or not run yet'
+    extra = '' if not notes else ' 1 note above.' if len(notes) == 1 else f' {len(notes)} notes above.'
     if problems:
-        print(f'{len(problems)} of {total} checks found a problem ({root}).')
+        print(f'{len(problems)} of {total} checks found a problem ({root}).{extra}')
     else:
-        print(f'All {total} checks pass ({root}).')
+        print(f'All {total} checks pass ({root}).{extra}')
 
 
 def list_checks():
@@ -938,7 +976,7 @@ def main(argv):
         problems, total, root_time = collect(verbose)
         publish(problems, total, root_time, notify=False)
         print_report(problems, total, root_time, verbose)
-        return 1 if problems else 0
+        return 1 if any(p['kind'] != 'note' for p in problems) else 0
     if mode == 'list':
         list_checks()
         return 0

@@ -169,11 +169,13 @@ def typed_seconds(text):
 
 
 def read_check():
-    """The results of system-check as {'checked', 'checks', 'problems'}, or None while there are none."""
+    """The results of system-check as {'checked', 'checks', 'problems', 'notes'}, or None while there are
+    none. Notes are news such as a new kernel release, not faults."""
     try:
         with open(CHECK_STATE) as f:
             data = json.load(f)
         problems = [p for p in data['problems'] if isinstance(p, dict)]
+        notes = [p for p in data.get('notes', []) if isinstance(p, dict)]
         checked, checks = data.get('checked'), data.get('checks')
     except FileNotFoundError:
         return None
@@ -181,7 +183,7 @@ def read_check():
         print('bar-panel: %s: %r' % (CHECK_STATE, e), file=sys.stderr)
         return None
     number = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    return {'checked': number(checked), 'checks': number(checks), 'problems': problems}
+    return {'checked': number(checked), 'checks': number(checks), 'problems': problems, 'notes': notes}
 
 
 def when_text(seconds, short=False):
@@ -225,6 +227,7 @@ button.bp-tab.on { background-color: #1c2128; }
 button.qs-btn.bp-big { padding: 5px 12px; }
 button.qs-btn.bp-small { padding: 2px 10px; }
 .qs box.bp-mark { background-color: #ff4050; border-radius: 3px; min-width: 6px; min-height: 6px; }
+.qs box.bp-mark.note { background-color: #8a959d; }
 .qs box.bp-fix { background-color: #13161c; border: 1px solid #2b3238; border-radius: 6px; padding: 6px 8px; }
 .qs label.bp-fix { font-size: 9pt; color: #c0c6cb; }
 .qs label.bp-raw { font-feature-settings: "calt=0, liga=0"; }
@@ -799,7 +802,7 @@ def make_windows(qs):
             title = str(p.get('title') or p.get('id') or 'Problem')
             box = qs.margins(Gtk.Box(orientation=vertical, spacing=6), 12, 18, 12, 18)
             top = Gtk.Box(spacing=9)
-            mark = qs.styled(Gtk.Box(), 'bp-mark')
+            mark = qs.styled(Gtk.Box(), 'bp-mark', *(['note'] if p.get('kind') == 'note' else []))
             mark.set_valign(Gtk.Align.START)    # by the first line of a title that wraps
             mark.set_margin_top(7)
             top.pack_start(mark, False, False, 0)
@@ -842,10 +845,11 @@ def make_windows(qs):
                 self.note('No results yet.')
             else:
                 self.head('System check', 'checked ' + when_text(state['checked'], True) if state['checked'] else '')
-                for i, p in enumerate(state['problems']):
-                    self.body.pack_start(self.problem(p, i + 1 < len(state['problems'])), False, False, 0)
+                shown = state['problems'] + state['notes']
                 if not state['problems']:
                     self.note('All %d checks pass.' % state['checks'] if state['checks'] else 'All checks pass.')
+                for i, p in enumerate(shown):
+                    self.body.pack_start(self.problem(p, i + 1 < len(shown)), False, False, 0)
             if self.error:
                 self.note(self.error, '#e5646e', 'small')
             self.page.show_all()
