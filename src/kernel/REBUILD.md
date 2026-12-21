@@ -1,9 +1,9 @@
 # Rebuilding the custom kernel for a new 7.3.y release
 
 The self-built kernel (`7.3.N-custom`) gets no apt security updates.
-system-check shows a notification when kernel.org has a newer 7.3.y, or when
-7.3 reaches end of life. These steps built 7.3.8 (2026-12-14) and 7.3.9
-(2026-12-16). Run them while booted into the current custom kernel, so
+A newer 7.3.y on kernel.org is a note in system-check (one quiet pop-up, no
+badge); 7.3 reaching end of life is a problem. These steps built 7.3.8 (2026-12-14), 7.3.9
+(2026-12-16) and 7.3.10 (2026-12-21, 19 min). Run them while booted into the current custom kernel, so
 `$(uname -r)` names it.
 
 This folder keeps only REBUILD.md, `dkms-mok.pem` (the kernel config points
