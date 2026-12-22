@@ -361,6 +361,7 @@ int main(void) {
   visual = pa.visual;
   Window unused;
   XTranslateCoordinates(d, parent, root, 0, 0, &ox, &oy, &unused);
+  appearance_load(LOCK_COLORS);
   LockAccount(name, sizeof name, initial, sizeof initial);
   power_atom = XInternAtom(d, "_SKYNET_POWER_UI", False);
   shown_atom = XInternAtom(d, "_SKYNET_POWER_UI_SHOWN", False);

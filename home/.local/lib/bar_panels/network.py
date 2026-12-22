@@ -1,0 +1,255 @@
+"""Wi-Fi and wired connections: NetworkManager through libnm."""
+import os
+import sys
+
+import gi
+gi.require_version('NM', '1.0')
+from gi.repository import GLib, NM  # noqa: E402
+
+from .common import STATE  # noqa: E402
+
+AP_FLAGS = getattr(NM, '80211ApFlags')
+AP_SEC = getattr(NM, '80211ApSecurityFlags')
+AIRPLANE = os.path.join(STATE, 'airplane')    # radio states to restore, while airplane mode is on
+
+
+def signal_icon(strength):
+    level = ('excellent' if strength >= 80 else 'good' if strength >= 55 else 'ok' if strength >= 30
+             else 'weak' if strength >= 5 else 'none')
+    return 'network-wireless-signal-%s-symbolic' % level
+
+
+class Network:
+    """NetworkManager through libnm. on_change runs after each change, debounced."""
+
+    def __init__(self, on_change):
+        self.on_change = on_change
+        self.queued = False
+        self.watched = set()
+        try:
+            self.client = NM.Client.new(None)
+        except GLib.Error as e:
+            print('quick-settings: NetworkManager: %s' % e.message, file=sys.stderr)
+            self.client = None
+            return
+        for sig in ('notify::primary-connection', 'notify::wireless-enabled', 'notify::activating-connection',
+                    'notify::state', 'device-added', 'device-removed', 'active-connection-added',
+                    'active-connection-removed', 'connection-added', 'connection-removed'):
+            self.client.connect(sig, self.queue)
+        self.watch()
+
+    def watch(self):
+        for dev in self.wifi_devices():
+            # NM.Device.get_path() is the udev ID_PATH (often None); the D-Bus path is unique.
+            if NM.Object.get_path(dev) not in self.watched:
+                self.watched.add(NM.Object.get_path(dev))
+                for sig in ('access-point-added', 'access-point-removed', 'notify::active-access-point',
+                            'state-changed'):
+                    dev.connect(sig, self.queue)
+
+    def queue(self, *_):
+        if not self.queued:
+            self.queued = True
+            GLib.timeout_add(150, self.changed)
+
+    def changed(self):
+        self.queued = False
+        self.watch()
+        self.on_change()
+        return False
+
+    def wifi_devices(self):
+        if self.client is None:
+            return []
+        return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.WIFI]
+
+    def wifi_enabled(self):
+        return self.client is not None and self.client.wireless_get_enabled()
+
+    def set_wifi(self, on):
+        if self.client is not None:
+            self.client.dbus_set_property(NM.DBUS_PATH, NM.DBUS_INTERFACE, 'WirelessEnabled',
+                                          GLib.Variant('b', on), -1, None, None)
+
+    def summary(self):
+        """(kind, name, strength) of the connection in use: kind is wifi, wired, other,
+        connecting or none."""
+        if self.client is None:
+            return 'none', '', 0
+        ac = self.client.get_primary_connection()
+        if ac is None or ac.get_connection_type() not in ('802-11-wireless', '802-3-ethernet'):
+            ac = next((a for a in self.client.get_active_connections()
+                       if a.get_connection_type() in ('802-11-wireless', '802-3-ethernet')
+                       and a.get_state() == NM.ActiveConnectionState.ACTIVATED), ac)
+        if ac is None:
+            act = self.client.get_activating_connection()
+            return ('connecting', act.get_id(), 0) if act is not None else ('none', '', 0)
+        if ac.get_connection_type() == '802-11-wireless':
+            for dev in ac.get_devices() or []:
+                ap = dev.get_active_access_point() if isinstance(dev, NM.DeviceWifi) else None
+                if ap is not None:      # the name of the network; a profile can be called 'name 1'
+                    ssid = ap.get_ssid()
+                    name = NM.utils_ssid_to_utf8(ssid.get_data()) if ssid else ac.get_id()
+                    return 'wifi', name, ap.get_strength()
+            return 'wifi', ac.get_id(), 0
+        if ac.get_connection_type() == '802-3-ethernet':
+            return 'wired', ac.get_id(), 100
+        return 'other', ac.get_id(), 100
+
+    def device(self, iface):
+        return next((d for d in self.wifi_devices() if d.get_iface() == iface), None) if iface else None
+
+    def default_device(self):
+        """The adapter the Wi-Fi page shows first: the one carrying the main connection,
+        else a connected one, else one that can be used."""
+        devs = self.wifi_devices()
+        ac = self.client.get_primary_connection() if self.client is not None else None
+        main = {NM.Object.get_path(d) for d in (ac.get_devices() or [])} if ac is not None else set()
+        for test in (lambda d: NM.Object.get_path(d) in main,
+                     lambda d: d.get_state() == NM.DeviceState.ACTIVATED,
+                     lambda d: d.get_state() > NM.DeviceState.UNAVAILABLE):
+            for d in devs:
+                if test(d):
+                    return d
+        return devs[0] if devs else None
+
+    @staticmethod
+    def adapter_name(dev):
+        """Maker and how the adapter is attached, e.g. 'TP-Link, USB' or 'Intel, built-in'."""
+        maker = (dev.get_vendor() or '').replace(' Corporation', '').replace(' Inc.', '').strip()
+        maker = maker or dev.get_description() or dev.get_iface()
+        return '%s, %s' % (maker, 'USB' if '/usb' in (dev.get_udi() or '') else 'built-in')
+
+    def profiles(self, ssid):
+        out = []
+        for con in self.client.get_connections() if self.client else []:
+            s = con.get_setting_wireless()
+            if s is not None and s.get_ssid() is not None \
+                    and NM.utils_ssid_to_utf8(s.get_ssid().get_data()) == ssid:
+                out.append(con)
+        return out
+
+    @staticmethod
+    def usable(dev, con):
+        try:
+            return dev.connection_compatible(con)
+        except GLib.Error:          # bound to the other adapter, for one
+            return False
+
+    def saved(self, ssid, dev):
+        """The saved profile of ssid that dev can use. Each saved profile here is bound to
+        one adapter (connection.interface-name)."""
+        return next((c for c in self.profiles(ssid) if self.usable(dev, c)), None)
+
+    def networks(self, only=None):
+        """Networks that the adapter only (or every adapter) sees, best first."""
+        nets = {}
+        for dev in [only] if only is not None else self.wifi_devices():
+            active = dev.get_active_access_point()
+            ac = dev.get_active_connection()
+            for ap in dev.get_access_points():
+                raw = ap.get_ssid()
+                ssid = NM.utils_ssid_to_utf8(raw.get_data()) if raw is not None else ''
+                if not ssid:
+                    continue
+                wpa, rsn = ap.get_wpa_flags(), ap.get_rsn_flags()
+                n = nets.setdefault(ssid, {'ssid': ssid, 'strength': -1, 'state': None, 'dev': dev, 'ap': ap,
+                                           'secure': False, 'eap': False, 'sae': False, 'wep': False})
+                if (wpa | rsn) & AP_SEC.KEY_MGMT_802_1X:
+                    n['eap'] = True
+                if rsn & AP_SEC.KEY_MGMT_SAE and not rsn & AP_SEC.KEY_MGMT_PSK:
+                    n['sae'] = True
+                if ap.get_flags() & AP_FLAGS.PRIVACY and not wpa and not rsn:
+                    n['wep'] = True
+                n['secure'] = n['secure'] or bool(wpa or rsn or ap.get_flags() & AP_FLAGS.PRIVACY)
+                here = active is not None and active.get_path() == ap.get_path()
+                if here and ac is not None:
+                    n['state'] = ('connected' if ac.get_state() == NM.ActiveConnectionState.ACTIVATED
+                                  else 'connecting')
+                if here or (n['state'] is None and ap.get_strength() > n['strength']):
+                    n['strength'], n['dev'], n['ap'] = ap.get_strength(), dev, ap
+            if ac is not None and ac.get_state() == NM.ActiveConnectionState.ACTIVATING \
+                    and ac.get_id() in nets and nets[ac.get_id()]['state'] is None:
+                nets[ac.get_id()]['state'] = 'connecting'
+        for n in nets.values():
+            n['saved'] = self.saved(n['ssid'], n['dev']) is not None
+            n['known'] = n['saved'] or bool(self.profiles(n['ssid']))    # also saved for the other adapter
+        return sorted(nets.values(), key=lambda n: (n['state'] is None, -n['strength'], n['ssid'].lower()))
+
+    def scan(self):
+        for dev in self.wifi_devices():
+            dev.request_scan_async(None, self._scanned)
+
+    @staticmethod
+    def _scanned(dev, res):
+        try:
+            dev.request_scan_finish(res)
+        except GLib.Error:
+            pass   # scanning too often, or the radio is off: the list stays as it is
+
+    def connect(self, n, password, done):
+        """Connects n['dev'] to n. done(None), done(message), or done('password') when a
+        password is needed."""
+        c, dev = self.client, n['dev']
+
+        def activated(client, res):
+            try:
+                client.activate_connection_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+
+        def added(client, res):
+            try:
+                client.add_and_activate_connection_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+
+        def add(psk):
+            # A new profile, bound to this adapter like the other saved profiles here.
+            partial = NM.SimpleConnection.new()
+            s_con = NM.SettingConnection.new()
+            s_con.set_property(NM.SETTING_CONNECTION_INTERFACE_NAME, dev.get_iface())
+            partial.add_setting(s_con)
+            if psk:
+                sec = NM.SettingWirelessSecurity.new()
+                sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, 'sae' if n['sae'] else 'wpa-psk')
+                sec.set_property(NM.SETTING_WIRELESS_SECURITY_PSK, psk)
+                partial.add_setting(sec)
+            c.add_and_activate_connection_async(partial, dev, n['ap'].get_path(), None, added)
+
+        def got_secrets(con, res):
+            try:
+                psk = con.get_secrets_finish(res).unpack().get('802-11-wireless-security', {}).get('psk')
+            except GLib.Error:
+                psk = None
+            if psk:
+                add(psk)
+            else:
+                done('password')
+
+        saved = self.saved(n['ssid'], dev)
+        if saved is not None and not password:
+            c.activate_connection_async(saved, dev, None, None, activated)
+        elif password or not n['secure']:
+            add(password)
+        elif self.profiles(n['ssid']):
+            # Saved for the other adapter only: its password makes a profile for this one.
+            self.profiles(n['ssid'])[0].get_secrets_async('802-11-wireless-security', None, got_secrets)
+        else:
+            done('password')
+
+    def disconnect(self, n, done):
+        ac = n['dev'].get_active_connection()
+        if ac is None:
+            done(None)
+            return
+
+        def finished(client, res):
+            try:
+                client.deactivate_connection_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+        self.client.deactivate_connection_async(ac, None, finished)

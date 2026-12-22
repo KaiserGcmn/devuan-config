@@ -7,7 +7,4 @@ LANG=en_US.UTF-8
 LC_ALL=en_US.UTF-8
 LANGUAGE=en_US:en
 export LANG LC_ALL LANGUAGE
-if [ -x /usr/local/libexec/tuigreet-battery ]; then
-    exec /usr/local/libexec/tuigreet-battery "$@"
-fi
 exec /usr/bin/tuigreet "$@"

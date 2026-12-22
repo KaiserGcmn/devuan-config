@@ -1,0 +1,34 @@
+--- a/src/main.c
++++ b/src/main.c
+@@ -333,12 +333,13 @@
+         const char *startup_id;
+         const char *app_id;
+         char       *client_id;
++        g_autofree gchar *owner = NULL;
+ 
+         startup_id = g_getenv ("DESKTOP_AUTOSTART_ID");
+         app_id = "polkit-mate-authentication-agent-1.desktop";
+ 
+         sm_proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION,
+-                                                  G_DBUS_PROXY_FLAGS_NONE,
++                                                  G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+                                                   NULL, /* GDBusInterfaceInfo */
+                                                   SM_DBUS_NAME,
+                                                   SM_DBUS_PATH,
+@@ -351,6 +352,16 @@
+                 return FALSE;
+         }
+ 
++        /* Without a session manager, as under dwm, there is nothing to register with. */
++        owner = g_dbus_proxy_get_name_owner (sm_proxy);
++        if (owner == NULL) {
++                g_clear_object (&sm_proxy);
++                return FALSE;
++        }
++
++        if (startup_id == NULL)
++                startup_id = "";
++
+         res = g_dbus_proxy_call_sync (sm_proxy,
+                                       "RegisterClient",
+                                       g_variant_new ("(ss)",

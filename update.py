@@ -22,7 +22,7 @@ import sys
 REPO = os.path.dirname(os.path.realpath(__file__))
 HOME = os.path.expanduser('~')
 USER = pwd.getpwuid(os.getuid())
-COPIED = ('home', 'system', 'src', 'prebuilt')
+COPIED = ('home', 'system', 'src')
 
 
 def read_list():
@@ -112,8 +112,23 @@ def edit(place, change):
         f.write(new)
 
 
+def original_look():
+    """Undo what the appearance command wrote into these two files: my colours are not the default."""
+    for place, pattern, original in (
+            ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=")AMOLED-Black-\w+(?=")', 'AMOLED-Black'),
+            ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=^Gtk/EnableAnimations )\d', '1'),
+            ('home/.config/flameshot/flameshot.ini', r'(?<=^uiColor=).*', '#3760a3'),
+            ('home/.config/flameshot/flameshot.ini', r'(?<=^contrastUiColor=).*', '#6baaee')):
+        path = os.path.join(REPO, place)
+        with open(path) as f:
+            text = f.read()
+        with open(path, 'w') as f:
+            f.write(re.sub(pattern, original, text, flags=re.M))
+
+
 def clean():
     """Take out what is personal or belongs only to this computer."""
+    original_look()
     for kind, rest in private_rules():
         if kind == 'edit':
             place, pattern = rest.split(' ', 1)
@@ -198,7 +213,7 @@ def check_parts():
     named, good = parts(), True
     for path, _ in text_files():
         place = os.path.relpath(path, REPO)
-        if place.split('/')[0] in ('home', 'system', 'system-root', 'prebuilt') and not any(
+        if place.split('/')[0] in ('home', 'system', 'system-root') and not any(
                 place == name or place.startswith(name + '/') for name in named):
             print(f'not in parts.txt: {place}')
             good = False

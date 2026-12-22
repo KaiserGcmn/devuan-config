@@ -1,6 +1,6 @@
 /* See LICENSE file for copyright and license details. */
-/* Default settings; can be overriden by command line. dwm passes the font and the colours
- * of dmenucmd in its config.h. */
+/* Default settings; can be overriden by command line. dwm passes the font of dmenucmd in
+ * its config.h. Colours and corners can be replaced at run time (appearance_colors.h). */
 
 /* sizes in pixels; the panels on the bar use the same corners and paddings */
 static const int width      = 600;
@@ -8,8 +8,8 @@ static const int inputh     = 48;    /* the line where you type */
 static const int rowh       = 32;
 static const int listpad    = 8;     /* around the list */
 static const int textpad    = 12;    /* before and after the text of a row */
-static const int radius     = 10;    /* corners of the window */
-static const int rowradius  = 8;     /* corners of the selected row */
+static int radius           = 10;    /* corners of the window */
+static int rowradius        = 8;     /* corners of the selected row */
 
 /* -fn option overrides fonts[0]; default X11 font or font set */
 static const char *fonts[] = { "Maple Mono:style=Medium:size=13" };

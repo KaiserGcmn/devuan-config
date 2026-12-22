@@ -41,11 +41,12 @@
 #ifdef XINERAMA
 #include <X11/extensions/Xinerama.h>
 #endif /* XINERAMA */
-#include <X11/extensions/Xrender.h>
 #include <X11/Xft/Xft.h>
+#include <cairo/cairo-xlib.h>
 
 #include "drw.h"
 #include "util.h"
+#include "appearance_colors.h"
 
 /* macros */
 #define BUTTONMASK              (ButtonPressMask|ButtonReleaseMask)
@@ -205,10 +206,12 @@ static void movemouse(const Arg *arg);
 static Client *nexttiled(Client *c);
 static void pop(Client *c);
 static void propertynotify(XEvent *e);
+static void publishbarcolor(void);
 static void quit(const Arg *arg);
 static Monitor *recttomon(int x, int y, int w, int h);
 static void resize(Client *c, int x, int y, int w, int h, int interact);
 static int barx(const Monitor *m);
+static void reloadcolors(void);
 static void resizebarwin(Monitor *m);
 static void resizeclient(Client *c, int x, int y, int w, int h);
 static void resizemouse(const Arg *arg);
@@ -262,6 +265,8 @@ static void zoom(const Arg *arg);
 /* function declarations: panels.h */
 static void loadrampfree(void);
 static void loadrampinit(void);
+static void schemesfree(void);
+static void schemesinit(void);
 static void findpanel(const Monitor *m, int x);
 static int statusbar(int x, int render);
 
@@ -311,6 +316,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 };
 static Atom wmatom[WMLast], netatom[NetLast], xatom[XLast];
 static Atom recoveratom;
+static Atom appearanceatom, barcoloratom; /* colours changed; the bar's background */
 static int running = 1;
 static Cur *cursor[CurLast];
 static Clr **scheme;
@@ -541,9 +547,7 @@ cleanup(void)
 	cleanupsystray();
 	for (i = 0; i < CurLast; i++)
 		drw_cur_free(drw, cursor[i]);
-	for (i = 0; i < LENGTH(colors); i++)
-		drw_scm_free(drw, scheme[i], 3);
-	loadrampfree();
+	schemesfree();
 	free(scheme);
 	XDestroyWindow(dpy, wmcheckwin);
 	drw_free(drw);
@@ -551,6 +555,7 @@ cleanup(void)
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
 	XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 	XDeleteProperty(dpy, root, recoveratom);
+	XDeleteProperty(dpy, root, barcoloratom);
 }
 
 void
@@ -1316,6 +1321,8 @@ propertynotify(XEvent *e)
 		updatestatus();
 	else if (ev->state == PropertyDelete)
 		return; /* ignore */
+	else if (ev->window == root && ev->atom == appearanceatom)
+		reloadcolors();
 	else if ((c = wintoclient(ev->window))) {
 		switch(ev->atom) {
 		default: break;
@@ -1340,6 +1347,18 @@ propertynotify(XEvent *e)
 		if (ev->atom == netatom[NetWMWindowType])
 			updatewindowtype(c);
 	}
+}
+
+/* _DWM_BAR_COLOR on the root window: the bar's background, for other programs. */
+void
+publishbarcolor(void)
+{
+	const XRenderColor *bg = &scheme[SchemeNorm][ColBg].color;
+	char hex[8];
+
+	snprintf(hex, sizeof(hex), "#%02x%02x%02x", bg->red >> 8, bg->green >> 8, bg->blue >> 8);
+	XChangeProperty(dpy, root, barcoloratom, XA_STRING, 8, PropModeReplace,
+	                (unsigned char *)hex, 7);
 }
 
 void
@@ -1375,6 +1394,27 @@ int
 barx(const Monitor *m)
 {
 	return m->wx + (m == selmon ? getpinwidth() : 0);
+}
+
+/* The colour table has changed (_APPEARANCE_CHANGED): make all colours anew. */
+void
+reloadcolors(void)
+{
+	Monitor *m;
+	Client *c;
+
+	appearance_load_user("bar");
+	schemesfree();
+	schemesinit();
+	for (m = mons; m; m = m->next) {
+		for (c = m->clients; c; c = c->next)
+			XSetWindowBorder(dpy, c->win,
+			                 scheme[c == selmon->sel ? SchemeSel : SchemeNorm][ColBorder].pixel);
+		XSetWindowBackground(dpy, m->barwin, scheme[SchemeNorm][ColBg].pixel);
+	}
+	systraycolors();
+	publishbarcolor();
+	drawbars();
 }
 
 void
@@ -1488,7 +1528,8 @@ run(void)
 	/* main event loop */
 	XSync(dpy, False);
 	while (running && !XNextEvent(dpy, &ev))
-		if (handler[ev.type])
+		/* extensions number their events above ours, such as MIT-SHM, which cairo uses */
+		if (ev.type < LASTEvent && handler[ev.type])
 			handler[ev.type](&ev); /* call handler */
 }
 
@@ -1658,10 +1699,34 @@ setmfact(const Arg *arg)
 	arrange(selmon);
 }
 
+/* The colours of config.h, or what the colour table has for them. */
+void
+schemesinit(void)
+{
+	const char *names[3];
+	size_t i, k;
+
+	for (i = 0; i < LENGTH(colors); i++) {
+		for (k = 0; k < 3; k++)
+			names[k] = appearance_str(colors[i][k]);
+		scheme[i] = drw_scm_create(drw, names, 3);
+	}
+	loadrampinit();
+}
+
+void
+schemesfree(void)
+{
+	size_t i;
+
+	for (i = 0; i < LENGTH(colors); i++)
+		drw_scm_free(drw, scheme[i], 3);
+	loadrampfree();
+}
+
 void
 setup(void)
 {
-	int i;
 	const char *dir;
 	XSetWindowAttributes wa;
 	Atom utf8string;
@@ -1709,15 +1774,17 @@ setup(void)
 	xatom[Manager] = XInternAtom(dpy, "MANAGER", False);
 	xatom[Xembed] = XInternAtom(dpy, "_XEMBED", False);
 	xatom[XembedInfo] = XInternAtom(dpy, "_XEMBED_INFO", False);
+	appearanceatom = XInternAtom(dpy, "_APPEARANCE_CHANGED", False);
+	barcoloratom = XInternAtom(dpy, "_DWM_BAR_COLOR", False);
 	/* init cursors */
 	cursor[CurNormal] = drw_cur_create(drw, XC_left_ptr);
 	cursor[CurResize] = drw_cur_create(drw, XC_sizing);
 	cursor[CurMove] = drw_cur_create(drw, XC_fleur);
 	/* init appearance */
 	scheme = ecalloc(LENGTH(colors), sizeof(Clr *));
-	for (i = 0; i < LENGTH(colors); i++)
-		scheme[i] = drw_scm_create(drw, colors[i], 3);
-	loadrampinit();
+	appearance_load_user("bar");
+	schemesinit();
+	publishbarcolor();
 	/* init bars */
 	updatebars();
 	setupsystray();

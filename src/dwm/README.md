@@ -6,7 +6,8 @@ status panels. Before that day the installed binary had no source and was change
 | File | What is in it |
 |---|---|
 | config.h | colours, fonts, sizes, tags, layouts, keys and mouse buttons. Most changes need only this file |
-| panels.h | CPU, RAM, battery, date and time panels: drawing, icons, colour by load |
+| appearance_colors.h | reads the colour table; the same file is in ../dmenu and ../lock-plain |
+| panels.h | CPU, RAM, battery, date and time panels: drawing, symbols (cairo), colour by load |
 | systray.h | system tray: place, order, showing and hiding of icons |
 | recover.h | keeps tags, order, floating places and views on the X server (_DWM_RECOVER), so a dwm started after a crash restores them |
 | dwm.c | the window manager. Differs from upstream in drawbar, the calls to the two files above, `autostart`, and a few fixes from upstream's git |
@@ -14,7 +15,16 @@ status panels. Before that day the installed binary had no source and was change
 | build.sh | `./build.sh` builds, `./build.sh install` also installs (next login) and keeps the old binary as `previous` |
 | compare.py | runs two builds in hidden displays and compares the screens pixel by pixel |
 
-Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libxrender-dev, libfontconfig-dev (all installed).
+Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libfontconfig-dev, libcairo2-dev (all installed).
+
+Colours in config.h are the defaults. `~/.config/appearance/bar` (or below `$XDG_CONFIG_HOME`), written by
+`appearance`, replaces them: lines of `#compiled #new`. A change of the root property `_APPEARANCE_CHANGED`
+loads it again; `_DWM_BAR_COLOR` on the root window says which background the bar has.
+
+The symbols are one family: 16 pixels high, lines of 1.5 whose outer edge is on the pixel grid, centred on
+the digits. The power symbol and the bell of quick-tray (`~/.local/bin/quick-settings`) follow the same rules.
+The battery shows its level itself; a bolt (charging) or a plug (on mains) stands beside it. Gauges have round
+ends, or straight ones when Appearance is set to square corners.
 
 ## Changing something
 
@@ -33,6 +43,7 @@ Needs gcc, make, libx11-dev, libxft-dev, libxinerama-dev, libxrender-dev, libfon
   the other icons stay in the tray on the right. The bar window then starts right of it (x > the monitor's x):
   quick-settings and notif-center open their panels at the left end when they see that.
 - The status text is the root window's name, with `|` between panels (slstatus, see panels.h). `DND` comes from dwm-dnd.
+- cairo uses MIT-SHM, whose events have numbers above LASTEvent: run() must check the number before it looks up a handler.
 - When dwm ends it must not destroy the tray window, or the programs with an icon end with X errors.
 - /etc/dwm/autostart.sh runs once at start.
 - A left click on a status panel runs `bar-panel NAME X` (`panelcmd` in config.h): the first word of the panel's

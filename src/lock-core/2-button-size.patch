@@ -1,0 +1,36 @@
+Smaller buttons: 120x32 with a 4 px gap, 24 px from the bottom, as on the login
+screen. Until 2026-12-22 this was a byte patch, lock-plain/patch_power_buttons.py.
+
+--- a/power_button.h
++++ b/power_button.h
+@@ -22,8 +22,8 @@
+ static Atom power_ui_atom = None, power_ui_shown_atom = None;
+ static int power_button_x, power_button_y, power_horizontal;
+ static int power_local_x[POWER_ACTION_COUNT], power_local_y[POWER_ACTION_COUNT];
+-static const unsigned int power_button_width = 240, power_button_height = 54;
+-static const unsigned int power_button_gap = 12;
++static const unsigned int power_button_width = 120, power_button_height = 32;
++static const unsigned int power_button_gap = 4;
+ static int power_button_pressed = -1, power_pending_action = -1;
+ static int power_button_hover = -1;
+ static int power_button_status[POWER_ACTION_COUNT];
+@@ -71,8 +71,8 @@
+   }
+   if (monitors) XRRFreeMonitors(monitors);
+ #endif
+-  const int horizontal =
+-      width >= (int)(2 * power_button_width + power_button_gap + 56);
++  // 548 is 2 * 240 + 12 + 56, from the first button size; kept as it was.
++  const int horizontal = width >= 548;
+   const unsigned int panel_width =
+       horizontal ? 2 * power_button_width + power_button_gap : power_button_width;
+   const unsigned int panel_height =
+@@ -83,7 +83,7 @@
+   power_local_y[POWER_SHUTDOWN] =
+       horizontal ? 0 : power_button_height + power_button_gap;
+   power_button_x = left + width - (int)panel_width - 28;
+-  power_button_y = top + height - (int)panel_height - 28;
++  power_button_y = top + height - (int)panel_height - 24;
+   if (power_button_x < left) power_button_x = left;
+   if (power_button_y < top) power_button_y = top;
+   power_button_pressed = -1;

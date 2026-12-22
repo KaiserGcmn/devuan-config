@@ -21,6 +21,7 @@
 
 #include "drw.h"
 #include "util.h"
+#include "appearance_colors.h"
 
 /* macros */
 #define INTERSECT(x,y,w,h,r)  (MAX(0, MIN((x)+(w),(r).x_org+(r).width)  - MAX((x),(r).x_org)) \
@@ -137,7 +138,7 @@ roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
 }
 
 /* the window ends at its rounded frame; pixels that the curve covers by less than about a
- * third are left out (the panels do the same, see panel_motion.py) */
+ * third are left out (the panels do the same, see bar_panels/motion.py) */
 static void
 shapewindow(void)
 {
@@ -183,7 +184,7 @@ drawmenu(void)
 		}
 	setcolor(cr, &scheme[SchemeFrame][ColFg]);
 	cairo_set_line_width(cr, 1);
-	roundrect(cr, 0.5, 0.5, mw - 1, mh - 1, radius - 0.5);
+	roundrect(cr, 0.5, 0.5, mw - 1, mh - 1, MAX(radius - 0.5, 0));
 	cairo_stroke(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(cs);
@@ -658,8 +659,17 @@ setup(void)
 	int a, di, n, area = 0;
 #endif
 	/* init appearance */
-	for (j = 0; j < SchemeLast; j++)
-		scheme[j] = drw_scm_create(drw, colors[j], 2);
+	appearance_load_user("colors");
+	if (appearance_radius() >= 0) {
+		radius = appearance_radius();
+		/* never more than half a row */
+		rowradius = MIN(MAX(radius - 2, 0), rowh / 2);
+	}
+	for (j = 0; j < SchemeLast; j++) {
+		const char *names[2] = { appearance_str(colors[j][ColFg]), appearance_str(colors[j][ColBg]) };
+
+		scheme[j] = drw_scm_create(drw, names, 2);
+	}
 
 	clip = XInternAtom(dpy, "CLIPBOARD",   False);
 	utf8 = XInternAtom(dpy, "UTF8_STRING", False);

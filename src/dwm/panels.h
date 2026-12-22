@@ -12,14 +12,18 @@
  * While system-check has a problem, its badge (dwm.c reads the file) is the first panel.
  */
 
-#define BARMID          ((bh - 1) / 2)  /* pixel row the glyphs are centred on */
 #define FULLTURN        6.28318530717958647692
-#define PERCENTW        (drw_fontset_getwidth(drw, "100%"))
+#define PERCENTW(text)  MAX(drw_fontset_getwidth(drw, text), drw_fontset_getwidth(drw, "99%"))
 
-static const int iconw = 16;            /* CPU, RAM, date and time glyphs */
-static const int baticonw = 26;         /* battery symbol with its terminal */
-static const int icongap = 7;           /* glyph to gauge, gauge to number */
-static const int gaugew = 24, gaugeh = 8;
+/* All symbols are ICON high, on a grid of whole pixels, with lines of LINEW whose outer
+ * edge lies on that grid: one full pixel and a softer one inside. */
+#define ICON            16
+#define LINEW           1.5
+
+static const int baticonw = 26;         /* battery with its terminal */
+static const int batmarkw = 38;         /* the same with the bolt or the plug beside it */
+static const int icongap = 7;           /* symbol to gauge, gauge to number */
+static const int gaugew = 26, gaugeh = 6;
 
 /* ---- drawing helpers ---- */
 
@@ -30,75 +34,76 @@ fillrect(int x, int y, int w, int h, const Clr *color)
 	XFillRectangle(dpy, drw->drawable, drw->gc, x, y, w, h);
 }
 
-/* Antialiased filled polygon (XRender coverage). */
-static void
-aapoly(XPointDouble *points, int n, const Clr *color)
+/* The row the digits are centred on, so symbols and gauges stand level with them. */
+static int
+textmiddle(void)
 {
-	XRenderPictFormat *format;
-	Picture dst, src;
+	static int above = -1;  /* half the height of a digit; the font never changes */
+	XGlyphInfo digit;
 
-	format = XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen));
-	dst = XRenderCreatePicture(dpy, drw->drawable, format, 0, NULL);
-	src = XRenderCreateSolidFill(dpy, &color->color);
-	XRenderCompositeDoublePoly(dpy, PictOpOver, src, dst,
-	                           XRenderFindStandardFormat(dpy, PictStandardA8),
-	                           0, 0, 0, 0, points, n, 0);
-	XRenderFreePicture(dpy, src);
-	XRenderFreePicture(dpy, dst);
-}
-
-/* Antialiased disc; a polygon with 48 sides is exact enough at this size. */
-static void
-aadisc(double cx, double cy, double r, const Clr *color)
-{
-	XPointDouble points[48];
-	int i;
-
-	for (i = 0; i < 48; i++) {
-		const double a = i * (FULLTURN / 48);
-
-		points[i] = (XPointDouble){ cx + sin(a) * r, cy - cos(a) * r };
+	if (above < 0) {
+		XftTextExtentsUtf8(dpy, drw->fonts->xfont, (const XftChar8 *)"0", 1, &digit);
+		above = (digit.y + 1) / 2;
 	}
-	aapoly(points, 48, color);
+	return (bh - (int)drw->fonts->h) / 2 + drw->fonts->xfont->ascent - above;
 }
 
-/* Antialiased line whose width goes from w0 to w1. */
 static void
-aastroke(double x0, double y0, double x1, double y1, double w0, double w1,
-         const Clr *color)
+ink(cairo_t *cr, const Clr *color)
 {
-	const double dx = x1 - x0, dy = y1 - y0, len = hypot(dx, dy);
-	XPointDouble quad[4];
-	double nx, ny;
-
-	if (len <= 0)
-		return;
-	nx = -dy / len;
-	ny = dx / len;
-	quad[0] = (XPointDouble){ x0 + nx * w0 / 2, y0 + ny * w0 / 2 };
-	quad[1] = (XPointDouble){ x1 + nx * w1 / 2, y1 + ny * w1 / 2 };
-	quad[2] = (XPointDouble){ x1 - nx * w1 / 2, y1 - ny * w1 / 2 };
-	quad[3] = (XPointDouble){ x0 - nx * w0 / 2, y0 - ny * w0 / 2 };
-	aapoly(quad, 4, color);
+	cairo_set_source_rgb(cr, color->color.red / 65535.0, color->color.green / 65535.0,
+	                     color->color.blue / 65535.0);
 }
 
-/* Antialiased rectangle with corners of radius r. */
-static void
-aaroundrect(double x0, double y0, double x1, double y1, double r, const Clr *color)
+/* A pen for a symbol whose left end is at x, on the middle row; penup() ends it. */
+static cairo_t *
+pen(int x)
 {
-	const double corner[4][2] = { { x1 - r, y0 + r }, { x1 - r, y1 - r },
-	                              { x0 + r, y1 - r }, { x0 + r, y0 + r } };
-	XPointDouble points[28];
-	int c, i, n = 0;
+	cairo_surface_t *surface = cairo_xlib_surface_create(dpy, drw->drawable,
+		DefaultVisual(dpy, screen), drw->w, drw->h);
+	cairo_t *cr = cairo_create(surface);
 
-	for (c = 0; c < 4; c++)
-		for (i = 0; i <= 6; i++) {
-			const double a = (c * 6 + i) * (FULLTURN / 24);
+	cairo_surface_destroy(surface); /* cr keeps it */
+	cairo_translate(cr, x, textmiddle() - ICON / 2);
+	cairo_set_line_width(cr, LINEW);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	return cr;
+}
 
-			points[n++] = (XPointDouble){ corner[c][0] + sin(a) * r,
-			                              corner[c][1] - cos(a) * r };
-		}
-	aapoly(points, n, color);
+static void
+penup(cairo_t *cr)
+{
+	cairo_surface_flush(cairo_get_target(cr));
+	cairo_destroy(cr);
+}
+
+/* Path of a rectangle with corners of radius r. */
+static void
+roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
+{
+	r = MIN(r, MIN(w, h) / 2);
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, x + w - r, y + r, r, -FULLTURN / 4, 0);
+	cairo_arc(cr, x + w - r, y + h - r, r, 0, FULLTURN / 4);
+	cairo_arc(cr, x + r, y + h - r, r, FULLTURN / 4, FULLTURN / 2);
+	cairo_arc(cr, x + r, y + r, r, FULLTURN / 2, FULLTURN * 3 / 4);
+	cairo_close_path(cr);
+}
+
+/* Outline of LINEW inside the given edges. */
+static void
+frame(cairo_t *cr, double x, double y, double w, double h, double r)
+{
+	roundrect(cr, x + LINEW / 2, y + LINEW / 2, w - LINEW, h - LINEW, r - LINEW / 2);
+	cairo_stroke(cr);
+}
+
+/* Corners of a gauge: round ends, or straight ones when the user chose square corners. */
+static double
+gaugeround(double round)
+{
+	return appearance_radius() == 0 ? 0 : round;
 }
 
 /* ---- colour by load ---- */
@@ -128,7 +133,7 @@ loadblend(int percent, const unsigned long stop[3])
 	return rgb;
 }
 
-/* One scheme per whole percent, made once at start (setup). */
+/* One scheme per whole percent, made with the other colours (schemesinit). */
 static void
 loadrampinit(void)
 {
@@ -138,9 +143,9 @@ loadrampinit(void)
 	int i;
 
 	for (i = 0; i < 3; i++)
-		stop[i] = strtoul(colors[SchemeLoadLow + i][ColFg] + 1, NULL, 16);
+		stop[i] = strtoul(appearance_str(colors[SchemeLoadLow + i][ColFg]) + 1, NULL, 16);
 	names[ColFg] = hex;
-	names[ColBg] = colors[SchemeLoadLow][ColBg];
+	names[ColBg] = appearance_str(colors[SchemeLoadLow][ColBg]);
 	for (i = 0; i <= 100; i++) {
 		snprintf(hex, sizeof(hex), "#%06lX", loadblend(i, stop));
 		loadramp[i] = drw_scm_create(drw, names, LENGTH(names));
@@ -156,7 +161,7 @@ loadrampfree(void)
 		drw_scm_free(drw, loadramp[i], 2);
 }
 
-/* ---- gauge panels: CPU, RAM and battery ---- */
+/* ---- CPU and RAM: symbol, gauge and number ---- */
 
 /* Reads "<prefix>NN%"; -1 if it is missing or malformed. */
 static int
@@ -176,71 +181,83 @@ readpercent(const char *text, const char *prefix)
 	return errno || value > 100 || *end != '%' || end[1] ? -1 : (int)value;
 }
 
-/* Width of a gauge panel whose glyph is iconwidth wide. */
-static int
-gaugepanelw(int iconwidth)
+/* The number of a panel; the place for it is as wide as "99%", or wider for "100%". */
+static const char *
+percenttext(int percent)
 {
-	return statuspadding + 2 + iconwidth + icongap + gaugew + 2 + icongap
-	       + PERCENTW + statuspadding;
-}
-
-/* Background, gauge and number of a gauge panel at x; returns the x of its glyph.
- * The number takes its colours from valuescheme, the gauge is filled in fill. */
-static int
-gaugepanel(int x, int iconwidth, int percent, Clr *valuescheme, const Clr *fill)
-{
-	const int iconx = x + statuspadding + 2;
-	const int gaugex = iconx + iconwidth + icongap;
-	const int valuex = gaugex + gaugew + 2 + icongap;
-	const int y = BARMID - gaugeh / 2;
-	char value[16];
-
-	drw_setscheme(drw, scheme[SchemePanel]);
-	drw_rect(drw, x, 0, gaugepanelw(iconwidth), bh, 1, 1);
+	static char value[16];
 
 	if (percent < 0)
-		snprintf(value, sizeof(value), " --%%");
-	else
-		snprintf(value, sizeof(value), "%3d%%", percent);
-	drw_setscheme(drw, valuescheme);
-	drw_text(drw, valuex, 0, PERCENTW, bh, 0, value, 0);
-
-	fillrect(gaugex, y, gaugew, gaugeh, &scheme[SchemeGauge][ColBg]);
-	if (percent > 0) /* any use shows at least a sliver */
-		fillrect(gaugex, y, MAX(2, (percent * gaugew + 50) / 100), gaugeh, fill);
-	return iconx;
+		return "--%";
+	snprintf(value, sizeof(value), "%2d%%", percent);
+	return value;
 }
 
-/* Processor: package with a dark core and three pins on each side. */
+/* Processor: package with its die and two contacts on each side. */
 static void
-chipicon(int x, int y, const Clr *tone)
+chipicon(int x, const Clr *tone)
 {
-	int pin;
+	static const double at[2] = { 5.25, 10.75 };
+	cairo_t *cr = pen(x);
+	int i;
 
-	fillrect(x + 5, y + 5, 6, 6, &scheme[SchemeTagSel][ColBg]);
-	XSetForeground(dpy, drw->gc, tone->pixel);
-	XDrawRectangle(dpy, drw->drawable, drw->gc, x + 3, y + 3, 9, 9);
-	for (pin = 5; pin <= 11; pin += 3) {
-		XFillRectangle(dpy, drw->drawable, drw->gc, x + pin, y, 1, 2);
-		XFillRectangle(dpy, drw->drawable, drw->gc, x + pin, y + 13, 1, 2);
-		XFillRectangle(dpy, drw->drawable, drw->gc, x, y + pin, 2, 1);
-		XFillRectangle(dpy, drw->drawable, drw->gc, x + 13, y + pin, 2, 1);
+	ink(cr, tone);
+	frame(cr, 2, 2, 12, 12, 2.6);
+	roundrect(cr, 5.5, 5.5, 5, 5, 0.8);
+	cairo_fill(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	for (i = 0; i < 2; i++) {
+		cairo_move_to(cr, at[i], 0);
+		cairo_line_to(cr, at[i], 2);
+		cairo_move_to(cr, at[i], 14);
+		cairo_line_to(cr, at[i], 16);
+		cairo_move_to(cr, 0, at[i]);
+		cairo_line_to(cr, 2, at[i]);
+		cairo_move_to(cr, 14, at[i]);
+		cairo_line_to(cr, 16, at[i]);
 	}
+	cairo_stroke(cr);
+	penup(cr);
 }
 
-/* Memory module: board, three dark chips and the contact pins below. */
+/* Memory module: board with three chips, contacts below with the gap of the notch. */
 static void
-memoryicon(int x, int y, const Clr *tone)
+memoryicon(int x, const Clr *tone)
 {
-	int chip, pin;
+	static const double contact[4] = { 2.75, 5.75, 10.25, 13.25 };
+	cairo_t *cr = pen(x);
+	int i;
 
-	for (chip = 2; chip <= 10; chip += 4)
-		fillrect(x + chip, y + 4, 3, 4, &scheme[SchemeTagSel][ColBg]);
-	XSetForeground(dpy, drw->gc, tone->pixel);
-	XDrawRectangle(dpy, drw->drawable, drw->gc, x, y + 2, 15, 8);
-	for (pin = 2; pin <= 14; pin += 2)
-		if (pin != 8)
-			XFillRectangle(dpy, drw->drawable, drw->gc, x + pin, y + 11, 1, 2);
+	ink(cr, tone);
+	frame(cr, 0, 2, 16, 10, 2.2);
+	for (i = 0; i < 3; i++)
+		cairo_rectangle(cr, 3 + 4 * i, 5, 2, 4);
+	cairo_fill(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	for (i = 0; i < 4; i++) {
+		cairo_move_to(cr, contact[i], 12);
+		cairo_line_to(cr, contact[i], 14);
+	}
+	cairo_stroke(cr);
+	penup(cr);
+}
+
+static void
+gauge(int x, int percent, const Clr *fill)
+{
+	const double y = (ICON - gaugeh) / 2;
+	cairo_t *cr = pen(x);
+
+	roundrect(cr, 0, y, gaugew, gaugeh, gaugeround(gaugeh / 2.0));
+	ink(cr, &scheme[SchemeGauge][ColBg]);
+	cairo_fill_preserve(cr);
+	cairo_clip(cr);
+	if (percent > 0) { /* any use shows at least a sliver */
+		roundrect(cr, 0, y, MAX(2, percent * gaugew / 100.0), gaugeh, gaugeround(1));
+		ink(cr, fill);
+		cairo_fill(cr);
+	}
+	penup(cr);
 }
 
 static int
@@ -248,17 +265,27 @@ loadpanel(int x, const char *text, int render)
 {
 	const int cpu = text[0] == 'C';
 	const int percent = readpercent(text, cpu ? "CPU " : "RAM ");
+	const char *value = percenttext(percent);
+	const int valuew = PERCENTW(value);
+	const int w = 2 * (statuspadding + 2) + ICON + 2 * icongap + gaugew + valuew;
 	Clr *tone = loadramp[MAX(percent, 0)];
 
-	if (render) {
-		x = gaugepanel(x, iconw, percent, tone, &tone[ColFg]);
-		if (cpu)
-			chipicon(x, BARMID - iconw / 2, &tone[ColFg]);
-		else
-			memoryicon(x, BARMID - iconw / 2, &tone[ColFg]);
-	}
-	return gaugepanelw(iconw);
+	if (!render)
+		return w;
+	drw_setscheme(drw, tone);
+	drw_rect(drw, x, 0, w, bh, 1, 1);
+	x += statuspadding + 2;
+	if (cpu)
+		chipicon(x, &tone[ColFg]);
+	else
+		memoryicon(x, &tone[ColFg]);
+	x += ICON + icongap;
+	gauge(x, percent, &tone[ColFg]);
+	drw_text(drw, x + gaugew + icongap, 0, valuew, bh, 0, value, 0);
+	return w;
 }
+
+/* ---- battery ---- */
 
 /* Power state, from the arrow after the percentage. */
 enum { BatDischarging, BatCharging, BatIdle }; /* idle: on mains, not charging */
@@ -291,64 +318,67 @@ readbattery(const char *text, int *state)
 	return (int)percent;
 }
 
-/* The power state is drawn inside the casing: a bolt while charging, a plug on
- * mains, an arrow in use, "!" on a solid casing when critical. The level itself
- * is shown by the gauge, in the same colour. */
+/* Battery with its level, and beside it a bolt while charging or a plug on mains. "!" stands
+ * in the casing when it is nearly empty. */
 static void
-batteryicon(int x, int y, int percent, int state, const Clr *tone, int low)
+batteryicon(int x, int percent, int state, int low, const Clr *tone)
 {
-	XPoint casing[9] = {
-		{ x + 1, y }, { x + 21, y }, { x + 22, y + 1 }, { x + 22, y + 12 },
-		{ x + 21, y + 13 }, { x + 1, y + 13 }, { x, y + 12 }, { x, y + 1 },
-		{ x + 1, y }
+	static const double bolt[6][2] = {
+		{ 35.4, 2 }, { 30.8, 9 }, { 33.7, 9 }, { 32.6, 14 }, { 37.2, 6.8 }, { 34.3, 6.8 }
 	};
+	cairo_t *cr = pen(x);
+	int i;
 
-	XSetForeground(dpy, drw->gc, (low ? tone : &scheme[SchemeGauge][ColBg])->pixel);
-	XFillPolygon(dpy, drw->drawable, drw->gc, casing, 8, Convex, CoordModeOrigin);
-	XSetForeground(dpy, drw->gc, tone->pixel);
-	XDrawLines(dpy, drw->drawable, drw->gc, casing, 9, CoordModeOrigin);
-	fillrect(x + 23, y + 4, 3, 6, tone);
+	ink(cr, tone);
+	frame(cr, 0, 2, 23, 12, 3.2);
+	roundrect(cr, 24, 6, 2, 4, 1);
+	if (percent > 0)
+		roundrect(cr, 3, 5, MAX(2, percent * 17 / 100.0), 6, 1);
 	if (low) {
-		fillrect(x + 10, y + 2, 3, 7, &scheme[SchemePanel][ColBg]);
-		fillrect(x + 10, y + 10, 3, 2, &scheme[SchemePanel][ColBg]);
-	} else if (percent < 0) {
-		fillrect(x + 8, y + 6, 7, 2, tone);
-	} else if (state == BatCharging) {
-		aapoly((XPointDouble[]){
-			{ x + 14.8, y + 1.2 }, { x + 6.6, y + 8.0 }, { x + 11.0, y + 8.0 },
-			{ x + 8.4, y + 12.8 }, { x + 16.8, y + 5.6 }, { x + 12.2, y + 5.6 }
-		}, 6, tone);
-	} else if (state == BatIdle) {
-		fillrect(x + 8, y + 2, 2, 3, tone);
-		fillrect(x + 13, y + 2, 2, 3, tone);
-		fillrect(x + 7, y + 5, 9, 4, tone);
-		fillrect(x + 10, y + 9, 3, 3, tone);
-	} else {
-		fillrect(x + 10, y + 2, 3, 5, tone);
-		aapoly((XPointDouble[]){
-			{ x + 5.6, y + 6.6 }, { x + 17.4, y + 6.6 }, { x + 11.5, y + 12.6 }
-		}, 3, tone);
+		cairo_rectangle(cr, 11, 5, 2, 3.5);
+		cairo_rectangle(cr, 11, 9.5, 2, 1.5);
 	}
+	cairo_fill(cr);
+	if (state == BatCharging) {
+		for (i = 0; i < 6; i++)
+			cairo_line_to(cr, bolt[i][0], bolt[i][1]);
+	} else if (state == BatIdle) {
+		cairo_rectangle(cr, 31.5, 2, 1.5, 3);
+		cairo_rectangle(cr, 35, 2, 1.5, 3);
+		cairo_rectangle(cr, 33.25, 10.5, 1.5, 3.5);
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, 34, 7, 4, 0, FULLTURN / 2);
+		cairo_line_to(cr, 30, 5);
+		cairo_line_to(cr, 38, 5);
+		cairo_close_path(cr);
+	}
+	cairo_fill(cr);
+	penup(cr);
 }
 
 static int
 batterypanel(int x, const char *text, int render)
 {
-	int state, low;
+	int state;
 	const int percent = readbattery(text, &state);
-	const Clr *tone;
+	const int low = percent >= 0 && percent <= 10 && state == BatDischarging;
+	const int iconw = state == BatDischarging ? baticonw : batmarkw;
+	const char *value = percenttext(percent);
+	const int valuew = PERCENTW(value);
+	const int w = 2 * (statuspadding + 2) + iconw + icongap + valuew;
 
-	if (render) {
-		low = percent >= 0 && percent <= 10 && state == BatDischarging;
-		tone = &scheme[percent < 0 ? SchemePanel :
-		               state == BatCharging ? SchemeBatCharge :
-		               state == BatIdle ? SchemeTagSel :
-		               low ? SchemeBatLow : SchemeBatUse][ColFg];
-		x = gaugepanel(x, baticonw, percent,
-		               scheme[low ? SchemeBatLow : SchemePanel], tone);
-		batteryicon(x, BARMID - 7, percent, state, tone, low);
-	}
-	return gaugepanelw(baticonw);
+	if (!render)
+		return w;
+	drw_setscheme(drw, scheme[low ? SchemeBatLow : SchemePanel]);
+	drw_rect(drw, x, 0, w, bh, 1, 1);
+	x += statuspadding + 2;
+	batteryicon(x, percent, state, low,
+	            &scheme[percent < 0 ? SchemePanel :
+	                    state == BatCharging ? SchemeBatCharge :
+	                    state == BatIdle ? SchemeTagSel :
+	                    low ? SchemeBatLow : SchemeBatUse][ColFg]);
+	drw_text(drw, x + iconw + icongap, 0, valuew, bh, 0, value, 0);
+	return w;
 }
 
 /* ---- date and time ---- */
@@ -363,45 +393,55 @@ matches(const char *text, const char *pattern)
 	return !*text;
 }
 
-/* Calendar page: casing with rounded corners, accent header, two binder rings,
- * "today" in the accent colour and a dash for the other days. */
+/* Calendar page: two rings, the line under its head and today in the accent colour. */
 static void
-calendaricon(int x, int y)
+calendaricon(int x)
 {
-	const Clr *steel = &scheme[SchemePanelDim][ColFg];
-	const Clr *accent = &scheme[SchemePanelAccent][ColFg];
+	cairo_t *cr = pen(x);
 
-	aaroundrect(x + 1, y + 2, x + 14, y + 15, 2.2, steel);
-	aaroundrect(x + 2, y + 3, x + 13, y + 14, 1.2, &scheme[SchemePanelDim][ColBg]);
-	aaroundrect(x + 4, y, x + 5, y + 4.5, 0.5, steel);
-	aaroundrect(x + 10, y, x + 11, y + 4.5, 0.5, steel);
-	fillrect(x + 2, y + 5, 11, 2, accent);
-	fillrect(x + 4, y + 9, 3, 3, accent);
-	fillrect(x + 9, y + 10, 3, 1, &scheme[SchemePanelDim][ColBorder]);
+	ink(cr, &scheme[SchemePanelDim][ColFg]);
+	frame(cr, 1, 2, 14, 13, 2.8);
+	cairo_rectangle(cr, 2, 5, 12, 1.5);
+	cairo_fill(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	cairo_move_to(cr, 4.75, 0.5);
+	cairo_line_to(cr, 4.75, 3.5);
+	cairo_move_to(cr, 11.25, 0.5);
+	cairo_line_to(cr, 11.25, 3.5);
+	cairo_stroke(cr);
+	cairo_rectangle(cr, 9, 9, 3, 3);
+	ink(cr, &scheme[SchemePanelAccent][ColFg]);
+	cairo_fill(cr);
+	penup(cr);
+}
+
+static void
+hand(cairo_t *cr, double turn, double length, double width)
+{
+	cairo_set_line_width(cr, width);
+	cairo_move_to(cr, 8, 8);
+	cairo_line_to(cr, 8 + sin(turn * FULLTURN) * length, 8 - cos(turn * FULLTURN) * length);
+	cairo_stroke(cr);
 }
 
 /* Dial with the real time; only the empty dial if text is not HH:MM:SS. */
 static void
-clockicon(double cx, double cy, const char *text)
+clockicon(int x, const char *text)
 {
-	const Clr *minutecolor = &scheme[SchemePanelBright][ColFg];
-	int hour, minute, second;
-	double angle;
+	cairo_t *cr = pen(x);
+	double minutes;
 
-	aadisc(cx, cy, 7.3, &scheme[SchemePanelAccent][ColFg]);
-	aadisc(cx, cy, 5.9, &scheme[SchemePanelBright][ColBg]);
-	if (!matches(text, "00:00:00"))
-		return;
-	hour = atoi(text);
-	minute = atoi(text + 3);
-	second = atoi(text + 6);
-	angle = ((hour % 12) * 3600 + minute * 60 + second) * (FULLTURN / 43200);
-	aastroke(cx, cy, cx + sin(angle) * 3.9, cy - cos(angle) * 3.9,
-	         2.2, 1.7, &scheme[SchemeClockHour][ColFg]);
-	angle = (minute * 60 + second) * (FULLTURN / 3600);
-	aastroke(cx, cy, cx + sin(angle) * 5.4, cy - cos(angle) * 5.4,
-	         1.5, 1.0, minutecolor);
-	aadisc(cx, cy, 1.0, minutecolor);
+	ink(cr, &scheme[SchemePanelDim][ColFg]);
+	cairo_arc(cr, 8, 8, 8 - LINEW / 2, 0, FULLTURN);
+	cairo_stroke(cr);
+	if (matches(text, "00:00:00")) {
+		minutes = atoi(text + 3) + atoi(text + 6) / 60.0;
+		ink(cr, &scheme[SchemePanelBright][ColFg]);
+		hand(cr, minutes / 60, 5, 1.3);
+		ink(cr, &scheme[SchemePanelAccent][ColFg]);
+		hand(cr, (atoi(text) % 12 + minutes / 60) / 12, 3.4, 1.8);
+	}
+	penup(cr);
 }
 
 /* "DATE DD.MM.YYYY" and "TIME HH:MM:SS": the first two numbers are bright, the
@@ -414,8 +454,8 @@ datetimepanel(int x, const char *text, int render)
 	const char *value = text + 5;
 	const int valuew = drw_fontset_getwidth(drw, value);
 	const int iconx = x + statuspadding + 2;
-	const int w = 2 * (statuspadding + 2) + iconw + icongap + valuew;
-	int i, valuex = iconx + iconw + icongap;
+	const int w = 2 * (statuspadding + 2) + ICON + icongap + valuew;
+	int i, valuex = iconx + ICON + icongap;
 	char glyph[2] = { 0, 0 };
 
 	if (!render)
@@ -435,9 +475,9 @@ datetimepanel(int x, const char *text, int render)
 		drw_text(drw, valuex, 0, valuew, bh, 0, value, 0);
 	}
 	if (clock)
-		clockicon(iconx + 7.5, BARMID + 0.5, value);
+		clockicon(iconx, value);
 	else
-		calendaricon(iconx, BARMID - 7);
+		calendaricon(iconx);
 	return w;
 }
 

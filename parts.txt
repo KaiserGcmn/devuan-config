@@ -19,15 +19,16 @@ home/.config/gtk-3.0
 home/.config/gtk-4.0
 home/.config/qt5ct
 home/.config/xsettingsd
+home/.local/bin/appearance
 home/.local/bin/bar-panel
 home/.local/bin/dmenu
 home/.local/bin/notif-center
 home/.local/bin/notif-recorder
-home/.local/bin/panel_motion.py
 home/.local/bin/power-mode
 home/.local/bin/quick-settings
 home/.local/bin/quick-tray
 home/.local/bin/superkeys
+home/.local/lib/bar_panels
 system/etc/X11/xorg.conf.d/30-touchpad.conf
 system/etc/X11/xorg.conf.d/40-ignore-joysticks.conf
 system/etc/dwm
@@ -57,13 +58,12 @@ system/usr/local/share/man
 system/usr/share/icons
 system/usr/share/qt5ct
 system/usr/share/xsessions
-prebuilt/stest -> system/usr/local/bin/stest
-prebuilt/slstatus -> system/usr/local/bin/slstatus
-prebuilt/snixembed -> system/usr/local/bin/snixembed
-prebuilt/xsecurelock-power -> system/usr/local/bin/xsecurelock-power
 src/dwm -> home/.local/src/desktop-patches/dwm
 src/dmenu -> home/.local/src/desktop-patches/dmenu
 src/lock-plain -> home/.local/src/desktop-patches/lock-plain
+src/lock-core -> home/.local/src/desktop-patches/lock-core
+src/slstatus -> home/.local/src/desktop-patches/slstatus
+src/snixembed -> home/.local/src/desktop-patches/snixembed
 src/upstream -> home/.local/src/desktop-patches/upstream
 
 [wallpaper]
@@ -76,7 +76,6 @@ system/etc/pam.d/greetd
 system/etc/init.d/greetd
 system/etc/init.d/end-user-sessions
 system/usr/local/libexec/greetd
-prebuilt/tuigreet-battery -> system/usr/local/libexec/tuigreet-battery
 
 [shell]
 home/.bashrc

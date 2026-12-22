@@ -49,6 +49,7 @@
 /usr/local/share/man/man1/dmenu.1
 
 # programs
+~/.local/bin/appearance
 ~/.local/bin/bar-panel
 ~/.local/bin/claude-askpass
 ~/.local/bin/discord
@@ -58,12 +59,12 @@
 ~/.local/bin/notif-center
 ~/.local/bin/notif-recorder
 ~/.local/bin/os-age
-~/.local/bin/panel_motion.py
 ~/.local/bin/power-mode
 ~/.local/bin/quick-settings
 ~/.local/bin/quick-tray
 ~/.local/bin/superkeys
 ~/.local/bin/vlc
+~/.local/lib/bar_panels
 /usr/local/bin/audio-leds
 /usr/local/bin/battery-alerts
 /usr/local/bin/system-check
@@ -140,7 +141,12 @@
 ~/.local/src/desktop-patches/dwm -> src/dwm
 ~/.local/src/desktop-patches/dmenu -> src/dmenu
 ~/.local/src/desktop-patches/lock-plain -> src/lock-plain
+~/.local/src/desktop-patches/lock-core -> src/lock-core
+~/.local/src/desktop-patches/slstatus -> src/slstatus
+~/.local/src/desktop-patches/snixembed -> src/snixembed
 ~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
+~/.local/src/desktop-patches/polkit-agent -> src/polkit-agent
+~/.local/src/desktop-patches/upstream/mate-polkit_1.26.1.orig.tar.xz -> src/upstream/mate-polkit_1.26.1.orig.tar.xz
 ~/.local/src/desktop-patches/urxvt -> src/urxvt
 ~/.local/src/desktop-patches/xorg-exit-hang -> src/xorg-exit-hang
 ~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
@@ -155,12 +161,10 @@
 ~/Documents/dwm-wallpaper/dwm-wallpaper -> system/usr/local/bin/dwm-wallpaper
 ~/Documents/dwm-wallpaper/xwinwrap/xwinwrap.c -> src/xwinwrap/xwinwrap.c
 
-# compiled programs (see README)
-/usr/local/bin/stest -> prebuilt/stest
-/usr/local/bin/slstatus -> prebuilt/slstatus
-/usr/local/bin/xsecurelock-power -> prebuilt/xsecurelock-power
-/usr/local/bin/snixembed -> prebuilt/snixembed
-/usr/local/libexec/tuigreet-battery -> prebuilt/tuigreet-battery
+# compiled programs and what they replaced stay out: install.sh builds them
+
+# written by the appearance command: my own colours
+!~/.config/dunst/dunstrc.d/90-appearance.conf
 
 !*/__pycache__
 !*.pyc
@@ -168,7 +172,19 @@
 !~/.local/src/desktop-patches/dwm/previous
 !~/.local/src/desktop-patches/dmenu/dmenu
 !~/.local/src/desktop-patches/dmenu/previous
+!~/.local/src/desktop-patches/dmenu/stest
+!~/.local/src/desktop-patches/dmenu/previous-stest
+!~/.local/src/desktop-patches/lock-core/xsecurelock-power
+!~/.local/src/desktop-patches/lock-core/previous
+!~/.local/src/desktop-patches/slstatus/slstatus
+!~/.local/src/desktop-patches/slstatus/previous
+!~/.local/src/desktop-patches/snixembed/snixembed
+!~/.local/src/desktop-patches/snixembed/previous
 !~/.local/src/desktop-patches/lock-plain/rollback
+!~/.local/src/desktop-patches/lock-plain/saver-lock-plain
+!~/.local/src/desktop-patches/lock-plain/auth_x11_plain
+!~/.local/src/desktop-patches/polkit-agent/polkit-mate-authentication-agent-1
+!~/.local/src/desktop-patches/polkit-agent/previous
 !~/.local/src/desktop-patches/xorg-exit-hang/devuan-bug-report.txt
 !~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix
 !~/.local/src/desktop-patches/xorg-exit-hang/end-user-sessions

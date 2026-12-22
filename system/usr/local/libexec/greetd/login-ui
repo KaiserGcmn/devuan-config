@@ -6,6 +6,7 @@ import math
 import os
 import pwd
 import queue
+import re
 import shlex
 import socket
 import struct
@@ -23,6 +24,7 @@ gi.require_version('PangoCairo', '1.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 BACKGROUND = '/usr/local/share/login-screen/background.png'
+COLOURS = '/usr/local/share/login-screen/colors'
 FONT = 'Maple Mono'
 
 CSS = b"""
@@ -56,6 +58,45 @@ button.power:disabled .key { color: #5e6a73; }
 combobox button { background: rgba(10, 12, 15, 0.62); background-image: none; color: #c0c6cb;
                   border: 1px solid rgba(226, 228, 232, 0.14); border-radius: 8px; box-shadow: none; }
 """
+
+
+def read_colours():
+    """The colours of the Appearance page: lines "#original #chosen", written by the appearance
+    command of the user. Only that form is taken; without the file the original ones stay."""
+    pairs = {}
+    try:
+        fd = os.open(COLOURS, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            text = os.read(fd, 16384).decode('ascii', 'replace')
+        finally:
+            os.close(fd)
+        for line in text.splitlines():
+            found = re.fullmatch('#([0-9a-f]{6}) #([0-9a-f]{6})', line)
+            if found:
+                pairs[found[1]] = found[2]
+    except OSError:
+        pass
+    return pairs
+
+
+CHOSEN = read_colours()
+
+
+def chosen(value):
+    """Red, green and blue from 0 to 1 of the colour used in place of value (six hex digits)."""
+    value = CHOSEN.get(value, value)
+    return tuple(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def chosen_css(css):
+    text = re.sub('#([0-9a-f]{6})', lambda m: '#' + CHOSEN.get(m[1], m[1]), css.decode())
+
+    def triple(m):
+        old = '%02x%02x%02x' % tuple(int(m[i]) for i in (1, 2, 3))
+        return m[0] if old not in CHOSEN else 'rgba(%d, %d, %d,' % tuple(round(255 * v) for v in chosen(old))
+    return re.sub(r'rgba\((\d+), (\d+), (\d+),', triple, text).encode()
+
+
 # Layout, from the vertical middle of the monitor: the clock group sits above
 # it, the avatar is centred just below it. lock_common.h mirrors these.
 HEAD_ABOVE = 330      # top of the clock label
@@ -203,14 +244,14 @@ class Avatar(Gtk.DrawingArea):
         cr.set_source_rgba(0.06, 0.07, 0.08, 0.78)
         cr.fill_preserve()
         if self.selected:
-            cr.set_source_rgb(0x6b / 255, 0xaa / 255, 0xee / 255)
+            cr.set_source_rgb(*chosen('6baaee'))
         elif self.hover:
-            cr.set_source_rgb(0x8a / 255, 0x95 / 255, 0x9d / 255)
+            cr.set_source_rgb(*chosen('8a959d'))
         else:
-            cr.set_source_rgb(0x3c / 255, 0x42 / 255, 0x47 / 255)
+            cr.set_source_rgb(*chosen('3c4247'))
         cr.set_line_width(2)
         cr.stroke()
-        cr.set_source_rgb(0xe2 / 255, 0xe4 / 255, 0xe8 / 255)
+        cr.set_source_rgb(*chosen('e2e4e8'))
         if self.text:
             layout = PangoCairo.create_layout(cr)
             layout.set_font_description(Pango.FontDescription(f'{FONT} 30'))
@@ -764,7 +805,7 @@ def main():
         return 1
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(CSS)
+    provider.load_from_data(chosen_css(CSS))
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 

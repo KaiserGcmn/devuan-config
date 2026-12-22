@@ -94,8 +94,7 @@ static const Layout layouts[] = {
 
 /* commands */
 static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() */
-static const char *dmenucmd[] = { "dmenu_run", "-m", dmenumon, "-fn", dmenufont,
-	"-nb", "#0F1216", "-nf", "#DCDFE3", "-sb", "#284672", "-sf", "#E2E4E8", NULL };
+static const char *dmenucmd[] = { "dmenu_run", "-m", dmenumon, "-fn", dmenufont, NULL };
 static const char *termcmd[]  = { "urxvt", NULL };
 /* opens a window for the clicked panel: "check", "cpu", "ram", "bat", "date" or "time", and the middle
  * of the panel on the screen; both are set by findpanel() at every click on the status text */

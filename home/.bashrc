@@ -36,6 +36,11 @@ if [ -z "${debian_chroot:-}" ] && [ -r /etc/debian_chroot ]; then
 fi
 
 # >>> prompt >>>
+# Colours of the prompt; the Appearance page of quick-settings writes other ones to the file.
+__ui_accent='107;170;238' __ui_accent2='80;143;236' __ui_dim='87;99;107' __ui_soft='151;165;175' __ui_text='226;228;232'
+if [ -r ~/.config/appearance/prompt.sh ]; then
+    . ~/.config/appearance/prompt.sh
+fi
 # set a fancy prompt (non-color, unless we know we "want" color)
 case "$TERM" in
     xterm-color|*-256color) color_prompt=yes;;
@@ -65,7 +70,7 @@ case "$TERM" in
     *)     __ps_flag='🇹🇷' __ps_flag_plain='🇹🇷' ;;
 esac
 if [ "$color_prompt" = yes ]; then
-    PS1='${debian_chroot:+($debian_chroot)}\[\e[0;38;2;151;165;175m\]\D{%d.%m.%Y}\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;151;165;175m\]\D{%H:%M}\[\e[0;38;2;87;99;107m\]/\[\e[1;38;2;107;170;238m\]\u\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;80;143;236m\]\h\[\e[0;38;2;87;99;107m\]/\[\e[0m\]'"$__ps_flag"' \[\e[1;38;2;226;228;232m\]\w\[\e[0m\]${__ps_tail}'
+    PS1='${debian_chroot:+($debian_chroot)}\[\e[0;38;2;${__ui_soft}m\]\D{%d.%m.%Y}\[\e[0;38;2;${__ui_dim}m\]/\[\e[0;38;2;${__ui_soft}m\]\D{%H:%M}\[\e[0;38;2;${__ui_dim}m\]/\[\e[1;38;2;${__ui_accent}m\]\u\[\e[0;38;2;${__ui_dim}m\]/\[\e[0;38;2;${__ui_accent2}m\]\h\[\e[0;38;2;${__ui_dim}m\]/\[\e[0m\]'"$__ps_flag"' \[\e[1;38;2;${__ui_text}m\]\w\[\e[0m\]${__ps_tail}'
     __ps1_color=1
 else
     PS1='${debian_chroot:+($debian_chroot)}\D{%d.%m.%Y}/\D{%H:%M}/\u/\h/'"$__ps_flag_plain"' \w${__ps_git} \$ '
@@ -118,7 +123,7 @@ __ps1_prompt() {
     fi
 
     local on=$'\001' off=$'\002' esc=$'\e'
-    local dark="${on}${esc}[0;38;2;87;99;107m${off}" steel="${on}${esc}[0;38;2;80;143;236m${off}"
+    local dark="${on}${esc}[0;38;2;${__ui_dim}m${off}" steel="${on}${esc}[0;38;2;${__ui_accent2}m${off}"
     local reset="${on}${esc}[0m${off}"
     if [ -n "$branch" ]; then
         __ps_tail+=" ${dark}(${steel}"$'\uE0A0'" ${branch}"
@@ -126,7 +131,7 @@ __ps1_prompt() {
         [ -n "$marks" ] && __ps_tail+="${steel}${marks}"
         __ps_tail+="${dark})${reset}"
     fi
-    __ps_tail+=" ${on}${esc}[1;38;2;107;170;238m${off}${__ps_sym}${reset} "
+    __ps_tail+=" ${on}${esc}[1;38;2;${__ui_accent}m${off}${__ps_sym}${reset} "
 }
 case ";${PROMPT_COMMAND:-};" in
     *";__ps1_prompt;"*) ;;
@@ -177,6 +182,15 @@ if ! shopt -oq posix; then
 fi
 
 
+
+# With the colours of the Appearance page, when there are any.
+fastfetch() {
+    if [ -r ~/.config/appearance/fastfetch.jsonc ]; then
+        command fastfetch --config ~/.config/appearance/fastfetch.jsonc "$@"
+    else
+        command fastfetch "$@"
+    fi
+}
 
 if [ -t 1 ] && command -v fastfetch >/dev/null 2>&1; then
     # The info panel is 64 columns and the red Devuan logo (config.jsonc) 36

@@ -10,14 +10,15 @@
                 timer: 25 is minutes, 1:30 min:sec, 1:30:00 h:min:sec (a dot is a colon)
   date          calendar of the month; the wheel or the arrows change the month
   cpu, ram      the programs that use the most CPU or memory, every 2 seconds
-  bat           the power page of quick-settings
+  bat           the power page of quick-settings, above the battery (the power button of the
+                bar has it too, in its own panel)
   check         what system-check found: every problem with its fix; buttons to check again
                 and to mark a kernel message as known or a log message as solved (results in
                 ~/.local/state/system-check/state.json, and a file in the runtime directory
                 makes the red badge in the bar)
 
 A second click on the same panel closes the window, like a click outside it or Esc.
-The window behaviour and the colours come from quick-settings (BarWindow, CSS).
+The window behaviour and the look come from bar_panels.ui (BarWindow, CSS).
 """
 import collections
 import datetime
@@ -28,13 +29,11 @@ import re
 import shutil
 import sys
 import time
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 
-HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
-QUICK_SETTINGS = os.path.join(HERE, 'quick-settings')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+
 NAME = 'local.barpanel.Window'
-VIEWS = {'date': 'calendar', 'time': 'clock', 'cpu': 'cpu', 'ram': 'memory', 'check': 'check'}
+VIEWS = {'date': 'calendar', 'time': 'clock', 'cpu': 'cpu', 'ram': 'memory', 'bat': 'battery', 'check': 'check'}
 ROWS = 8            # programs in the list
 CHECK_STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
                            'system-check', 'state.json')
@@ -133,15 +132,6 @@ class Programs:
         return 100 * (self.cpu[0] - busy0) / span, [(n, g[0], 100 * g[1] / span, g[2]) for n, g in groups.items()]
 
 
-def load_quick_settings():
-    loader = SourceFileLoader('quick_settings', QUICK_SETTINGS)
-    module = module_from_spec(spec_from_loader('quick_settings', loader))
-    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True    # no __pycache__ in ~/.local/bin
-    loader.exec_module(module)
-    sys.dont_write_bytecode = keep
-    return module
-
-
 def size_text(n):
     return '%.1f GB' % (n / 2 ** 30) if n >= 2 ** 30 else '%d MB' % round(n / 2 ** 20)
 
@@ -238,18 +228,20 @@ button.bp-tab, .qs button.bp-tab label, .qs button.bp-sort label, .qs button.bp-
 """
 
 
-def make_windows(qs):
-    Gtk, Gdk, GLib, Gio, Pango = qs.Gtk, qs.Gdk, qs.GLib, qs.Gio, qs.Pango
+def make_windows():
+    from bar_panels import clock, colors, ui
+    from bar_panels.common import esc, spawn
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
     vertical = Gtk.Orientation.VERTICAL
 
-    class BarPanel(qs.BarWindow):
+    class BarPanel(ui.BarWindow):
         def __init__(self, title, middle):
             super().__init__(title, middle)
             self.page = Gtk.Box(orientation=vertical)
-            head = self.head_box = qs.margins(Gtk.Box(spacing=8), 12, 18, 12, 18)
-            wrap = qs.styled(Gtk.EventBox(), 'qs-head')
+            head = self.head_box = ui.margins(Gtk.Box(spacing=8), 12, 18, 12, 18)
+            wrap = ui.styled(Gtk.EventBox(), 'qs-head')
             wrap.add(head)
-            self.head_left, self.head_right = qs.text_label(''), qs.text_label('', 1.0)
+            self.head_left, self.head_right = ui.text_label(''), ui.text_label('', 1.0)
             head.pack_start(self.head_left, True, True, 0)
             head.pack_end(self.head_right, False, False, 0)
             self.page.pack_start(wrap, False, False, 0)
@@ -258,8 +250,8 @@ def make_windows(qs):
             self.connect('destroy', Gtk.main_quit)
 
         def head(self, title, right=''):
-            self.head_left.set_markup("<span foreground='#dcdfe3' weight='bold' size='11264'>%s</span>" % qs.esc(title))
-            self.head_right.set_markup("<span foreground='#8a959d'>%s</span>" % qs.esc(right))
+            self.head_left.set_markup("<span foreground='#dcdfe3' weight='bold' size='11264'>%s</span>" % esc(title))
+            self.head_right.set_markup("<span foreground='#8a959d'>%s</span>" % esc(right))
 
         def on_key(self, _w, e):
             if e.keyval == Gdk.KEY_Escape:
@@ -268,7 +260,7 @@ def make_windows(qs):
             return False
 
     def color(cr, value):
-        cr.set_source_rgb(*(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        cr.set_source_rgb(*colors.LOOK.rgb(value))
 
     def wheel(event, rest):
         """(whole steps down, what is left over) of a scroll event."""
@@ -289,17 +281,17 @@ def make_windows(qs):
             self.stamp = self.state = None
             self.stack = Gtk.Stack()
             self.pages(self.stack, Gtk.StackTransitionType.CROSSFADE)
-            self.page.pack_start(qs.margins(self.stack, 18, 18, 14, 18), False, False, 0)
+            self.page.pack_start(ui.margins(self.stack, 18, 18, 14, 18), False, False, 0)
 
             self.dial = self.drawing(self.draw_dial)
-            self.digits = qs.text_label('', 0.5, 'bp-clock')
+            self.digits = ui.text_label('', 0.5, 'bp-clock')
             self.add_page('clock', self.dial, self.digits)
 
-            self.stop_digits = qs.text_label('', 0.5, 'bp-clock')
+            self.stop_digits = ui.text_label('', 0.5, 'bp-clock')
             self.stop_go, self.stop_reset, buttons = self.buttons(self.stopwatch_go, self.stopwatch_reset)
             self.add_page('stopwatch', self.stop_digits, buttons)
 
-            self.timer_digits = qs.text_label('', 0.5, 'bp-clock')
+            self.timer_digits = ui.text_label('', 0.5, 'bp-clock')
             self.timer_edit = Gtk.EventBox(visible_window=False)
             self.timer_edit.add(self.timer_digits)
             self.timer_bar = Gtk.ProgressBar()      # the time left
@@ -308,7 +300,7 @@ def make_windows(qs):
             choice = Gtk.Box(spacing=5, homogeneous=True)
             for minutes in (-1,) + PRESETS + (1,):
                 step = len(choice.get_children()) in (0, len(PRESETS) + 1)
-                b = qs.styled(Gtk.Button(label=('%+d' if step else '%d') % minutes), 'qs-btn', 'bp-preset')
+                b = ui.styled(Gtk.Button(label=('%+d' if step else '%d') % minutes), 'qs-btn', 'bp-preset')
                 b.set_can_focus(False)
                 b.set_tooltip_text('One minute %s (mouse wheel)' % ('less' if minutes < 0 else 'more') if step
                                    else '%d min' % minutes)
@@ -318,18 +310,18 @@ def make_windows(qs):
                     self.presets[minutes] = b
             self.timer_line = Gtk.Stack()
             self.timer_line.add_named(choice, 'choice')
-            self.timer_ends = qs.text_label('', 0.5, 'bp-dim')
+            self.timer_ends = ui.text_label('', 0.5, 'bp-dim')
             self.timer_line.add_named(self.timer_ends, 'ends')
-            self.timer_hint = qs.text_label('', 0.5, 'bp-dim')
+            self.timer_hint = ui.text_label('', 0.5, 'bp-dim')
             self.timer_line.add_named(self.timer_hint, 'hint')
             self.timer_go, self.timer_reset, buttons = self.buttons(self.timer_start, self.timer_stop)
             self.add_page('timer', self.timer_edit, self.timer_bar, self.timer_line, buttons)
 
-            tabs = qs.margins(Gtk.Box(homogeneous=True, spacing=4), 0, 18, 14, 18)
+            tabs = ui.margins(Gtk.Box(homogeneous=True, spacing=4), 0, 18, 14, 18)
             self.tabs = {}
             for name, title in self.PAGES:
-                b = qs.styled(Gtk.Button(), 'bp-tab')
-                b.add(qs.text_label(title, 0.5))
+                b = ui.styled(Gtk.Button(), 'bp-tab')
+                b.add(ui.text_label(title, 0.5))
                 b.set_can_focus(False)
                 b.connect('clicked', lambda *_a, name=name: self.show_page(name))
                 tabs.pack_start(b, True, True, 0)
@@ -358,7 +350,7 @@ def make_windows(qs):
         def buttons(self, on_go, on_reset):
             box = Gtk.Box(spacing=8, homogeneous=True)
             box.set_halign(Gtk.Align.CENTER)
-            go, reset = qs.styled(Gtk.Button(), 'qs-btn', 'bp-big', 'primary'), qs.styled(Gtk.Button(label='Reset'), 'qs-btn', 'bp-big')
+            go, reset = ui.styled(Gtk.Button(), 'qs-btn', 'bp-big', 'primary'), ui.styled(Gtk.Button(label='Reset'), 'qs-btn', 'bp-big')
             for b, action in ((go, on_go), (reset, on_reset)):
                 b.set_size_request(112, -1)
                 b.set_can_focus(False)
@@ -381,14 +373,14 @@ def make_windows(qs):
 
         def load(self):
             """Reads the file again if it changed; quick-tray does that when the timer ends."""
-            stamp = os.stat(qs.CLOCK).st_mtime_ns if os.path.exists(qs.CLOCK) else 0
+            stamp = os.stat(clock.CLOCK).st_mtime_ns if os.path.exists(clock.CLOCK) else 0
             if stamp != self.stamp:
-                self.stamp, self.state = stamp, qs.read_clock()
+                self.stamp, self.state = stamp, clock.read_clock()
 
         def change(self, part, **values):
             self.load()
             self.state[part].update(values)
-            qs.write_clock(self.state)
+            clock.write_clock(self.state)
             self.tick()
 
         def elapsed(self):
@@ -480,7 +472,7 @@ def make_windows(qs):
                         self.typed or "<span foreground='#5e6a73'>%s</span>" % span_text(left)))
                     length = self.typed_length() if self.typed else None
                     self.timer_hint.set_text(
-                        qs.length_text(length) + ', Enter starts' if length
+                        clock.length_text(length) + ', Enter starts' if length
                         else 'The limit is 23:59:59' if (typed_seconds(self.typed) if self.typed else 0)
                         else '25 = minutes, 1:30 = min:sec')
                 else:
@@ -603,22 +595,22 @@ def make_windows(qs):
             self.scrolled = 0.0
             bar = self.head_box     # the month and its arrows are the title
             bar.remove(self.head_left)
-            self.month = qs.styled(Gtk.Button(), 'qs-link', 'bp-month')
+            self.month = ui.styled(Gtk.Button(), 'qs-link', 'bp-month')
             self.month.set_tooltip_text('Back to today')
             self.month.connect('clicked', lambda *_: self.go(self.today))
             bar.pack_start(self.month, False, False, 0)
             for icon, step, tip in (('go-next-symbolic', 1, 'Next month'),
                                     ('go-previous-symbolic', -1, 'Previous month')):
-                b = qs.icon_button(icon, tip=tip)
+                b = ui.icon_button(icon, tip=tip)
                 b.image.set_pixel_size(18)
                 b.connect('clicked', lambda *_a, step=step: self.move_month(step))
                 bar.pack_end(b, False, False, 0)
-            grid = qs.margins(Gtk.Grid(column_homogeneous=True, row_spacing=3), 12, 14, 12, 14)
+            grid = ui.margins(Gtk.Grid(column_homogeneous=True, row_spacing=3), 12, 14, 12, 14)
             for i, day in enumerate(DAYS):
-                grid.attach(qs.margins(qs.text_label(day, 0.5, 'bp-dim'), 0, 0, 6, 0), i, 0, 1, 1)
+                grid.attach(ui.margins(ui.text_label(day, 0.5, 'bp-dim'), 0, 0, 6, 0), i, 0, 1, 1)
             self.cells = []
             for i in range(42):     # always six weeks, so the window keeps its height
-                label = qs.text_label('', 0.5)
+                label = ui.text_label('', 0.5)
                 label.set_size_request(34, 30)
                 label.set_halign(Gtk.Align.CENTER)
                 grid.attach(label, i % 7, 1 + i // 7, 1, 1)
@@ -683,14 +675,14 @@ def make_windows(qs):
         def __init__(self, middle, programs, sort):
             super().__init__('Programs', middle)
             self.programs, self.sort, self.data = programs, sort, (0, [])
-            grid = qs.margins(Gtk.Grid(row_spacing=8, column_spacing=14), 12, 18, 14, 18)
-            name = qs.text_label('Program', 0.0, 'bp-dim')
+            grid = ui.margins(Gtk.Grid(row_spacing=8, column_spacing=14), 12, 18, 14, 18)
+            name = ui.text_label('Program', 0.0, 'bp-dim')
             name.set_hexpand(True)
             grid.attach(name, 0, 0, 1, 1)
             self.heads = {}
             for i, (key, title) in enumerate((('cpu', 'CPU'), ('memory', 'Memory'))):
-                b = qs.styled(Gtk.Button(), 'bp-sort')
-                b.add(qs.text_label(title, 1.0))
+                b = ui.styled(Gtk.Button(), 'bp-sort')
+                b.add(ui.text_label(title, 1.0))
                 b.set_tooltip_text('Sort by %s' % (title if key == 'cpu' else 'memory'))
                 b.set_can_focus(False)
                 b.connect('clicked', lambda *_a, key=key: self.sort_by(key))
@@ -698,7 +690,7 @@ def make_windows(qs):
                 self.heads[key] = b
             self.rows = []
             for i in range(ROWS):
-                cells = qs.text_label(' '), qs.text_label('', 1.0), qs.text_label('', 1.0)
+                cells = ui.text_label(' '), ui.text_label('', 1.0), ui.text_label('', 1.0)
                 cells[0].set_max_width_chars(1)     # a long name is cut, not the window made wider
                 cells[1].set_width_chars(6)
                 cells[2].set_width_chars(7)
@@ -707,11 +699,11 @@ def make_windows(qs):
                 self.rows.append(cells)
             self.page.pack_start(grid, False, False, 0)
             if shutil.which('btm'):
-                link = qs.styled(Gtk.Button(label='Open btm'), 'qs-link')
-                link.connect('clicked', lambda *_: (qs.spawn(['urxvt', '-e', 'btm']), self.destroy()))
-                foot = qs.margins(Gtk.Box(), 8, 14, 8, 14)
+                link = ui.styled(Gtk.Button(label='Open btm'), 'qs-link')
+                link.connect('clicked', lambda *_: (spawn(['urxvt', '-e', 'btm']), self.destroy()))
+                foot = ui.margins(Gtk.Box(), 8, 14, 8, 14)
                 foot.pack_start(link, False, False, 0)
-                wrap = qs.margins(qs.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
+                wrap = ui.margins(ui.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
                 wrap.add(foot)
                 self.page.pack_start(wrap, False, False, 0)
             self.update()
@@ -746,7 +738,7 @@ def make_windows(qs):
                     continue
                 title, count, percent, size = top[i]
                 name.set_markup("<span foreground='#dcdfe3'>%s</span>%s" % (
-                    qs.esc(title), "<span foreground='#8a959d' size='small'>  %d processes</span>" % count
+                    esc(title), "<span foreground='#8a959d' size='small'>  %d processes</span>" % count
                     if count > 1 else ''))
                 for cell, text, key in ((cpu, percent_text(percent), 'cpu'), (memory, size_text(size), 'memory')):
                     cell.set_markup("<span foreground='%s'>%s</span>" % (
@@ -768,12 +760,12 @@ def make_windows(qs):
             self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.scroll.add(self.body)
             self.page.pack_start(self.scroll, False, False, 0)
-            self.again = qs.styled(Gtk.Button(label='Check again'), 'qs-btn')
+            self.again = ui.styled(Gtk.Button(label='Check again'), 'qs-btn')
             self.again.set_can_focus(False)
             self.again.connect('clicked', lambda *_: self.run(['system-check', '--now']))
-            foot = qs.margins(Gtk.Box(), 9, 14, 9, 14)
+            foot = ui.margins(Gtk.Box(), 9, 14, 9, 14)
             foot.pack_start(self.again, False, False, 0)
-            self.foot = qs.margins(qs.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
+            self.foot = ui.margins(ui.styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
             self.foot.add(foot)
             self.page.pack_start(self.foot, False, False, 0)
             self.fill(read_check())
@@ -784,7 +776,7 @@ def make_windows(qs):
         # -------- layout
         def words(self, text, *classes, markup=False):
             """A label that wraps (at any character if a word is too long) instead of widening the window."""
-            lab = qs.styled(qs.text_label('', 0.0), *classes)
+            lab = ui.styled(ui.text_label('', 0.0), *classes)
             if markup:
                 lab.set_markup(text)
             else:
@@ -795,20 +787,20 @@ def make_windows(qs):
             return lab
 
         def note(self, text, shade='#8a959d', size='medium'):
-            self.body.pack_start(qs.margins(self.words("<span foreground='%s' size='%s'>%s</span>"
-                                                       % (shade, size, qs.esc(text)), markup=True),
+            self.body.pack_start(ui.margins(self.words("<span foreground='%s' size='%s'>%s</span>"
+                                                       % (shade, size, esc(text)), markup=True),
                                             16, 18, 16, 18), False, False, 0)
 
         def problem(self, p, line):
             """One problem; line: draw the thin separator below it."""
             title = str(p.get('title') or p.get('id') or 'Problem')
-            box = qs.margins(Gtk.Box(orientation=vertical, spacing=6), 12, 18, 12, 18)
+            box = ui.margins(Gtk.Box(orientation=vertical, spacing=6), 12, 18, 12, 18)
             top = Gtk.Box(spacing=9)
-            mark = qs.styled(Gtk.Box(), 'bp-mark', *(['note'] if p.get('kind') == 'note' else []))
+            mark = ui.styled(Gtk.Box(), 'bp-mark', *(['note'] if p.get('kind') == 'note' else []))
             mark.set_valign(Gtk.Align.START)    # by the first line of a title that wraps
             mark.set_margin_top(7)
             top.pack_start(mark, False, False, 0)
-            top.pack_start(self.words("<span foreground='#dcdfe3' weight='bold'>%s</span>" % qs.esc(title),
+            top.pack_start(self.words("<span foreground='#dcdfe3' weight='bold'>%s</span>" % esc(title),
                                       markup=True), True, True, 0)
             box.pack_start(top, False, False, 0)
             if isinstance(p.get('since'), (int, float)):
@@ -821,19 +813,19 @@ def make_windows(qs):
                 fix.set_selectable(True)
                 fix.set_can_focus(False)    # a label that can take the focus starts with its text selected
                 fix.connect('button-press-event', lambda w, e: (w.set_can_focus(True), False)[1])    # for Ctrl+C
-                well = qs.styled(Gtk.Box(), 'bp-fix')
+                well = ui.styled(Gtk.Box(), 'bp-fix')
                 well.pack_start(fix, True, True, 0)
                 box.pack_start(well, False, False, 0)
             if p.get('can_mark_known') is True and p.get('id'):
                 # a kernel message: harmless from now on; a log check: solved, later messages count
-                b = qs.styled(Gtk.Button(label='Mark as solved' if p.get('kind') == 'log' else 'Mark as known'),
+                b = ui.styled(Gtk.Button(label='Mark as solved' if p.get('kind') == 'log' else 'Mark as known'),
                               'qs-btn', 'bp-small')
                 b.set_can_focus(False)
                 b.set_halign(Gtk.Align.START)
                 b.connect('clicked', lambda *_: self.run(['system-check', 'known', str(p['id'])], b))
                 box.pack_start(b, False, False, 0)
                 self.marks.append(b)
-            wrap = qs.styled(Gtk.EventBox(), 'qs-head') if line else Gtk.EventBox()
+            wrap = ui.styled(Gtk.EventBox(), 'qs-head') if line else Gtk.EventBox()
             wrap.add(box)
             return wrap
 
@@ -904,21 +896,23 @@ def make_windows(qs):
 
 def main():
     panel = sys.argv[1] if len(sys.argv) > 1 else ''
-    if panel == 'bat':
-        os.execv(QUICK_SETTINGS, [QUICK_SETTINGS, 'power'])
     if panel not in VIEWS:      # a panel without a window, such as DND
         return
     view = VIEWS[panel]
     middle = int(sys.argv[2]) if len(sys.argv) > 2 else None
     more = [Programs(), view] if view in ('cpu', 'memory') else []    # the first reading, before GTK loads
-    qs = load_quick_settings()
-    qs.GLib.set_prgname('bar-panel')
-    if not qs.Gtk.init_check(sys.argv)[0]:
+    from bar_panels import ui
+    ui.GLib.set_prgname('bar-panel')
+    if not ui.Gtk.init_check(sys.argv)[0]:
         sys.exit('bar-panel: cannot open display')
-    if not qs.click_turn(NAME, view):
+    if not ui.click_turn(NAME, view):
         return
-    window = make_windows(qs)[view]
-    qs.run_window(NAME, lambda: window(middle, *more), qs.CSS + CSS)
+    if view == 'battery':
+        from bar_panels.panel import Panel
+        ui.run_window(NAME, lambda: Panel('power', middle))
+        return
+    window = make_windows()[view]
+    ui.run_window(NAME, lambda: window(middle, *more), ui.CSS + CSS)
 
 
 if __name__ == '__main__':

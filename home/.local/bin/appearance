@@ -1,0 +1,536 @@
+#!/usr/bin/python3
+"""Change the colours and the shape of the desktop (2026-12-22).
+
+  appearance                      show what is chosen
+  appearance list                 show what can be chosen
+  appearance set KEY=VALUE ...    a colour (accent=#6baaee, bar_background=slate, load_high=#ff1a3c;
+                                  bar_accent=same goes back), corners= or motion=on|off
+  appearance theme NAME           take the colours of a theme
+  appearance save NAME            save the colours as an own theme (replaces one of that name)
+  appearance delete NAME          delete an own theme
+  appearance undo                 go back to what was chosen before
+  appearance default              the original look
+  appearance resume               at login: write the files again and load the terminal colours
+  appearance wallpaper WHERE      choose a picture or video; WHERE is desktop, login or lock
+
+The page "Appearance" of quick-settings does the same with the mouse. How the colours are made
+is described in bar_panels/colors.py. The original files are never changed, except one line each
+in xsettingsd.conf (the theme's name, animations) and two in flameshot.ini. Everything else that
+is written lies in ~/.config/appearance, ~/.config/dunst/dunstrc.d/90-appearance.conf,
+~/.themes/AMOLED-Black-* and /usr/local/share/login-screen/colors, and "default" removes it
+(own themes stay).
+
+What follows at once: the bar, the tray buttons, notifications, GTK programs and open terminals.
+Panels, the program menu, the lock and the login screen follow the next time they open.
+"""
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+from bar_panels import colors  # noqa: E402
+
+HOME, FOLDER = colors.HOME, colors.FOLDER
+CONFIG = os.path.dirname(FOLDER)
+PREVIOUS = os.path.join(FOLDER, 'previous.json')
+TABLE = os.path.join(FOLDER, 'colors')                      # for dmenu and claude-askpass
+BAR_TABLE = os.path.join(FOLDER, 'bar')                     # for dwm
+LOGIN_TABLE = '/usr/local/share/login-screen/colors'        # for the login screen and the lock
+TERMINAL = os.path.join(FOLDER, 'Xresources')
+PROMPT = os.path.join(FOLDER, 'prompt.sh')                  # read by ~/.bashrc
+FASTFETCH = os.path.join(FOLDER, 'fastfetch.jsonc')
+ICONS = os.path.join(FOLDER, 'icons')
+DUNSTRC = os.path.join(CONFIG, 'dunst', 'dunstrc')
+DUNST = os.path.join(CONFIG, 'dunst', 'dunstrc.d', '90-appearance.conf')
+XSETTINGS = os.path.join(CONFIG, 'xsettingsd', 'xsettingsd.conf')
+FLAMESHOT = os.path.join(CONFIG, 'flameshot', 'flameshot.ini')
+THEMES = os.path.join(HOME, '.themes')
+THEME = 'AMOLED-Black'
+DUNST_RADIUS = 10
+
+# The colours in the sources of dwm and dmenu (config.h), the lock (lock_common.h), login-ui and
+# claude-askpass. The C programs read at most 128.
+# A colour that is missing here keeps its original value there.
+TABLE_COLOURS = '''
+    101216 101318 3a4045 dcdfe2 d1d7dd a9bbc5 6baaee 1d355a 262c36 e2e4e8 161c28 bce2f8 e1e5e8
+    0f1216 dcdfe3 284672 5e6a73 1a1e22
+    c0c6cb 8a959d 6f7e87 3c4247
+    13161c 2b3238 416cb2 3760a3 d8dbde 1d2126 1a1f26 394047
+    ff8a1f ff1a3c 39ff14 1e9e3a ff4050 e5646e'''.split()
+# Terminal: resource, OSC number that changes it in an open one, original colour. These follow the
+# text and the accent; the background and the six colours have settings of their own.
+TERMINAL_COLOURS = (('foreground', '10', '#d1d7dd'), ('cursorColor', '12', '#6baaee'),
+                    ('highlightColor', '17', '#1d355a'), ('highlightTextColor', '19', '#e2e4e8'),
+                    ('colorUL', '707', '#6baaee'), ('color8', '4;8', '#5c6670'), ('color7', '4;7', '#a9bbc5'),
+                    ('color15', '4;15', '#dcdfe2'))
+PROMPT_COLOURS = (('accent', '#6baaee'), ('accent2', '#508fec'), ('dim', '#57636b'), ('soft', '#97a5af'),
+                  ('text', '#e2e4e8'))
+FLAMESHOT_COLOURS = (('uiColor', '#3760a3'), ('contrastUiColor', '#6baaee'))
+
+
+def say(message):
+    print('appearance: %s' % message, file=sys.stderr)
+
+
+# ---------------------------------------------------------------- files
+def load(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def store(path, text):
+    """Replace the file in one step, or remove it when text is None. True when it changed."""
+    if load(path) == text:
+        return False
+    if text is None:
+        os.unlink(path)
+        return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    new = '%s.%d.new' % (path, os.getpid())
+    try:
+        with open(new, 'w') as f:
+            f.write(text)
+        os.chmod(new, 0o644)
+        os.replace(new, path)
+    finally:
+        if os.path.exists(new):
+            os.unlink(new)
+    return True
+
+
+def table(look):
+    if look.plain and look.scale == 1:
+        return None
+    lines = ['#%s %s' % (c, look.colour('#' + c)) for c in TABLE_COLOURS if look.colour('#' + c) != '#' + c]
+    return '\n'.join(['radius %d' % look.radius(10)] + lines) + '\n'
+
+
+def terminal_colours(look):
+    """Every colour of the terminal: resource, OSC number, original, chosen."""
+    settings = look.settings
+    result = [(name, code, old, look.colour(old)) for name, code, old in TERMINAL_COLOURS]
+    back = colors.shown(settings, 'term_background')
+    result += [('background', '11', colors.TERM_BACKGROUND, back),
+               ('borderColor', '708', colors.TERM_BACKGROUND, back)]
+    for key, (_, old, bright, number) in colors.TERMINAL.items():
+        new = colors.shown(settings, key)
+        pale = bright if new == old else colors.to_hex(
+            *colors.related(bright, colors.to_lch(old), colors.to_lch(new)))
+        result += [('color%d' % number, '4;%d' % number, old, new),
+                   ('color%d' % (number + 8), '4;%d' % (number + 8), bright, pale)]
+    return result
+
+
+def terminal(look):
+    return ''.join('URxvt.%s: %s\n' % (name, new) for name, _, old, new in terminal_colours(look)
+                   if new != old) or None
+
+
+def prompt(look):
+    if all(look.colour(old) == old for _, old in PROMPT_COLOURS):
+        return None
+    return ''.join("__ui_%s='%s'\n" % (name, ';'.join(str(int(look.colour(old)[i:i + 2], 16)) for i in (1, 3, 5)))
+                   for name, old in PROMPT_COLOURS)
+
+
+def fastfetch(look):
+    text = load(os.path.join(CONFIG, 'fastfetch', 'config.jsonc'))
+    if look.plain or text is None:
+        return None
+
+    def one(m):
+        r, g, b = (int(look.colour('#%02x%02x%02x' % tuple(int(m[i]) for i in (1, 2, 3)))[k:k + 2], 16)
+                   for k in (1, 3, 5))
+        return '38;2;%d;%d;%d' % (r, g, b)
+    new = re.sub(r'38;2;(\d{1,3});(\d{1,3});(\d{1,3})', one, text)
+    return new if new != text else None
+
+
+def dunst(look):
+    """Only the lines of dunstrc that change, in their sections, and the icons they name."""
+    if look.plain and look.scale == 1:
+        return None, {}
+    result, icons, section, named = [], {}, None, None
+    for line in (load(DUNSTRC) or '').splitlines():
+        text = line.strip()
+        if re.fullmatch(r'\[[^]]+\]', text):
+            section = text
+            continue
+        if not text or text[0] in '#;' or '=' not in text:
+            continue
+        key, value = (part.strip() for part in text.split('=', 1))
+        new = look.text(value)
+        if section == '[global]' and key == 'corner_radius':
+            new = str(look.radius(DUNST_RADIUS))
+        elif key == 'new_icon' and value.endswith('.svg'):
+            picture = load(os.path.expanduser(value))
+            if picture is not None and look.text(picture) != picture:
+                icons[os.path.basename(value)] = look.text(picture)
+                new = os.path.join(ICONS, os.path.basename(value))
+        if new != value:
+            if section != named:
+                result.append('\n' + section)
+                named = section
+            result.append('    %s = %s' % (key, new))
+    if not result:
+        return None, {}
+    return '# Written by appearance from dunstrc. Change dunstrc, not this file.\n' + '\n'.join(result) + '\n', icons
+
+
+def write_icons(icons):
+    for path in glob.glob(os.path.join(ICONS, '*')):
+        if os.path.basename(path) not in icons:
+            os.unlink(path)
+    for name, picture in icons.items():
+        store(os.path.join(ICONS, name), picture)
+    if not icons and os.path.isdir(ICONS):
+        os.rmdir(ICONS)
+
+
+def write_theme(look):
+    """The GTK theme in the chosen colours; returns its name. A new name for each look, because
+    running programs load a theme again only when the name changes."""
+    if look.plain and look.scale == 1:
+        return THEME
+    base = os.path.join(THEMES, THEME)
+    parts = [(name, load(os.path.join(base, name))) for name in
+             ('gtk-3.0/gtk.css', 'gtk-4.0/gtk.css', 'gtk-2.0/gtkrc')]
+    originals = [(name, text) for name, text in parts if text is not None]
+    parts = [(name, look.css(text)) for name, text in originals]
+    if parts == originals:                  # chosen were only colours that the theme does not have
+        return THEME
+    name = '%s-%s' % (THEME, hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:8])
+    folder = os.path.join(THEMES, name)
+    if os.path.isdir(folder):
+        return name
+    work = '%s.new' % folder
+    shutil.rmtree(work, ignore_errors=True)
+    for part, text in parts:
+        os.makedirs(os.path.dirname(os.path.join(work, part)))
+        with open(os.path.join(work, part), 'w') as f:
+            f.write(text)
+    for part in ('gtk-3.0', 'gtk-4.0'):
+        for other in os.listdir(os.path.join(base, part)):
+            if other != 'gtk.css':          # the pictures and gtk-dark.css are the original ones
+                os.symlink(os.path.join('..', '..', THEME, part, other), os.path.join(work, part, other))
+    with open(os.path.join(work, 'index.theme'), 'w') as f:
+        f.write(re.sub(r'(?m)^(Name|GtkTheme|MetacityTheme)=.*', lambda m: '%s=%s' % (m[1], name),
+                       load(os.path.join(base, 'index.theme')) or ''))
+    os.rename(work, folder)
+    return name
+
+
+def remove_old_themes(keep):
+    for path in glob.glob(os.path.join(THEMES, THEME + '-*')):
+        if re.fullmatch(re.escape(THEME) + r'-[0-9a-f]{8}(\.new)?', os.path.basename(path)) \
+                and os.path.basename(path) != keep:
+            shutil.rmtree(path)
+
+
+def edit(path, changes):
+    """Change the value of single lines: changes is a list of (pattern before the value, value)."""
+    text = load(path)
+    if text is None:
+        return False
+    new = text
+    for before, value in changes:
+        new = re.sub('(?m)^(%s).*$' % before, lambda m: m[1] + value, new)
+    return store(path, new)
+
+
+# ---------------------------------------------------------------- the running session
+def run(*argv):
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        say('%s: %s' % (argv[0], e))
+        return None
+    if done.returncode:
+        say('%s: %s' % (' '.join(argv), (done.stderr or done.stdout).strip() or 'exit %d' % done.returncode))
+        return None
+    return done.stdout
+
+
+def terminals():
+    """The /dev/pts of every urxvt on this display. urxvt hides its own environment (it runs with
+    the group utmp), so the program in it, a shell as a rule, tells the display."""
+    urxvts, others = set(), []
+    display = os.environ.get('DISPLAY', '').split('.')[0]
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        try:
+            with open('/proc/%s/stat' % pid) as f:
+                head, tail = f.read().rsplit(')', 1)
+        except OSError:                     # it has just ended
+            continue
+        name, tail = head.split('(', 1)[1], tail.split()
+        if name in ('urxvt', 'urxvtd'):
+            urxvts.add(pid)
+        elif os.major(int(tail[4])) in range(136, 144):
+            others.append((pid, tail[1], int(tail[4])))
+    numbers = set()
+    for pid, parent, n in others:
+        if parent not in urxvts:
+            continue
+        try:
+            with open('/proc/%s/environ' % pid, errors='replace') as f:
+                shown = [item[8:].split('.')[0] for item in f.read().split('\0') if item.startswith('DISPLAY=')]
+        except OSError:                     # ended, or of another user
+            continue
+        if display in shown:
+            numbers.add(n)
+    return ['/dev/pts/%d' % (os.minor(n) + 256 * (os.major(n) - 136)) for n in sorted(numbers)]
+
+
+def recolour_terminals(look):
+    text = ''.join('\033]%s;%s\007' % (code, new) for _, code, _, new in terminal_colours(look)).encode()
+    for path in terminals():
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+            try:
+                os.write(fd, text)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            say('%s: %s' % (path, e.strerror))
+
+
+def bar_colour():
+    """The bar's background as dwm uses it now, or None when this dwm does not tell."""
+    m = re.search(r'"(#[0-9a-fA-F]{6})"', run('xprop', '-root', '_DWM_BAR_COLOR') or '')
+    return m[1].lower() if m else None
+
+
+def tell_dwm(look):
+    """Ask dwm to read its colours again and wait until it has."""
+    known = bar_colour()
+    run('xprop', '-root', '-f', '_APPEARANCE_CHANGED', '32c', '-set', '_APPEARANCE_CHANGED',
+        str(int(time.time()) & 0x7fffffff))
+    wanted, end = look.colour('#101216'), time.monotonic() + 1
+    while known and known != wanted and time.monotonic() < end:
+        time.sleep(0.03)
+        known = bar_colour()
+
+
+def apply(settings, resume=False):
+    look = colors.Look(settings)
+    bar, notify, apps, lock, term = (colors.Look(settings, part) for part in ('bar', 'notify', 'apps', 'lock', 'term'))
+    os.makedirs(FOLDER, exist_ok=True)
+    store(TABLE, table(look))
+    bar_changed = store(BAR_TABLE, table(bar))
+    try:
+        store(LOGIN_TABLE, table(lock))
+    except OSError as e:
+        say('the lock and the login screen keep their colours: %s' % e)
+    terminal_changed = store(TERMINAL, terminal(term))
+    store(PROMPT, prompt(term))
+    store(FASTFETCH, fastfetch(term))
+    rules, icons = dunst(notify)
+    write_icons(icons)
+    dunst_changed = store(DUNST, rules)
+    folder = os.path.dirname(DUNST)
+    if rules is None and os.path.isdir(folder) and not os.listdir(folder):
+        os.rmdir(folder)
+    theme = write_theme(apps)
+    theme_changed = edit(XSETTINGS, [('Net/ThemeName ', '"%s"' % theme),
+                                     ('Gtk/EnableAnimations ', '1' if settings['motion'] else '0')])
+    edit(FLAMESHOT, [(name + '=', apps.colour(old)) for name, old in FLAMESHOT_COLOURS])
+
+    if not os.environ.get('DISPLAY'):
+        remove_old_themes(theme)
+        return
+    if theme_changed:
+        run('pkill', '-HUP', '-x', '-u', str(os.getuid()), 'xsettingsd')
+    remove_old_themes(theme)
+    if resume or terminal_changed:
+        for path in (os.path.join(HOME, '.Xresources'), TERMINAL):
+            if os.path.exists(path):
+                run('xrdb', '-merge', path)
+    if terminal_changed:
+        recolour_terminals(term)
+    if dunst_changed:
+        run('dunstctl', 'reload')
+    if bar_changed:
+        tell_dwm(bar)
+        if not resume:
+            run('dwm-services', 'restart', 'quick-tray')
+
+
+def choose(settings):
+    """Remember the old choice for undo, save the new one and apply it."""
+    old = colors.read()
+    if settings != old:
+        store(PREVIOUS, json.dumps(colors.changed(old), indent=1) + '\n')
+    new = colors.changed(settings)
+    store(colors.SETTINGS, json.dumps(new, indent=1) + '\n' if new else None)
+    apply(settings)
+
+
+def find_theme(name):
+    known = {**colors.THEMES, **colors.own_themes()}
+    for title, theme in known.items():
+        if title.lower() == ' '.join(name.lower().split()):
+            return theme
+    sys.exit('appearance: no theme "%s" (see appearance list)' % name)
+
+
+def change_themes(verb, name):
+    """Save the present colours as an own theme, or delete one."""
+    own, title = colors.own_themes(), colors.theme_name(name)
+    if title is None:
+        sys.exit('appearance: "%s" cannot be the name of an own theme: 1 to 20 characters, and not the name '
+                 'of a theme that comes with it' % name)
+    same = next((t for t in own if t.lower() == title.lower()), None)
+    if verb == 'delete':
+        if same is None:
+            sys.exit('appearance: no own theme "%s"' % name)
+        del own[same]
+    else:
+        if same is None and len(own) >= colors.MOST_THEMES:
+            sys.exit('appearance: %d own themes are the most; delete one first' % colors.MOST_THEMES)
+        own[same or title] = {k: v for k, v in colors.changed(colors.read()).items() if k in colors.COLOURS}
+    store(colors.OWN_THEMES, json.dumps(own, indent=1, ensure_ascii=False) + '\n' if own else None)
+
+
+# ---------------------------------------------------------------- wallpaper
+def wallpaper(where):
+    import gi
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import GLib, Gtk
+    GLib.set_prgname('appearance')
+    if not Gtk.init_check(sys.argv)[0]:
+        sys.exit('appearance: cannot open display')
+    titles = {'desktop': 'Desktop wallpaper', 'login': 'Login screen background', 'lock': 'Lock screen background'}
+    dialog = Gtk.FileChooserDialog(title=titles[where], action=Gtk.FileChooserAction.OPEN)
+    dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Use', Gtk.ResponseType.ACCEPT)
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+    dialog.set_position(Gtk.WindowPosition.CENTER)
+    dialog.set_default_size(960, 640)
+    kinds = Gtk.FileFilter()
+    kinds.set_name('Pictures and videos')
+    kinds.add_mime_type('image/*')
+    kinds.add_mime_type('video/*')
+    dialog.add_filter(kinds)
+    folder = next((p for p in (os.path.join(HOME, 'wallpapers'), os.path.join(HOME, 'Pictures'))
+                   if os.path.isdir(p)), HOME)
+    dialog.set_current_folder(folder)
+    path = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
+    dialog.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+    if not path:
+        return
+    try:
+        done = subprocess.run(['dwm-wallpaper', where, path], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        error = (done.stderr.strip() or 'exit %d' % done.returncode) if done.returncode else None
+    except OSError as e:
+        error = str(e)
+    if error:
+        say(error)
+        subprocess.run(['notify-send', '-u', 'critical', titles[where] + ' not changed', error[-400:]])
+    elif where != 'desktop':            # nothing to see on this screen
+        subprocess.run(['notify-send', titles[where] + ' changed', os.path.basename(path)])
+
+
+# ---------------------------------------------------------------- command line
+def parse(words):
+    settings = colors.read()
+    for word in words:
+        key, equal, value = word.partition('=')
+        if not equal or key not in settings:
+            sys.exit('appearance: not a setting: %s (see appearance list)' % word)
+        value = value.lower()
+        if key == 'motion':
+            if value not in ('on', 'off'):
+                sys.exit('appearance: motion is on or off')
+            settings[key] = value == 'on'
+        elif key == 'corners':
+            if value not in colors.CORNERS:
+                sys.exit('appearance: corners are %s' % ', '.join(colors.CORNERS))
+            settings[key] = value
+        elif value in ('same', 'original'):
+            settings[key] = colors.DEFAULT[key]
+        else:
+            value = {n.lower(): c for n, c in colors.SUGGESTED[colors.kind_of(key)]}.get(value, value)
+            if not colors.is_colour(value):
+                sys.exit('appearance: %s cannot be "%s" (see appearance list)' % (key, value))
+            settings[key] = colors.fit(key, value)
+            if settings[key] != value:
+                say('%s: %s instead of %s, so that text stays readable' % (key, settings[key], value))
+    return colors.clean(settings)
+
+
+def show(settings):
+    for key, value in settings.items():
+        if key in colors.COLOURS:
+            if value is None:
+                continue
+            names = {c: name for name, c in colors.SUGGESTED[colors.kind_of(key)]}
+            value += ' (%s)' % names[value] if value in names else ''
+        elif key == 'motion':
+            value = 'on' if value else 'off'
+        print('%-17s %s' % (key, value))
+
+
+def show_choices():
+    print('Colours: #rrggbb or a name. Without a value of their own they are as everywhere, or original.')
+    print('  everywhere  %s' % ' '.join(colors.GENERAL))
+    for part, (_, kinds) in colors.PARTS.items():
+        extra = list(colors.TERMINAL) if part == 'term' else []
+        print('  %-11s %s' % (part, ' '.join(['%s_%s' % (part, kind) for kind in kinds] + extra)))
+    print('  meaning     %s' % ' '.join(colors.SIGNALS))
+    print('Names:')
+    for kind, known in colors.SUGGESTED.items():
+        print('  %-11s %s' % (kind, ', '.join(name.lower() for name, _ in known)))
+    print('Corners: %s' % ', '.join(colors.CORNERS))
+    print('Motion: on, off')
+    print('Themes: %s' % ', '.join(colors.THEMES))
+    own = colors.own_themes()
+    if own:
+        print('Own themes: %s' % ', '.join(own))
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        show(colors.read())
+        return
+    if args == ['list']:
+        show_choices()
+        return
+    if args[0] == 'wallpaper' and len(args) == 2 and args[1] in ('desktop', 'login', 'lock'):
+        wallpaper(args[1])
+        return
+    named = args[0] in ('set', 'theme', 'save', 'delete')
+    if not named and args[0] not in ('undo', 'default', 'resume') or (len(args) > 1) != named:
+        sys.exit(0 if print(__doc__.strip()) or args[0] in ('-h', '--help') else 2)
+    os.makedirs(FOLDER, exist_ok=True)
+    lock = os.open(FOLDER, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    fcntl.flock(lock, fcntl.LOCK_EX)        # one change after the other
+    if args[0] == 'set':
+        choose(parse(args[1:]))
+    elif args[0] == 'theme':
+        choose(colors.with_theme(colors.read(), find_theme(' '.join(args[1:]))))
+    elif args[0] in ('save', 'delete'):
+        change_themes(args[0], ' '.join(args[1:]))
+    elif args[0] == 'default':
+        choose(dict(colors.DEFAULT))
+    elif args[0] == 'undo':
+        if not os.path.exists(PREVIOUS):
+            sys.exit('appearance: nothing to undo')
+        choose(colors.read(PREVIOUS))
+    else:
+        apply(colors.read(), resume=True)
+
+
+if __name__ == '__main__':
+    main()

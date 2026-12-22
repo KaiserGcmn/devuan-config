@@ -451,18 +451,6 @@ def esc(s):
     return html.escape(s, quote=False)
 
 
-def load_motion():
-    """panel_motion.py lies beside this file."""
-    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True    # no __pycache__ in ~/.local/bin
-    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-    try:
-        import panel_motion
-    finally:
-        sys.path.pop(0)
-        sys.dont_write_bytecode = keep
-    return panel_motion
-
-
 def run_panel():
     import gi
     gi.require_version('Gtk', '3.0')
@@ -492,7 +480,11 @@ def run_panel():
     def dnd_on():
         return level() >= DND_LEVEL
 
-    class Panel(load_motion().SlideWindow):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+    from bar_panels import motion
+    motion.colors.paint_labels(Gtk)
+
+    class Panel(motion.SlideWindow):
         WIDTH = 420
 
         def __init__(self):
@@ -824,7 +816,7 @@ def run_panel():
                 self.leave()
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(CSS)
+    provider.load_from_data(motion.colors.LOOK.css(CSS))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     # Single instance: two toggles at the same moment must not open two panels.

@@ -1,0 +1,422 @@
+Restart and Shut down buttons for the lock screen, and blanking while the
+password prompt is up. Against xsecurelock 1.9.0 (Debian 1.9.0-1 has no
+patches of its own).
+
+Rebuilt on 2026-12-22 from the debug information of the installed binary, the
+source had been lost. With the old build options this patch alone gives that
+binary back byte for byte (./build.sh check). The comments are new.
+
+--- a/main.c
++++ b/main.c
+@@ -71,6 +71,7 @@
+ #include "version.h"        // for git_version
+ #include "wait_pgrp.h"      // for WaitPgrp
+ #include "wm_properties.h"  // for SetWMProperties
++#include "power_button.h"   // for PowerButtonInit, PowerButtonEvent...
+ 
+ /*! \brief How often (in times per second) to watch child processes.
+  *
+@@ -102,7 +103,7 @@
+  * Note that proper use of this also would require a way to forward click
+  * events to the auth helper, which doesn't exist yet.
+  */
+-#undef SHOW_CURSOR_DURING_AUTH
++#define SHOW_CURSOR_DURING_AUTH
+ 
+ /*! \brief Exhaustive list of all mouse related X11 events.
+  *
+@@ -146,6 +147,8 @@
+ int debug_window_info = 0;
+ //! If nonnegative, the time in seconds till we blank the screen explicitly.
+ int blank_timeout = -1;
++//! If set, the blank timeout also runs while the auth child is running.
++int blank_while_auth = 0;
+ //! The DPMS state to switch the screen to when blanking.
+ const char *blank_dpms_state = "off";
+ //! Whether to reset the saver module when auth closes.
+@@ -161,6 +164,14 @@
+ //! The time when we will blank the screen.
+ struct timeval time_to_blank;
+ 
++//! Seconds the fingerprint prompt may take. Added to the blank timeout when
++//  auth starts, so the screen does not go dark while it still waits.
++int fingerprint_grace = 0;
++
++//! With blank_while_auth: do not blank before this time. Set when auth
++//  starts.
++struct timeval no_blank_before;
++
+ //! Whether the screen is currently blanked by us.
+ int blanked = 0;
+ 
+@@ -199,6 +210,11 @@
+        now.tv_usec < time_to_blank.tv_usec)) {
+     return;
+   }
++  if (now.tv_sec < no_blank_before.tv_sec ||
++      (now.tv_sec == no_blank_before.tv_sec &&
++       now.tv_usec < no_blank_before.tv_usec)) {
++    return;
++  }
+   // Blank timer expired - blank the screen.
+   blanked = 1;
+   XForceScreenSaver(display, ScreenSaverActive);
+@@ -303,6 +319,7 @@
+                   enum WatchChildrenState state, const char *stdinbuf) {
+   int want_auth = WantAuthChild(state == WATCH_CHILDREN_FORCE_AUTH);
+   int auth_running = 0;
++  static int auth_was_running = 0;
+ 
+   // Note: want_auth is true whenever we WANT to run authentication, or it is
+   // already running. It may have recently terminated, which we will notice
+@@ -318,6 +335,15 @@
+       return 1;
+     }
+ 
++    // Auth has just started: give it the full timeout, plus the time the
++    // fingerprint prompt needs.
++    if (auth_running && !auth_was_running && blank_while_auth &&
++        blank_timeout >= 0) {
++      gettimeofday(&no_blank_before, NULL);
++      no_blank_before.tv_sec += fingerprint_grace + blank_timeout;
++    }
++    auth_was_running = auth_running;
++
+     // If we wanted auth, but it's not running, auth just terminated. Unmap the
+     // auth window and poke the screensaver so that it can reset any timeouts.
+     if (!auth_running) {
+@@ -332,7 +358,7 @@
+   WatchSaverChild(dpy, saver_win, 0, saver_executable,
+                   state != WATCH_CHILDREN_SAVER_DISABLED);
+ 
+-  if (auth_running) {
++  if (auth_running && !blank_while_auth) {
+     // While auth is running, we never blank.
+     UnblankScreen(dpy);
+   } else {
+@@ -350,6 +376,7 @@
+  */
+ int WakeUp(Display *dpy, Window auth_win, Window saver_win,
+            const char *stdinbuf) {
++  if (blank_while_auth) UnblankScreen(dpy);
+   return WatchChildren(dpy, auth_win, saver_win, WATCH_CHILDREN_FORCE_AUTH,
+                        stdinbuf);
+ }
+@@ -439,6 +466,9 @@
+   force_grab = GetIntSetting("XSECURELOCK_FORCE_GRAB", 0);
+   debug_window_info = GetIntSetting("XSECURELOCK_DEBUG_WINDOW_INFO", 0);
+   blank_timeout = GetIntSetting("XSECURELOCK_BLANK_TIMEOUT", 600);
++  blank_while_auth = GetIntSetting("XSECURELOCK_BLANK_WHILE_AUTH", 0);
++  fingerprint_grace = GetIntSetting("XSECURELOCK_FPRINT_TIMEOUT", 0);
++  if (fingerprint_grace < 0 || fingerprint_grace > 60) fingerprint_grace = 0;
+   blank_dpms_state = GetStringSetting("XSECURELOCK_BLANK_DPMS_STATE", "off");
+   saver_reset_on_auth_close =
+       GetIntSetting("XSECURELOCK_SAVER_RESET_ON_AUTH_CLOSE", 0);
+@@ -812,7 +842,7 @@
+   }
+ 
+   // My windows.
+-  Window my_windows[4];
++  Window my_windows[5];
+   unsigned int n_my_windows = 0;
+ 
+   // Who's the root?
+@@ -941,6 +971,7 @@
+                     InputOutput, CopyFromParent, CWBackPixel, &coverattrs);
+   SetWMProperties(display, auth_window, "xsecurelock", "auth", argc, argv);
+   my_windows[n_my_windows++] = auth_window;
++  my_windows[n_my_windows++] = PowerButtonInit(display, background_window, w, h);
+ 
+ // Let's get notified if we lose visibility, so we can self-raise.
+ #ifdef HAVE_XCOMPOSITE_EXT
+@@ -1212,6 +1243,8 @@
+ #endif
+ #endif
+ 
++    PowerButtonPoll(display, auth_window);
++
+     // Take care of zombies.
+     if (notify_command_pid != 0) {
+       int status;
+@@ -1241,6 +1274,20 @@
+         // If an input method ate the event, ignore it.
+         continue;
+       }
++      const int event_was_blanked = blanked;
++      // With blank_while_auth nothing else resets the blank timer while auth
++      // runs. Only real input counts, not events sent by other clients.
++      if (blank_while_auth && !priv.ev.xany.send_event &&
++          (priv.ev.type == KeyPress || priv.ev.type == KeyRelease ||
++           priv.ev.type == ButtonPress || priv.ev.type == ButtonRelease ||
++           priv.ev.type == MotionNotify)) {
++        UnblankScreen(display);
++      }
++      // A click that only wakes the screen never presses a power button.
++      if (PowerButtonEvent(display, &priv.ev,
++                           auth_window_mapped && !event_was_blanked)) {
++        continue;
++      }
+       switch (priv.ev.type) {
+         case ConfigureNotify:
+ #ifdef DEBUG_EVENTS
+@@ -1252,6 +1299,7 @@
+             // Root window size changed. Adjust the saver_window window too!
+             w = priv.ev.xconfigure.width;
+             h = priv.ev.xconfigure.height;
++            PowerButtonPlace(display, w, h);
+ #ifdef DEBUG_EVENTS
+             Log("DisplayWidthHeight %d %d", w, h);
+ #endif
+@@ -1363,6 +1411,14 @@
+               have_key = 0;
+             }
+           }
++          if ((priv.keysym == XK_F11 || priv.keysym == XK_F12) &&
++              !priv.ev.xkey.send_event && !event_was_blanked) {
++            const int action = priv.keysym == XK_F11 ? POWER_REBOOT : POWER_SHUTDOWN;
++            // Clear out keypress data immediately.
++            explicit_bzero(&priv, sizeof(priv));
++            PowerButtonRequest(display, action);
++            break;
++          }
+           if (have_key && (size_t)priv.len >= sizeof(priv.buf)) {
+             // Detect possible overruns. This should be unreachable.
+             Log("Received invalid length from XLookupString: %d", priv.len);
+@@ -1422,6 +1478,11 @@
+               }
+             }
+           }
++          // A key that only woke the screen is not part of the password: the
++          // user could not see the prompt yet.
++          if (event_was_blanked) {
++            explicit_bzero(priv.buf, sizeof(priv.buf));
++          }
+           // Now if so desired, wake up the login prompt, and check its
+           // status.
+           int authenticated =
+@@ -1592,13 +1653,19 @@
+     // Destroy the obscurer window first so it should never become visible.
+     XDestroyWindow(display, obscurer_window);
+   }
+-  if (composite_window != None) {
+-    XCompositeReleaseOverlayWindow(display, composite_window);
+-  }
+ #endif
++  // Release the overlay window only after our windows on it are gone.
++  // Destroying the background window also destroys the power button window,
++  // which is its child.
++  PowerButtonCleanup(display);
+   XDestroyWindow(display, auth_window);
+   XDestroyWindow(display, saver_window);
+   XDestroyWindow(display, background_window);
++#ifdef HAVE_XCOMPOSITE_EXT
++  if (composite_window != None) {
++    XCompositeReleaseOverlayWindow(display, composite_window);
++  }
++#endif
+ 
+   XFreeCursor(display, transparent_cursor);
+   XFreeCursor(display, default_cursor);
+--- /dev/null
++++ b/power_button.h
+@@ -0,0 +1,200 @@
++/*
++ * Restart and Shut down buttons on the lock screen (local addition).
++ *
++ * The locker places the buttons, hit-tests clicks and starts the action; the
++ * saver draws them. They talk through two properties of the root window:
++ *   _SKYNET_POWER_UI        11 CARDINALs, see PowerButtonPublish()
++ *   _SKYNET_POWER_UI_SHOWN  set to 1 by the saver while they are on screen
++ * XSECURELOCK_POWER_TEST=1 only logs the action.
++ */
++#ifndef POWER_BUTTON_H
++#define POWER_BUTTON_H
++
++#include <errno.h>     // for errno, ECHILD
++#include <sys/wait.h>  // for waitpid, WIFEXITED
++#ifdef HAVE_XRANDR_EXT
++#include <X11/extensions/Xrandr.h>  // for XRRGetMonitors
++#endif
++
++// The buttons, from left to right or from top to bottom.
++enum { POWER_REBOOT, POWER_SHUTDOWN, POWER_ACTION_COUNT };
++static Window power_button_window = None;
++static Atom power_ui_atom = None, power_ui_shown_atom = None;
++static int power_button_x, power_button_y, power_horizontal;
++static int power_local_x[POWER_ACTION_COUNT], power_local_y[POWER_ACTION_COUNT];
++static const unsigned int power_button_width = 240, power_button_height = 54;
++static const unsigned int power_button_gap = 12;
++static int power_button_pressed = -1, power_pending_action = -1;
++static int power_button_hover = -1;
++static int power_button_status[POWER_ACTION_COUNT];
++static pid_t power_button_pid = 0;
++
++static void PowerButtonPublish(Display *dpy) {
++  long ui[11] = {POWER_ACTION_COUNT, power_button_x, power_button_y,
++                 power_button_width, power_button_height, power_button_gap,
++                 power_horizontal, power_button_pressed + 1,
++                 power_button_status[POWER_REBOOT],
++                 power_button_status[POWER_SHUTDOWN], power_button_hover + 1};
++  XChangeProperty(dpy, DefaultRootWindow(dpy), power_ui_atom, XA_CARDINAL, 32,
++                  PropModeReplace, (const unsigned char *)ui, 11);
++}
++
++// Whether the saver says that the buttons are on screen right now.
++static int PowerButtonShown(Display *dpy) {
++  Atom type = None;
++  int format = 0;
++  unsigned long count = 0, after = 0;
++  unsigned char *data = NULL;
++  int shown = XGetWindowProperty(dpy, DefaultRootWindow(dpy), power_ui_shown_atom,
++                                 0, 1, False, XA_CARDINAL, &type, &format, &count,
++                                 &after, &data) == Success &&
++              type == XA_CARDINAL && format == 32 && count == 1 && data &&
++              *(unsigned long *)data == 1;
++  if (data) XFree(data);
++  return shown;
++}
++
++static void PowerButtonPlace(Display *dpy, int width, int height) {
++  int left = 0, top = 0;
++#ifdef HAVE_XRANDR_EXT
++  int count = 0;
++  XRRMonitorInfo *monitors = XRRGetMonitors(dpy, DefaultRootWindow(dpy), True,
++                                            &count);
++  if (monitors && count > 0) {
++    int chosen = 0;
++    for (int i = 0; i < count; ++i)
++      if (monitors[i].primary) { chosen = i; break; }
++    left = monitors[chosen].x;
++    top = monitors[chosen].y;
++    width = monitors[chosen].width;
++    height = monitors[chosen].height;
++  }
++  if (monitors) XRRFreeMonitors(monitors);
++#endif
++  const int horizontal =
++      width >= (int)(2 * power_button_width + power_button_gap + 56);
++  const unsigned int panel_width =
++      horizontal ? 2 * power_button_width + power_button_gap : power_button_width;
++  const unsigned int panel_height =
++      horizontal ? power_button_height : 2 * power_button_height + power_button_gap;
++  power_horizontal = horizontal;
++  power_local_x[POWER_SHUTDOWN] =
++      horizontal ? power_button_width + power_button_gap : 0;
++  power_local_y[POWER_SHUTDOWN] =
++      horizontal ? 0 : power_button_height + power_button_gap;
++  power_button_x = left + width - (int)panel_width - 28;
++  power_button_y = top + height - (int)panel_height - 28;
++  if (power_button_x < left) power_button_x = left;
++  if (power_button_y < top) power_button_y = top;
++  power_button_pressed = -1;
++  power_button_hover = -1;
++  XMoveResizeWindow(dpy, power_button_window, power_button_x, power_button_y,
++                    panel_width, panel_height);
++  PowerButtonPublish(dpy);
++}
++
++static Window PowerButtonInit(Display *dpy, Window background, int w, int h) {
++  power_ui_atom = XInternAtom(dpy, "_SKYNET_POWER_UI", False);
++  power_ui_shown_atom = XInternAtom(dpy, "_SKYNET_POWER_UI_SHOWN", False);
++  // A value left over from an earlier lock must not count.
++  XDeleteProperty(dpy, DefaultRootWindow(dpy), power_ui_shown_atom);
++  power_button_window = XCreateWindow(
++      dpy, background, 0, 0, 2 * power_button_width + power_button_gap,
++      power_button_height, 0, 0, InputOnly, CopyFromParent, 0, NULL);
++  XStoreName(dpy, power_button_window, "xsecurelock-power-button");
++  PowerButtonPlace(dpy, w, h);
++  XMapWindow(dpy, power_button_window);
++  return power_button_window;
++}
++
++static void PowerButtonCleanup(Display *dpy) {
++  XDeleteProperty(dpy, DefaultRootWindow(dpy), power_ui_atom);
++  XDeleteProperty(dpy, DefaultRootWindow(dpy), power_ui_shown_atom);
++}
++
++static void PowerButtonRequest(Display *dpy, int action) {
++  if (action < 0 || action >= POWER_ACTION_COUNT || power_pending_action >= 0)
++    return;
++  const char *verb = action == POWER_REBOOT ? "reboot" : "poweroff";
++  if (GetIntSetting("XSECURELOCK_POWER_TEST", 0)) {
++    Log("POWER_BUTTON_TEST: normal %s requested; no action executed", verb);
++    return;
++  }
++  pid_t pid = ForkWithoutSigHandlers();
++  if (pid == 0) {
++    // The X11 connection and the sleep lock are not for the child.
++    closefrom(3);
++    execl("/usr/bin/loginctl", "loginctl", "--no-ask-password", verb,
++          (char *)NULL);
++    _exit(127);
++  }
++  power_button_pid = pid > 0 ? pid : 0;
++  power_pending_action = pid > 0 ? action : -1;
++  power_button_status[action] = pid > 0 ? 1 : 2;
++  PowerButtonPublish(dpy);
++}
++
++static void PowerButtonPoll(Display *dpy, Window auth) {
++  // Keep the input-only window below the auth window.
++  XWindowChanges position = {.sibling = auth, .stack_mode = Below};
++  XConfigureWindow(dpy, power_button_window, CWSibling | CWStackMode, &position);
++  if (power_button_pid > 0) {
++    int status = 0;
++    const pid_t result = waitpid(power_button_pid, &status, WNOHANG);
++    if (result == power_button_pid || (result < 0 && errno == ECHILD)) {
++      power_button_pid = 0;
++      if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
++        power_button_status[power_pending_action] = 2;
++        power_pending_action = -1;
++        Log("Power action was refused or failed; keeping the screen locked");
++        PowerButtonPublish(dpy);
++      }
++    }
++  }
++}
++
++static int PowerButtonAt(int x, int y) {
++  for (int action = 0; action < POWER_ACTION_COUNT; ++action) {
++    const int left = power_button_x + power_local_x[action];
++    const int top = power_button_y + power_local_y[action];
++    if (x >= left && y >= top && x < left + (int)power_button_width &&
++        y < top + (int)power_button_height) return action;
++  }
++  return -1;
++}
++
++static int PowerButtonEvent(Display *dpy, const XEvent *event, int auth_visible) {
++  if (event->xany.send_event) return 0;
++  // The pointer is grabbed on the root window: use root coordinates, not the
++  // window of the event.
++  int hover = power_button_hover;
++  if (!auth_visible)
++    hover = -1;
++  else if (event->type == MotionNotify)
++    hover = PowerButtonAt(event->xmotion.x_root, event->xmotion.y_root);
++  else if (event->type == ButtonPress || event->type == ButtonRelease)
++    hover = PowerButtonAt(event->xbutton.x_root, event->xbutton.y_root);
++  if (hover != power_button_hover) {
++    power_button_hover = hover;
++    PowerButtonPublish(dpy);
++  }
++  if (event->type == ButtonPress && event->xbutton.button == Button1) {
++    const int at = auth_visible ?
++        PowerButtonAt(event->xbutton.x_root, event->xbutton.y_root) : -1;
++    power_button_pressed = at >= 0 && PowerButtonShown(dpy) ? at : -1;
++    if (power_button_pressed >= 0) PowerButtonPublish(dpy);
++    return power_button_pressed >= 0;
++  }
++  if (event->type == ButtonRelease && event->xbutton.button == Button1) {
++    const int pressed = power_button_pressed;
++    power_button_pressed = -1;
++    if (pressed >= 0) PowerButtonPublish(dpy);
++    if (auth_visible && pressed >= 0 &&
++        PowerButtonAt(event->xbutton.x_root, event->xbutton.y_root) == pressed)
++      PowerButtonRequest(dpy, pressed);
++    return pressed >= 0;
++  }
++  return 0;
++}
++
++#endif

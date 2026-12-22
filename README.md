@@ -10,13 +10,16 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Part | Program | Where |
 |---|---|---|
 | Window manager and bar | dwm 6.8 with a tray and clickable panels | `src/dwm` |
+| Texts of the bar | slstatus 1.1 | `src/slstatus` |
+| Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
-| Bar panels: clock, calendar, timer, top programs, power | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
-| Quick settings: Wi-Fi, Bluetooth, sound, night light | own | `home/.local/bin/quick-settings` |
-| Motion of these panels: slide, fades, round corners (no compositor) | own | `home/.local/bin/panel_motion.py` |
+| Bar panels: clock, calendar, timer, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance | own | `home/.local/bin/quick-settings` |
+| What these panels share: pages, tray buttons, sliding and round corners without a compositor | own | `home/.local/lib/bar_panels` |
+| Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
-| Lock screen | xsecurelock with its own clock and password field | `src/lock-plain`, `system/usr/local/libexec/dwm-lock` |
+| Lock screen | xsecurelock 1.9.0 with its own clock, password field and power buttons | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
 | Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
@@ -33,8 +36,6 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
-- `prebuilt/` has x86-64 programs for Devuan 6. The changed source of three of them is lost:
-  slstatus 1.1 (texts of the bar), xsecurelock 1.9.0 (power buttons on the lock screen) and tuigreet-battery. `stest` and [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 are unchanged.
 - `system-root/` has the `sudo` rules, which only root can read; `update.py` does not refresh them.
 - `icons/` has the icon theme as an archive.
 
@@ -67,6 +68,8 @@ The battery in the bar is the one Linux calls `BAT0`. Without it the bar shows `
 
 By hand, if you want them:
 
+- `src/polkit-agent`: the password window of mate-polkit without its message about a missing session manager. The
+  packaged one is used without it.
 - `src/dunst-countdown` and `src/urxvt`: patched dunst and urxvt. Their `build.sh` says what it needs. Afterwards copy
   `home/.local/share/dbus-1`, so that D-Bus starts the patched dunst as well.
 - Floorp, VS Code, Discord and SpoofDPI settings: copy them from `home/` after you installed the programs. Put your user
@@ -108,8 +111,6 @@ All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
 ## Not included
 
 - Passwords, keys, saved networks, addresses and serial numbers.
-- My restyled polkit window: its changed source is lost and the licence does not let me share the program alone. The
-  stock `mate-polkit` window is used without it. The same goes for an older lock screen that is only a fallback.
 - Wallpapers and sounds, because they are not mine to share. The scripts look for these sounds in `~/customsounds`:
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
   `Charging.mp3` and `NoCharging.mp3`.
@@ -131,7 +132,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 - dwm and dmenu: MIT. slstatus: ISC.
 - xsecurelock and `src/lock-plain`, which is based on it: Apache 2.0, changed by me.
 - xwinwrap: see `licenses/xwinwrap.txt`. snixembed: ISC.
-- dunst patch: BSD 3-clause. urxvt patches: GPL 3.
+- mate-polkit and its patch: LGPL 2. dunst patch: BSD 3-clause. urxvt patches: GPL 3.
 - GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
 - Icons: LGPL 3, recoloured from KDE's Breeze.
 - Mute LED, USB-C and VMD drivers, kernel config: GPL 2.

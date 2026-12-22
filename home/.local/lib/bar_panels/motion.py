@@ -27,6 +27,8 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('GdkX11', '3.0')
 from gi.repository import Gdk, GdkX11, GLib, Gtk    # GdkX11: for get_xid()
 
+from . import colors
+
 OPEN_MS, CLOSE_MS, FIT_MS = 200, 130, 160
 RADIUS = 10         # of the two corners away from the bar; as border-radius in the CSS below
 BORDER = 1
@@ -202,12 +204,12 @@ class SlideWindow(Gtk.Window):
         self.slide_ticker = 0
         self.slide_due = False      # the next picture has another height
         self.refresh, self.cutter = Refresh(), None
-        self.insets = corner_insets(RADIUS)
+        self.insets = corner_insets(colors.LOOK.radius(RADIUS))
         self.get_style_context().add_class('panel-window')
         self.slider = Slider(self)
         super().add(self.slider)
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_data(colors.LOOK.css(CSS))
         Gtk.StyleContext.add_provider_for_screen(self.get_screen(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.connect('realize', self.slide_realized)

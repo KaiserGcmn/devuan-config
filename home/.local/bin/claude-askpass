@@ -16,6 +16,7 @@ focus and sets the urgency hint, so the dwm bar marks its tag if it lands on
 a tag that is not shown. No pointer or keyboard grab.
 """
 import os
+import re
 import shlex
 import sys
 import warnings
@@ -64,6 +65,21 @@ def sudo_argv():
     return args or None
 
 
+def chosen_colours(css):
+    """CSS in the colours of the Appearance page. They are read as data, a list of colour pairs
+    (see the appearance command): this program loads no code from the home folder."""
+    pairs = {}
+    try:
+        with open(os.path.expanduser('~/.config/appearance/colors')) as f:
+            for line in f.read(16384).splitlines():
+                m = re.fullmatch('#([0-9a-f]{6}) #([0-9a-f]{6})', line)
+                if m:
+                    pairs[m[1]] = m[2]
+    except (OSError, ValueError):       # no choice made: the original colours
+        pass
+    return re.sub('#([0-9a-f]{6})', lambda m: '#' + pairs.get(m[1], m[1]), css.decode()).encode()
+
+
 def describe(args):
     """sudo's argv as readable text; a `sh -c SCRIPT` script is shown as it is."""
     for i in range(len(args) - 2):
@@ -86,7 +102,7 @@ def main():
     result = {'password': None}
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(CSS)
+    provider.load_from_data(chosen_colours(CSS))
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 

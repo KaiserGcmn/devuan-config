@@ -66,20 +66,8 @@ def lock_command(session_id, unit):
             and all(os.access(path, os.X_OK) for path in plain)):
         saver, auth_ui = plain
     else:
-        # Older HUD lock screen, kept as the fallback: auth_x11_panel (from
-        # desktop-patches/lock-auth-ui), then auth_x11_hud; both are audited
-        # for the same package revision as the core.
-        if locker == '/usr/local/bin/xsecurelock-power':
-            for local_ui in ('/usr/local/libexec/auth_x11_panel',
-                             '/usr/local/libexec/auth_x11_hud'):
-                if os.access(local_ui, os.X_OK):
-                    auth_ui = local_ui
-                    break
-        # saver-lock-clock runs saver-lock-style and fills its empty centre
-        # box with a clock until authentication starts.
-        saver = '/usr/local/libexec/saver-lock-clock'
-        if not os.access(saver, os.X_OK):
-            saver = '/usr/local/libexec/saver-lock-style'
+        # Fallback: the screen of the package xsecurelock, black with a text panel.
+        saver = '/usr/libexec/xsecurelock/saver_blank'
     environment = {
         'HOME': home,
         'PATH': '/usr/bin:/bin',
@@ -119,7 +107,6 @@ def lock_command(session_id, unit):
         'XSECURELOCK_BLANK_DPMS_STATE': 'off',
         'XSECURELOCK_GLOBAL_SAVER': '/usr/libexec/xsecurelock/saver_multiplex',
         'XSECURELOCK_SAVER': saver,
-        'XSECURELOCK_STYLE_IMAGE': home + '/.local/share/xsecurelock-style/background.png',
     }
     # Only fixed hardware actions are allowed while locked. No inherited key
     # commands, notification popups, media browsing or arbitrary user scripts.

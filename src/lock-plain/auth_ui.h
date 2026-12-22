@@ -119,7 +119,9 @@ static double UiEase(double t) {
 
 static unsigned UiMix(unsigned a, unsigned b, double t) {
   t = UiClamp(t);
-  unsigned out = 0;
+  unsigned out = LOCK_MAPPED;
+  a = appearance_rgb(a); /* mix the colours that are shown */
+  b = appearance_rgb(b);
   for (int shift = 0; shift <= 16; shift += 8) {
     double ca = (a >> shift) & 255, cb = (b >> shift) & 255;
     out |= (unsigned)(ca + (cb - ca) * t + 0.5) << shift;
@@ -790,6 +792,7 @@ static void UiDiscardTypeahead(void) {
 }
 
 static void UiInit(void) {
+  appearance_load(LOCK_COLORS);
   for (size_t i = 0; i < MAX_WINDOWS; ++i) ui_pix[i] = None;
   ui_anim = LockAnimOpen();
   if (!ui_anim) {

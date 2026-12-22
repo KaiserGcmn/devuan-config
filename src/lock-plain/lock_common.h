@@ -26,10 +26,19 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "appearance_colors.h"
+
 /* Set with "dwm-wallpaper lock". Until there is one, the lock uses the login
  * screen's background ("dwm-wallpaper login"); without either it is black. */
 #define LOCK_BACKGROUND "/usr/local/share/lock-screen/background.png"
 #define LOGIN_BACKGROUND "/usr/local/share/login-screen/background.png"
+
+/* Colour table (appearance_colors.h); without it the C_ colours below. */
+#ifndef LOCK_COLORS
+#define LOCK_COLORS "/usr/local/share/login-screen/colors"
+#endif
+/* Set on an rgb value that already went through the table. */
+#define LOCK_MAPPED 0x1000000u
 
 #define PANEL_W 480
 #define PANEL_H 300
@@ -72,6 +81,8 @@
 #define F_CAPS "Maple Mono 12px"
 
 static inline void LockColor(cairo_t *cr, unsigned rgb, double alpha) {
+  /* Black (the text shadow) stays black. */
+  if (rgb && !(rgb & LOCK_MAPPED)) rgb = appearance_rgb(rgb);
   cairo_set_source_rgba(cr, ((rgb >> 16) & 255) / 255.0,
                         ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0,
                         alpha < 0 ? 0 : alpha > 1 ? 1 : alpha);

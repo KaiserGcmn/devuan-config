@@ -7,3 +7,9 @@
 if command -v power-mode >/dev/null 2>&1; then
     power-mode restore &
 fi
+
+# Bring back the terminal colours chosen on the Appearance page of the panel
+# (~/.local/bin/appearance; a new X server starts with ~/.Xresources).
+if command -v appearance >/dev/null 2>&1; then
+    appearance resume &
+fi

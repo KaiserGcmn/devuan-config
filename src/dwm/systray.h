@@ -167,6 +167,25 @@ addsystrayicon(Window w, long pin)
 	setclientstate(i, NormalState);
 }
 
+/* New colours: the tray windows and the icons have the bar's background. The
+ * icons are asked to draw again. */
+void
+systraycolors(void)
+{
+	Client *i;
+
+	if (!systray)
+		return;
+	XSetWindowBackground(dpy, systray->win, scheme[SchemeNorm][ColBg].pixel);
+	XClearWindow(dpy, systray->win);
+	XSetWindowBackground(dpy, systray->pins, scheme[SchemeNorm][ColBg].pixel);
+	XClearWindow(dpy, systray->pins);
+	for (i = systray->icons; i; i = i->next) {
+		XSetWindowBackground(dpy, i->win, scheme[SchemeNorm][ColBg].pixel);
+		XClearArea(dpy, i->win, 0, 0, 0, 0, True);
+	}
+}
+
 /* Messages to the tray window. */
 void
 systraymessage(XClientMessageEvent *ev)
