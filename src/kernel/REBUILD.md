@@ -25,11 +25,11 @@ at it, keep it) and the debs of the installed kernel (to reinstall it).
    cp "/boot/config-$(uname -r)" .config
    make olddefconfig
    ```
-   Add the USB-C fix (the controller of this laptop drops commands until a port
-   change is acknowledged; without the patch about 70 % of the boots start without
+   Add the USB-C fix (the BIOS of this laptop loses answers of the USB-C
+   controller; without the patch about 70 % of the boots start without
    USB-C). If it does not apply, port it to the new ucsi_acpi.c first:
    ```
-   patch -p1 < /usr/src/expertbook-ucsi-1.2/ucsi-acpi-b3405cca.patch
+   patch -p1 < /usr/src/expertbook-ucsi-1.5/ucsi-acpi-b3405cca.patch
    ```
 3. Build the Debian packages (libdw-dev is needed besides the usual build
    deps). 7.3.9 took 20 minutes on AC (16 threads):
@@ -59,7 +59,7 @@ at it, keep it) and the debs of the installed kernel (to reinstall it).
    - `sudo dmesg | grep 'loaded firmware'` shows the -100 ucode, Wi-Fi works
    - `lsmod | grep expertbook_mute_led`; hid_xpadneo loads when the pad connects
    - no `nvme.*timeout` in `sudo dmesg`
-   - `cat /sys/module/ucsi_acpi/version` prints expertbook-3 (the USB-C fix)
+   - `cat /sys/module/ucsi_acpi/version` prints expertbook-6 (the USB-C fix)
    - sound works
    - `system-check` finds no problem (`sudo system-check --root` first)
 7. When the new kernel works, remove the old one (7.3.M):
@@ -74,7 +74,7 @@ at it, keep it) and the debs of the installed kernel (to reinstall it).
    way (it keeps the newest Debian one as the fallback).
 
 expertbook-ucsi in DKMS is the same USB-C fix for 7.3.10-custom only, which was
-built before the patch existed. Keep /usr/src/expertbook-ucsi-1.2: the patch
+built before the patch existed. Keep /usr/src/expertbook-ucsi-1.5: the patch
 lives there.
 
 vmd-mtl016 (the NVMe freeze fix) is not needed on 7.x: 7.3 has the upstream
