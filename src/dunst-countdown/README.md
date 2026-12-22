@@ -36,3 +36,7 @@ The packaged dunst does not recognise the new keys and only gives a warning; if 
 2026-12-17, two fixes in dunst-countdown.patch:
 - queues.c: the first version put the countdown check between an `if` and its `else`. A popup without the bar (volume, brightness) then made dunst loop about 25,000 times a second while it was shown. `test_datachange_countdown` in test/queues.c catches this; build.sh runs it.
 - x11/x.c: changes of the root window's name (the dwm status text, every second) are ignored. Each one made dunst ask the X server for the focus and the full screen state. Full screen is still noticed through ConfigureNotify (checked with `fullscreen = pushback`).
+
+## Gaps between notifications (2026-12-22)
+
+`dunst-gaps.patch`, applied by build.sh after the countdown patch. dunst draws all notifications in one window. Without a compositor the gaps (`gap_size`) were black bars. draw() now records where every notification is, and the X11 window is shaped to one rounded rectangle for each, so the gaps show what is below and clicks there go through.

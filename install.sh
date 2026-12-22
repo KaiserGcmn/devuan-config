@@ -240,11 +240,13 @@ build() { # build STAGE WORK PART...
 	for part; do
 		case $part in
 			desktop)
-				step 'Building dwm and the lock screen'
-				cp -R "$REPO/src/dwm" "$REPO/src/lock-plain" "$REPO/src/upstream" "$work/"
+				step 'Building dwm, dmenu and the lock screen'
+				cp -R "$REPO/src/dwm" "$REPO/src/dmenu" "$REPO/src/lock-plain" "$REPO/src/upstream" "$work/"
 				quietly make -C "$work/dwm"
+				quietly sh "$work/dmenu/build.sh"
 				quietly sh "$work/lock-plain/build.sh"
 				install -D -m 755 "$work/dwm/dwm" "$stage/system/usr/local/bin/dwm"
+				install -D -m 755 "$work/dmenu/dmenu" "$stage/system/usr/local/bin/dmenu"
 				install -D -m 755 -t "$stage/system/usr/local/libexec" \
 					"$work/lock-plain/saver-lock-plain" "$work/lock-plain/auth_x11_plain"
 				mkdir -p "$stage/home/.local/share/icons"

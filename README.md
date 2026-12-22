@@ -10,6 +10,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Part | Program | Where |
 |---|---|---|
 | Window manager and bar | dwm 6.8 with a tray and clickable panels | `src/dwm` |
+| Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, calendar, timer, top programs, power | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
 | Quick settings: Wi-Fi, Bluetooth, sound, night light | own | `home/.local/bin/quick-settings` |
 | Motion of these panels: slide, fades, round corners (no compositor) | own | `home/.local/bin/panel_motion.py` |
@@ -32,7 +33,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 
 - `home/` is copied from `~`, `system/` from `/`.
 - `src/` has the sources and patches of the programs that are compiled. `src/dwm/README.md` explains how to change the bar.
-- `prebuilt/` has x86-64 programs for Devuan 6. The changed source of four of them is lost: dmenu 5.4 (centred),
+- `prebuilt/` has x86-64 programs for Devuan 6. The changed source of three of them is lost:
   slstatus 1.1 (texts of the bar), xsecurelock 1.9.0 (power buttons on the lock screen) and tuigreet-battery. `stest` and [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 are unchanged.
 - `system-root/` has the `sudo` rules, which only root can read; `update.py` does not refresh them.
 - `icons/` has the icon theme as an archive.
@@ -99,7 +100,7 @@ From elsewhere, unchanged:
 | Alt+N | do not disturb |
 | Alt+Ctrl+L | lock |
 | Alt+Shift+Q | log out |
-| Super+A, Super+N, Super+P | quick settings, notifications, power mode |
+| Super alone or with A, Super+N, Super+P | quick settings, notifications, power mode |
 | Print | screenshot |
 
 All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.

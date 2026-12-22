@@ -25,7 +25,7 @@
     enable_recursive_icon_lookup = false
     icon_theme = "breeze-dark-white, hicolor"
     # Explicit paths of the recoloured Breeze Dark theme for the packaged Dunst icon loader.
-    icon_path = ~/.local/share/icons/breeze-dark-white/status/24:~/.local/share/icons/breeze-dark-white/status/22:~/.local/share/icons/breeze-dark-white/status/32:~/.local/share/icons/breeze-dark-white/actions/24:~/.local/share/icons/breeze-dark-white/actions/22:~/.local/share/icons/breeze-dark-white/devices/32:~/.local/share/icons/breeze-dark-white/apps/48:~/.local/share/icons/breeze-dark-white/places/32:~/.local/share/icons/breeze-dark-white/emblems/16:/usr/share/icons/hicolor/scalable/status:/usr/share/icons/hicolor/scalable/apps:/usr/share/pixmaps
+    icon_path = ~/.local/share/icons/breeze-dark-white/status/24:~/.local/share/icons/breeze-dark-white/status/22:~/.local/share/icons/breeze-dark-white/status/32:~/.local/share/icons/breeze-dark-white/actions/24:~/.local/share/icons/breeze-dark-white/actions/22:~/.local/share/icons/breeze-dark-white/devices/32:~/.local/share/icons/breeze-dark-white/devices/64:~/.local/share/icons/breeze-dark-white/apps/48:~/.local/share/icons/breeze-dark-white/places/32:~/.local/share/icons/breeze-dark-white/emblems/16:/usr/share/icons/hicolor/scalable/status:/usr/share/icons/hicolor/scalable/apps:/usr/share/pixmaps
     icon_position = left
     vertical_alignment = center
     min_icon_size = 32

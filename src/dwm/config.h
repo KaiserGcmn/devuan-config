@@ -11,7 +11,7 @@ static const int statuspadding      = 6;        /* left and right of every panel
 static const int statusgap          = 3;        /* between two panels */
 static const int systrayspacing     = 2;        /* around the tray icons */
 static const char *fonts[]          = { "Maple Mono:style=SemiBold:size=12" };
-static const char dmenufont[]       = "Maple Mono:style=ExtraBold:size=13";
+static const char dmenufont[]       = "Maple Mono:style=Medium:size=13";
 
 /* soft black, dimmed whites, steel, and cobalt as the accent */
 static const char col_bar[]         = "#101216";
@@ -95,7 +95,7 @@ static const Layout layouts[] = {
 /* commands */
 static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() */
 static const char *dmenucmd[] = { "dmenu_run", "-m", dmenumon, "-fn", dmenufont,
-	"-nb", "#0f1215", "-nf", "#CBCDD1", "-sb", "#3760A3", "-sf", "#E2E4E8", NULL };
+	"-nb", "#0F1216", "-nf", "#DCDFE3", "-sb", "#284672", "-sf", "#E2E4E8", NULL };
 static const char *termcmd[]  = { "urxvt", NULL };
 /* opens a window for the clicked panel: "check", "cpu", "ram", "bat", "date" or "time", and the middle
  * of the panel on the screen; both are set by findpanel() at every click on the status text */

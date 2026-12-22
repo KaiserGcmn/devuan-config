@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Quick settings for dwm, in the style of the Windows 11 panel (2026-12-15).
 
-  quick-settings   opens or closes the panel (tray click, Super+A)
+  quick-settings   opens or closes the panel (tray click, Super key, Super+A)
   quick-settings power
                    opens it on one page: power, sound, input, wifi, bluetooth or session
                    (bar-panel uses power for a click on the battery)
@@ -1053,6 +1053,8 @@ button.qs-icon.on, button.qs-icon.on:hover { color: #6baaee; }
   min-height: 4px; }
 .qs scale highlight { background-color: #6baaee; background-image: none; border: none; border-radius: 2px;
   min-height: 4px; }
+.qs scale.muted highlight { background-color: #434b52; }
+.qs scale.muted slider { background-color: #8a959d; }
 .qs scale slider { background-color: #d8dbde; background-image: none; border: 3px solid #0f1216;
   border-radius: 50%; box-shadow: none; min-width: 12px; min-height: 12px; margin: -8px; }
 .qs scale slider:hover { background-color: #e9ebed; }
@@ -1099,6 +1101,11 @@ def styled(w, *classes):
     for c in classes:
         w.get_style_context().add_class(c)
     return w
+
+
+def set_class(widget, name, wanted):
+    ctx = widget.get_style_context()
+    (ctx.add_class if wanted else ctx.remove_class)(name)
 
 
 def icon_button(icon, cls='qs-icon', tip=None):
@@ -1165,7 +1172,7 @@ class Tile(Gtk.Box):
         self.buttons = [self.main]
         if on_more:
             styled(self.main, 'left')
-            more = icon_button('pan-end-symbolic', 'qs-tile')
+            more = icon_button('go-next-symbolic', 'qs-tile')
             styled(more, 'right')
             more.connect('clicked', lambda *_: on_more())
             self.pack_start(more, False, False, 0)
@@ -1357,13 +1364,13 @@ class Panel(BarWindow):
         sliders.pack_start(row, False, False, 0)
         self.mute_btn = icon_button('audio-volume-high-symbolic', tip='Mute')
         self.mute_btn.connect('clicked', lambda *_: spawn(['pactl', 'set-sink-mute', '@DEFAULT_SINK@', 'toggle']))
-        more = icon_button('pan-end-symbolic', tip='Sound output')
+        more = icon_button('go-next-symbolic', tip='Sound output')
         more.connect('clicked', lambda *_: self.go('sound'))
         self.vol_scale, self.vol_value, row = self.slider_row(self.mute_btn, self.on_volume, more)
         sliders.pack_start(row, False, False, 0)
         self.mic_btn = icon_button('audio-input-microphone-symbolic', tip='Mute the microphone')
         self.mic_btn.connect('clicked', lambda *_: self.toggle_mic())
-        more = icon_button('pan-end-symbolic', tip='Sound input')
+        more = icon_button('go-next-symbolic', tip='Sound input')
         more.connect('clicked', lambda *_: self.go('input'))
         self.mic_scale, self.mic_value, row = self.slider_row(self.mic_btn, self.on_mic_volume, more)
         sliders.pack_start(row, False, False, 0)
@@ -1472,7 +1479,7 @@ class Panel(BarWindow):
         elif kind == 'connecting':
             icon, status, tip = 'network-wireless-signal-none-symbolic', 'Connecting', 'Connecting to %s' % name
         elif wifi_on:
-            icon, status, tip = 'network-wireless-disconnected-symbolic', 'Not connected', None
+            icon, status, tip = 'network-wireless-signal-none-symbolic', 'Not connected', None
         else:
             icon, status, tip = 'network-wireless-offline-symbolic', 'Off', None
         self.t_wifi.set(wifi_on, status, icon, bool(self.net.wifi_devices()), tip)
@@ -1536,6 +1543,7 @@ class Panel(BarWindow):
             self.set_scale(self.vol_scale, min(a.volume, 100))
         self.vol_value.set_text('%d %%' % a.volume)
         self.vol_scale.set_sensitive(a.has_sink)
+        set_class(self.vol_scale, 'muted', a.muted)
         if a.mic_muted:
             icon = 'microphone-sensitivity-muted-symbolic'
         else:
@@ -1547,6 +1555,7 @@ class Panel(BarWindow):
             self.set_scale(self.mic_scale, min(a.mic_volume, 100))
         self.mic_value.set_text('%d %%' % a.mic_volume)
         self.mic_scale.set_sensitive(a.has_mic)
+        set_class(self.mic_scale, 'muted', a.mic_muted)
         self.mic_btn.set_sensitive(a.has_mic)
 
     def tick(self):
@@ -1811,7 +1820,7 @@ class Panel(BarWindow):
             child.destroy()
 
     def note(self, box, text):
-        lab = margins(text_label("<span foreground='#8a959d'>%s</span>" % esc(text)), 14, 8, 14, 8)
+        lab = margins(text_label("<span foreground='#8a959d'>%s</span>" % esc(text)), 14, 12, 14, 12)
         lab.set_ellipsize(Pango.EllipsizeMode.NONE)
         lab.set_line_wrap(True)
         lab.set_max_width_chars(44)      # the page asks for the height of these lines
@@ -2367,6 +2376,9 @@ def release_name():
 
 def run_window(name, make, css=CSS):
     """Open the window that make() returns, unless one with this bus name is open."""
+    # The desktop's icon theme lacks some of the symbols below and GTK fills the gaps from
+    # Adwaita, so thin and thick lines stood side by side. Adwaita has all of them.
+    Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')
     provider = Gtk.CssProvider()
     provider.load_from_data(css)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
@@ -2392,7 +2404,7 @@ def run_window(name, make, css=CSS):
 
 
 # ---------------------------------------------------------------- tray
-BAR_BG = (0x08 / 255, 0x09 / 255, 0x0b / 255)    # dwm's bar behind the systray
+BAR_BG = (0x10 / 255, 0x12 / 255, 0x16 / 255)    # dwm's bar behind the systray
 
 
 def tray_dock(wid):
@@ -2754,7 +2766,7 @@ def run_tray():
     if not Gtk.init_check(sys.argv)[0]:
         return
     import cairo
-    WHITE, COBALT, STEEL = (0.988, 0.988, 0.988), (0.353, 0.663, 1.0), (0.663, 0.733, 0.773)
+    WHITE, COBALT, STEEL = (0.863, 0.875, 0.886), (0.420, 0.667, 0.933), (0.663, 0.733, 0.773)
     disp = Gdk.Display.get_default()
     mon = disp.get_primary_monitor() or disp.get_monitor(0)
     _, bar_h, _ = bar_geometry(mon.get_geometry())
@@ -2849,14 +2861,14 @@ def run_tray():
                 cr.close_path()
                 cr.set_source_rgba(0x1a / 255, 0x23 / 255, 0x30 / 255, now['lit'])
                 cr.fill()
-            # Glyphs on a 16-unit grid at 78 % of the box, like the other tray icons. The
+            # Glyphs on a 16-unit grid at 70 % of the box, like the other tray icons. The
             # cut-outs (DND slash, the ring around the dot) are cleared inside a group, so
             # they show the background drawn above instead of a hole.
             cr.scale(H / 16.0, H / 16.0)
             cr.push_group()
             cr.save()
             cr.translate(8, 8)
-            cr.scale(0.78, 0.78)
+            cr.scale(0.70, 0.70)
             cr.translate(-8, -8)
             if slot == 'quick':
                 cr.set_source_rgb(*mix(WHITE, COBALT, now['blue']))
@@ -2892,7 +2904,7 @@ def run_tray():
         if any(st['open'].values()):           # it would cover the panel
             return False
         if slot_at(x) == 'quick':
-            tip.set_text('Quick settings (Super+A)')
+            tip.set_text('Quick settings (Super)')
         else:
             n = st['unseen']
             text = '%d new notification%s' % (n, '' if n == 1 else 's') if n else 'Notifications (Super+N)'

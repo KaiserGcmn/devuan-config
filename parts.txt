@@ -57,12 +57,12 @@ system/usr/local/share/man
 system/usr/share/icons
 system/usr/share/qt5ct
 system/usr/share/xsessions
-prebuilt/dmenu -> system/usr/local/bin/dmenu
 prebuilt/stest -> system/usr/local/bin/stest
 prebuilt/slstatus -> system/usr/local/bin/slstatus
 prebuilt/snixembed -> system/usr/local/bin/snixembed
 prebuilt/xsecurelock-power -> system/usr/local/bin/xsecurelock-power
 src/dwm -> home/.local/src/desktop-patches/dwm
+src/dmenu -> home/.local/src/desktop-patches/dmenu
 src/lock-plain -> home/.local/src/desktop-patches/lock-plain
 src/upstream -> home/.local/src/desktop-patches/upstream
 

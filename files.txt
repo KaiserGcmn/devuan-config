@@ -138,6 +138,7 @@
 
 # sources of the compiled programs
 ~/.local/src/desktop-patches/dwm -> src/dwm
+~/.local/src/desktop-patches/dmenu -> src/dmenu
 ~/.local/src/desktop-patches/lock-plain -> src/lock-plain
 ~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
 ~/.local/src/desktop-patches/urxvt -> src/urxvt
@@ -155,7 +156,6 @@
 ~/Documents/dwm-wallpaper/xwinwrap/xwinwrap.c -> src/xwinwrap/xwinwrap.c
 
 # compiled programs (see README)
-/usr/local/bin/dmenu -> prebuilt/dmenu
 /usr/local/bin/stest -> prebuilt/stest
 /usr/local/bin/slstatus -> prebuilt/slstatus
 /usr/local/bin/xsecurelock-power -> prebuilt/xsecurelock-power
@@ -166,6 +166,8 @@
 !*.pyc
 !~/.local/src/desktop-patches/dwm/dwm
 !~/.local/src/desktop-patches/dwm/previous
+!~/.local/src/desktop-patches/dmenu/dmenu
+!~/.local/src/desktop-patches/dmenu/previous
 !~/.local/src/desktop-patches/lock-plain/rollback
 !~/.local/src/desktop-patches/xorg-exit-hang/devuan-bug-report.txt
 !~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix

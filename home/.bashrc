@@ -65,7 +65,7 @@ case "$TERM" in
     *)     __ps_flag='🇹🇷' __ps_flag_plain='🇹🇷' ;;
 esac
 if [ "$color_prompt" = yes ]; then
-    PS1='${debian_chroot:+($debian_chroot)}\[\e[0;38;2;151;165;175m\]\D{%d.%m.%Y}\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;151;165;175m\]\D{%H:%M}\[\e[0;38;2;87;99;107m\]/\[\e[1;38;2;90;169;255m\]\u\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;61;139;255m\]\h\[\e[0;38;2;87;99;107m\]/\[\e[0m\]'"$__ps_flag"' \[\e[1;38;2;240;242;243m\]\w\[\e[0m\]${__ps_tail}'
+    PS1='${debian_chroot:+($debian_chroot)}\[\e[0;38;2;151;165;175m\]\D{%d.%m.%Y}\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;151;165;175m\]\D{%H:%M}\[\e[0;38;2;87;99;107m\]/\[\e[1;38;2;107;170;238m\]\u\[\e[0;38;2;87;99;107m\]/\[\e[0;38;2;80;143;236m\]\h\[\e[0;38;2;87;99;107m\]/\[\e[0m\]'"$__ps_flag"' \[\e[1;38;2;226;228;232m\]\w\[\e[0m\]${__ps_tail}'
     __ps1_color=1
 else
     PS1='${debian_chroot:+($debian_chroot)}\D{%d.%m.%Y}/\D{%H:%M}/\u/\h/'"$__ps_flag_plain"' \w${__ps_git} \$ '
@@ -118,7 +118,7 @@ __ps1_prompt() {
     fi
 
     local on=$'\001' off=$'\002' esc=$'\e'
-    local dark="${on}${esc}[0;38;2;87;99;107m${off}" steel="${on}${esc}[0;38;2;61;139;255m${off}"
+    local dark="${on}${esc}[0;38;2;87;99;107m${off}" steel="${on}${esc}[0;38;2;80;143;236m${off}"
     local reset="${on}${esc}[0m${off}"
     if [ -n "$branch" ]; then
         __ps_tail+=" ${dark}(${steel}"$'\uE0A0'" ${branch}"
@@ -126,7 +126,7 @@ __ps1_prompt() {
         [ -n "$marks" ] && __ps_tail+="${steel}${marks}"
         __ps_tail+="${dark})${reset}"
     fi
-    __ps_tail+=" ${on}${esc}[1;38;2;90;169;255m${off}${__ps_sym}${reset} "
+    __ps_tail+=" ${on}${esc}[1;38;2;107;170;238m${off}${__ps_sym}${reset} "
 }
 case ";${PROMPT_COMMAND:-};" in
     *";__ps1_prompt;"*) ;;

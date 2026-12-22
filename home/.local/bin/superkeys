@@ -6,8 +6,14 @@ keeps it running (/etc/dwm/services.conf). A key that another program holds is
 tried again every 10 s.
 Caps Lock / Num Lock states are grabbed too, so the keys work with them on.
 Holding a key runs its command once (auto-repeat is ignored).
+
+The Super (Windows) key alone, pressed and let go, opens or closes quick settings. It is
+not grabbed: XInput2 raw events tell when it goes down and up, so programs still get it. It
+does nothing when another key or a mouse button is used with it, when it is held longer, and
+while the screen is locked (raw events arrive then too).
 """
 import ctypes
+import glob
 import os
 import select
 import signal
@@ -19,6 +25,9 @@ BINDINGS = {
     'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
     'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, turbo, saver)
 }
+
+TAP = ['quick-settings']        # the Super key alone
+TAP_MS = 800                    # held longer, it is not a tap
 
 Mod4Mask, LockMask, Mod2Mask = 1 << 6, 1 << 1, 1 << 4
 KeyPress, KeyRelease, GrabModeAsync = 2, 3, 1
@@ -57,6 +66,24 @@ class XEvent(ctypes.Union):
     _fields_ = [('type', ctypes.c_int), ('xkey', XKeyEvent), ('pad', ctypes.c_long * 24)]
 
 
+class XGenericEventCookie(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('extension', ctypes.c_int), ('evtype', ctypes.c_int),
+                ('cookie', ctypes.c_uint), ('data', ctypes.c_void_p)]
+
+
+class XIRawEvent(ctypes.Structure):     # up to the key or button number
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('extension', ctypes.c_int), ('evtype', ctypes.c_int),
+                ('time', ctypes.c_ulong), ('deviceid', ctypes.c_int), ('sourceid', ctypes.c_int),
+                ('detail', ctypes.c_int), ('flags', ctypes.c_int)]
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [('deviceid', ctypes.c_int), ('mask_len', ctypes.c_int),
+                ('mask', ctypes.POINTER(ctypes.c_ubyte))]
+
+
 class XErrorEvent(ctypes.Structure):
     _fields_ = [('type', ctypes.c_int), ('display', ctypes.c_void_p), ('resourceid', ctypes.c_ulong),
                 ('serial', ctypes.c_ulong), ('error_code', ctypes.c_ubyte), ('request_code', ctypes.c_ubyte),
@@ -88,6 +115,86 @@ def grab(d, root, code):
     return not grab_failed
 
 
+def screen_locked():
+    """Is the screen locker (xsecurelock, or the local xsecurelock-power) running?"""
+    for path in glob.glob('/proc/[0-9]*/comm'):
+        try:
+            with open(path) as f:
+                if f.read().startswith('xsecurelock'):
+                    return True
+        except OSError:         # the process has just ended
+            pass
+    return False
+
+
+class SuperTap:
+    """Tells when the Super key was pressed and let go with nothing else in between."""
+    GENERIC_EVENT, ALL_MASTER_DEVICES = 35, 1
+    KEY_PRESS, KEY_RELEASE, BUTTON_PRESS = 13, 14, 15       # XI_Raw...
+    OTHERS = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 7 | 0x1f << 8  # Shift, Ctrl, Alt, AltGr, mouse buttons
+
+    def __init__(self, d, root):
+        self.d, self.root, self.down = d, root, None        # down: (keycode, X time) of a possible tap
+        self.codes = {x.XKeysymToKeycode(d, x.XStringToKeysym(k)) for k in (b'Super_L', b'Super_R')} - {0}
+        self.xi = ctypes.CDLL('libXi.so.6')
+        intp = ctypes.POINTER(ctypes.c_int)
+        x.XQueryExtension.argtypes = [ctypes.c_void_p, ctypes.c_char_p, intp, intp, intp]
+        x.XGetEventData.argtypes = x.XFreeEventData.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.POINTER(ctypes.c_ulong)] * 2 \
+            + [intp] * 4 + [ctypes.POINTER(ctypes.c_uint)]
+        self.xi.XIQueryVersion.argtypes = [ctypes.c_void_p, intp, intp]
+        self.xi.XISelectEvents.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XIEventMask), ctypes.c_int]
+        opcode, other = ctypes.c_int(), ctypes.c_int()
+        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        if (not x.XQueryExtension(d, b'XInputExtension', opcode, other, other)
+                or self.xi.XIQueryVersion(d, major, minor) != 0):
+            raise OSError('no XInput 2.2')
+        self.opcode = opcode.value
+        self.listen()
+
+    def listen(self, buttons=False):
+        """Ask for keys, and for mouse buttons only while Super is down."""
+        bits = (ctypes.c_ubyte * 4)()
+        for e in (self.KEY_PRESS, self.KEY_RELEASE) + ((self.BUTTON_PRESS,) if buttons else ()):
+            bits[e >> 3] |= 1 << (e & 7)
+        self.xi.XISelectEvents(self.d, self.root, XIEventMask(self.ALL_MASTER_DEVICES, len(bits), bits), 1)
+
+    def used_with_others(self):
+        """Is Shift, Ctrl, Alt or a mouse button down?"""
+        win, n, state = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_uint()
+        x.XQueryPointer(self.d, self.root, win, win, n, n, n, n, state)
+        return bool(state.value & self.OTHERS)
+
+    def event(self, ev):
+        """True when this event ends a tap."""
+        cookie = ctypes.cast(ctypes.byref(ev), ctypes.POINTER(XGenericEventCookie))
+        if cookie.contents.extension != self.opcode or not x.XGetEventData(self.d, cookie):
+            return False
+        raw = ctypes.cast(cookie.contents.data, ctypes.POINTER(XIRawEvent)).contents
+        kind, code, when = raw.evtype, raw.detail, raw.time
+        x.XFreeEventData(self.d, cookie)
+        if kind == self.KEY_PRESS and code in self.codes and self.down is None:
+            if not self.used_with_others():
+                self.down = code, when
+                self.listen(buttons=True)
+            return False
+        if self.down is None or (kind == self.KEY_PRESS and code == self.down[0]):      # its auto-repeat
+            return False
+        if kind == self.KEY_RELEASE and code != self.down[0]:       # a key pressed before Super
+            return False
+        first, self.down = self.down[1], None
+        self.listen()
+        return kind == self.KEY_RELEASE and (when - first) % (1 << 32) <= TAP_MS and not screen_locked()
+
+
+def run(cmd):
+    try:
+        subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, preexec_fn=child_setup)
+    except OSError as e:
+        print('superkeys: %s' % e, file=sys.stderr, flush=True)
+
+
 def child_setup():
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # the parent's SIG_IGN must not leak into commands
 
@@ -109,6 +216,11 @@ def main():
             missing[code] = key
             print('superkeys: Super+%s is held by another program, trying again' % key.upper(),
                   file=sys.stderr, flush=True)
+    try:
+        tap = SuperTap(d, root)
+    except OSError as e:
+        tap = None
+        print('superkeys: the Super key alone does nothing: %s' % e, file=sys.stderr, flush=True)
     # Auto-repeat then sends presses without releases between them, so repeats can be told apart.
     x.XkbSetDetectableAutoRepeat(d, 1, None)
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # no zombies from spawned commands
@@ -121,6 +233,10 @@ def main():
                 print('superkeys: Super+%s works now' % missing.pop(code).upper(), file=sys.stderr, flush=True)
             continue
         x.XNextEvent(d, ctypes.byref(ev))
+        if ev.type == SuperTap.GENERIC_EVENT:
+            if tap and tap.event(ev):
+                run(TAP)
+            continue
         code = ev.xkey.keycode
         if ev.type == KeyRelease:
             held.pop(code, None)
@@ -132,11 +248,7 @@ def main():
         # The time check also recovers if a release was ever lost (e.g. to a screen locker grab).
         if last is not None and (ev.xkey.time - last) % (1 << 32) < REPEAT_GAP_MS:
             continue
-        try:
-            subprocess.Popen(actions[code], start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, preexec_fn=child_setup)
-        except OSError as e:
-            print('superkeys: %s' % e, file=sys.stderr, flush=True)
+        run(actions[code])
 
 
 if __name__ == '__main__':
