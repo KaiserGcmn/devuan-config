@@ -145,6 +145,7 @@
 ~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
 ~/.local/src/desktop-patches/upstream/xsecurelock_1.9.0.orig.tar.gz -> src/upstream/xsecurelock_1.9.0.orig.tar.gz
 /usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
+/usr/src/expertbook-ucsi-* -> src/expertbook-ucsi
 /usr/src/vmd-mtl016-* -> src/vmd-mtl016
 /boot/config-*-custom -> src/kernel/config
 ~/.local/src/kernel/REBUILD.md -> src/kernel/REBUILD.md

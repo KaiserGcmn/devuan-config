@@ -26,7 +26,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
 | Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
-| Drivers: mute LED, NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/vmd-mtl016` |
+| Drivers: mute LED, USB-C ports missing at boot (ASUS B3405CCA, Linux 7.3.10), NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/expertbook-ucsi`, `src/vmd-mtl016` |
 
 ## Folders
 
@@ -133,7 +133,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 - dunst patch: BSD 3-clause. urxvt patches: GPL 3.
 - GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
 - Icons: LGPL 3, recoloured from KDE's Breeze.
-- Mute LED and VMD drivers, kernel config: GPL 2.
+- Mute LED, USB-C and VMD drivers, kernel config: GPL 2.
 - Maple Mono: SIL OFL 1.1.
 - Cursor: "Red and Black Cursor Set" by yeetboi, public domain.
 - Fonts inside the GRUB theme: Maple Mono and GNU Unifont, SIL OFL 1.1.
