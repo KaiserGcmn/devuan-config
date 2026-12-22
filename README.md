@@ -12,6 +12,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Window manager and bar | dwm 6.8 with a tray and clickable panels | `src/dwm` |
 | Bar panels: clock, calendar, timer, top programs, power | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
 | Quick settings: Wi-Fi, Bluetooth, sound, night light | own | `home/.local/bin/quick-settings` |
+| Motion of these panels: slide, fades, round corners (no compositor) | own | `home/.local/bin/panel_motion.py` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
 | Lock screen | xsecurelock with its own clock and password field | `src/lock-plain`, `system/usr/local/libexec/dwm-lock` |

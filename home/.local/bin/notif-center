@@ -369,6 +369,7 @@ class OutsideClicks:
         return True
 
 
+FOLD_MS = 160        # a card that comes or goes
 CSS = b"""
 window.bm { background-color: #0f1216; border: 1px solid #3a4045; }
 .bm-header { border-bottom: 1px solid #1a1e22; }
@@ -388,6 +389,11 @@ button.bm-close:hover { background-color: #2f363c; color: #e2e4e8; }
 .bm-card { background-color: #171b21; border: 1px solid #171b21; border-radius: 8px; }
 .bm-card.hover { background-color: #1a1f26; }
 .bm-card.critical { border-color: #e5646e; }
+button.bm-btn, button.bm-x, button.bm-close, .bm-card {
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out; }
+revealer.gone { opacity: 0; transition: opacity 120ms ease-out; }
+@keyframes bm-appear { from { opacity: 0; } to { opacity: 1; } }
+revealer.new { animation: bm-appear 200ms ease-out; }
 scrollbar, scrollbar slider { min-width: 3px; border: none; background-image: none; }
 scrollbar { background-color: transparent; }
 scrollbar slider { background-color: #2b3238; border-radius: 2px; }
@@ -445,6 +451,18 @@ def esc(s):
     return html.escape(s, quote=False)
 
 
+def load_motion():
+    """panel_motion.py lies beside this file."""
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True    # no __pycache__ in ~/.local/bin
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
+        import panel_motion
+    finally:
+        sys.path.pop(0)
+        sys.dont_write_bytecode = keep
+    return panel_motion
+
+
 def run_panel():
     import gi
     gi.require_version('Gtk', '3.0')
@@ -474,17 +492,15 @@ def run_panel():
     def dnd_on():
         return level() >= DND_LEVEL
 
-    class Panel(Gtk.Window):
+    class Panel(load_motion().SlideWindow):
         WIDTH = 420
 
         def __init__(self):
-            super().__init__(title='Notifications')
-            self.set_type_hint(Gdk.WindowTypeHint.DIALOG)   # dwm floats dialogs
-            self.set_decorated(False)
-            self.set_skip_taskbar_hint(True)
-            self.set_skip_pager_hint(True)
-            self.set_keep_above(True)
+            super().__init__('Notifications')
             self.get_style_context().add_class('bm')
+            self.drawn = None                 # the notifications on show, to tell new ones
+            self.closing = 0                  # the timer of cards that are on their way out
+            self.folding = []                 # rows that open or close now
             self.had_focus = False
             self.opened = time.time()
             lv = level()
@@ -497,20 +513,10 @@ def run_panel():
             geo = disp.get_monitor_at_point(px, py).get_geometry()
             # Hang right on the bar: with a gap, moving the pointer to the tray bell
             # crosses a tiled window, dwm moves focus there and the panel closes first.
-            # With the bar at the bottom the panel's lower edge stays on the bar and
-            # the panel grows upwards (on_configure).
             bar_y, bar_h, bar_x = bar_geometry(geo)
             self.max_h = max(240, geo.height - bar_h - 16)
-            self.left = geo.x + 16 if bar_x > geo.x else geo.x + geo.width - self.WIDTH - 16
-            self.bottom = bar_y if bar_y > geo.y + geo.height // 2 else None
-            self.placed_h = None
-            self.set_size_request(self.WIDTH, -1)
-            self.set_default_size(self.WIDTH, 1)
-            self.set_resizable(False)
-            if self.bottom is None:
-                self.move(self.left, bar_y + bar_h)
-            else:
-                self.move(self.left, self.bottom - 1)   # dwm lifts it onto the bar when it maps
+            left = geo.x + 16 if bar_x > geo.x else geo.x + geo.width - self.WIDTH - 16
+            self.hang(geo, bar_y, bar_h, left, self.WIDTH)
             mark_seen()
 
             outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -546,7 +552,6 @@ def run_panel():
             outer.pack_start(self.scroll, True, True, 0)
 
             self.connect('key-press-event', self.on_key)
-            self.connect('configure-event', self.on_configure)
             self.connect('focus-in-event', self.on_focus_in)
             self.connect('focus-out-event', self.on_focus_out)
             self.connect('destroy', self.on_destroy)
@@ -579,7 +584,39 @@ def run_panel():
             with Store() as s:
                 s.items = [it for it in s.items if not pred(it)]
                 s.save()
+                left = {self.key(it) for it in s.items}
+            # The cards fade while the list closes the gap; the last ones only fade, because
+            # the line for an empty list takes their place. Then the list is built again.
+            gone = [row for row in self.listbox.get_children() if getattr(row, 'keys', None) and not row.keys & left]
+            for row in gone:
+                row.get_style_context().add_class('gone')
+            if left and gone:
+                self.fold(gone, False)
+            if self.closing:
+                GLib.source_remove(self.closing)
+            self.closing = GLib.timeout_add(FOLD_MS + 20 if left else 130, self.closed)
+
+        def closed(self):
+            self.closing = 0
             self.rebuild()
+            return False
+
+        def fold(self, rows, is_open):
+            """Open or close rows of the list; the panel keeps to the height of the list."""
+            for row in rows:
+                row.set_reveal_child(is_open)
+            if not self.folding:              # after: when the rows have their size for this frame
+                self.fold_tick = self.get_frame_clock().connect_after('update', self.on_fold)
+            self.folding += rows
+            self.follow = True
+
+        def on_fold(self, clock):
+            self.fit()
+            self.folding = [row for row in self.folding if row.get_parent() is not None
+                            and row.get_child_revealed() != row.get_reveal_child()]
+            if not self.folding:
+                clock.disconnect(self.fold_tick)
+                self.follow = False
 
         def clear_all(self, *_):
             self.remove(lambda it: True)
@@ -611,16 +648,12 @@ def run_panel():
                 ctx.remove_class('on')
                 self.dnd.set_tooltip_text('Do not disturb (Alt+N)')
 
-        def on_configure(self, _widget, event):
-            # The height follows the content; keep the lower edge on a bottom bar.
-            if self.bottom is not None and event.height != self.placed_h:
-                self.placed_h = event.height
-                self.move(self.left, self.bottom - event.height)
-            return False
-
         # -------- view
         def rebuild(self):
+            if self.closing:                  # closed() does it
+                return False
             items = self.load()
+            before, self.drawn = self.drawn, {self.key(it) for it in items}
             for child in self.listbox.get_children():
                 child.destroy()
             n = len(items)
@@ -642,19 +675,32 @@ def run_panel():
             for it in reversed(items):
                 groups.setdefault(it.get('app', ''), []).append(it)
             for app, entries in groups.items():
-                self.listbox.pack_start(self.group_header(app, len(entries)), False, False, 0)
+                self.add_row(self.group_header(app, len(entries)), entries, before)
                 for it in entries:
-                    self.listbox.pack_start(self.card(it), False, False, 0)
+                    self.add_row(self.card(it), [it], before)
             self.listbox.show_all()
             self.fit()
+            new = [row for row in self.listbox.get_children() if not row.get_reveal_child()]
+            if new:
+                self.fold(new, True)
             return False
+
+        def add_row(self, widget, entries, before):
+            row = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration=FOLD_MS)
+            row.keys = {self.key(it) for it in entries}
+            row.add(widget)
+            if before is None or row.keys & before or not self.get_mapped():
+                row.set_reveal_child(True)
+            else:                             # it came while the panel is open
+                row.get_style_context().add_class('new')
+            self.listbox.pack_start(row, False, False, 0)
 
         def fit(self):
             # Height for the real width: the natural height GTK propagates by itself is
             # measured at the narrowest width, where every wrapped label is taller.
             _, nat = self.listbox.get_preferred_height_for_width(self.WIDTH - 2)
             self.scroll.set_min_content_height(min(nat, self.max_list))
-            self.resize(self.WIDTH, 1)   # shrink back to the content after removals
+            super().fit()
 
         def group_header(self, app, count):
             box = margins(Gtk.Box(spacing=6), 12, 26, 6, 18)
@@ -669,6 +715,10 @@ def run_panel():
             x.connect('clicked', lambda *_: self.remove(lambda it: it.get('app', '') == app))
             box.pack_start(x, False, False, 0)
             return box
+
+        @staticmethod
+        def key(it):
+            return it.get('t'), it.get('id'), it.get('app')
 
         def card(self, it):
             ev = margins(Gtk.EventBox(), 0, 16, 6, 16)
@@ -704,8 +754,8 @@ def run_panel():
             x = Gtk.Button(label='×')
             x.get_style_context().add_class('bm-close')
             x.set_tooltip_text('Delete this notification')
-            key = (it.get('t'), it.get('id'), it.get('app'))
-            x.connect('clicked', lambda *_: self.remove(lambda o: (o.get('t'), o.get('id'), o.get('app')) == key))
+            key = self.key(it)
+            x.connect('clicked', lambda *_: self.remove(lambda o: self.key(o) == key))
             side.pack_start(x, False, False, 0)
             side.set_valign(Gtk.Align.START)
             grid.attach(side, 1, 0, 1, 1)
@@ -744,7 +794,7 @@ def run_panel():
 
         def on_key(self, w, e):
             if e.keyval == Gdk.KEY_Escape:
-                self.destroy()
+                self.leave()
                 return True
             return False
 
@@ -766,12 +816,12 @@ def run_panel():
             # with the pointer does not close the panel. Focus that leaves while the pointer
             # is still here was moved by the keyboard (a dwm binding, a new window): close.
             if not self.is_active() and self.pointer_here():
-                self.destroy()
+                self.leave()
             return False
 
         def on_click_anywhere(self, button):
             if button in (1, 2, 3) and not self.pointer_here():
-                self.destroy()
+                self.leave()
 
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
@@ -791,7 +841,7 @@ def run_panel():
     # toggle then still runs on_destroy, which gives the level back.
     holder = {}
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM,
-                         lambda: (holder['win'].destroy() if 'win' in holder else Gtk.main_quit(), False)[1])
+                         lambda: (holder['win'].leave() if 'win' in holder else Gtk.main_quit(), True)[1])
     win = holder['win'] = Panel()
     win.show_all()
     win.present()

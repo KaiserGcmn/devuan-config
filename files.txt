@@ -58,6 +58,7 @@
 ~/.local/bin/notif-center
 ~/.local/bin/notif-recorder
 ~/.local/bin/os-age
+~/.local/bin/panel_motion.py
 ~/.local/bin/power-mode
 ~/.local/bin/quick-settings
 ~/.local/bin/quick-tray

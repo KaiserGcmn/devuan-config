@@ -233,6 +233,8 @@ button.qs-btn.bp-small { padding: 2px 10px; }
 .qs label.bp-raw { font-feature-settings: "calt=0, liga=0"; }
 button.qs-btn.bp-preset { padding: 4px 0; min-width: 0; }
 button.qs-btn.bp-preset.on { border-color: #6baaee; color: #e2e4e8; }
+button.bp-tab, .qs button.bp-tab label, .qs button.bp-sort label, .qs button.bp-month {
+  transition: background-color 140ms ease-out, color 140ms ease-out; }
 """
 
 
@@ -261,7 +263,7 @@ def make_windows(qs):
 
         def on_key(self, _w, e):
             if e.keyval == Gdk.KEY_Escape:
-                self.destroy()
+                self.leave()
                 return True
             return False
 
@@ -286,7 +288,7 @@ def make_windows(qs):
             self.typed = None           # the length being typed
             self.stamp = self.state = None
             self.stack = Gtk.Stack()
-            self.stack.set_vhomogeneous(False)      # each page is as high as it needs to be
+            self.pages(self.stack, Gtk.StackTransitionType.CROSSFADE)
             self.page.pack_start(qs.margins(self.stack, 18, 18, 14, 18), False, False, 0)
 
             self.dial = self.drawing(self.draw_dial)

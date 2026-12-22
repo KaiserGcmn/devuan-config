@@ -1075,6 +1075,10 @@ button.qs-link { background-image: none; background-color: transparent; border: 
   text-shadow: none; padding: 2px 4px; min-height: 0; color: #a9bbc5; font-family: "Maple Mono";
   font-size: 9pt; }
 button.qs-link:hover { color: #6baaee; }
+.qs-card, button.qs-tile, button.qs-icon, button.qs-btn, button.qs-adapter, button.qs-link, .qs-row,
+.qs-card label.qs-name, .qs-card label.qs-status, .qs scale slider {
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out; }
+.qs switch, .qs switch slider { transition: all 140ms ease-out; }
 .qs switch { background-color: #2b3238; background-image: none; border: 1px solid #3a4045; border-radius: 11px;
   box-shadow: none; min-height: 20px; color: transparent; }
 .qs switch:checked { background-color: #3760a3; border-color: #3760a3; }
@@ -1116,6 +1120,21 @@ def text_label(markup, xalign=0.0, cls=None):
     if cls:
         styled(lab, cls)
     return lab
+
+
+def load_motion():
+    """panel_motion.py lies beside this file."""
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True    # no __pycache__ in ~/.local/bin
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
+        import panel_motion
+    finally:
+        sys.path.pop(0)
+        sys.dont_write_bytecode = keep
+    return panel_motion
+
+
+SlideWindow = load_motion().SlideWindow
 
 
 class Tile(Gtk.Box):
@@ -1168,19 +1187,15 @@ class Tile(Gtk.Box):
         self.main.set_tooltip_text(tip)
 
 
-class BarWindow(Gtk.Window):
+class BarWindow(SlideWindow):
     """A window on dwm's bar that closes on a click outside it, when the keyboard moves the
     focus away, or (in the subclass) on Esc. It stands by the tray, or above middle, the x
-    of the panel that was clicked."""
+    of the panel that was clicked. SlideWindow (panel_motion.py) opens, resizes and closes
+    it smoothly."""
     WIDTH = 368
 
     def __init__(self, title, middle=None):
-        super().__init__(title=title)
-        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)    # dwm floats dialogs
-        self.set_decorated(False)
-        self.set_skip_taskbar_hint(True)
-        self.set_skip_pager_hint(True)
-        self.set_keep_above(True)
+        super().__init__(title)
         styled(self, 'qs')
         self.had_focus = False
         disp = Gdk.Display.get_default()
@@ -1191,21 +1206,12 @@ class BarWindow(Gtk.Window):
         bar_y, bar_h, bar_x = bar_geometry(geo)
         lo, hi = geo.x + 16, geo.x + geo.width - self.WIDTH - 16
         if middle is not None:
-            self.left = max(lo, min(hi, middle - self.WIDTH // 2))
+            left = max(lo, min(hi, middle - self.WIDTH // 2))
         else:   # the tray buttons are at the left end when the bar starts after them
-            self.left = lo if bar_x > geo.x else hi
-        self.bottom = bar_y if bar_y > geo.y + geo.height // 2 else None
-        self.placed_h = None
-        self.set_size_request(self.WIDTH, -1)
-        self.set_default_size(self.WIDTH, 1)
-        self.set_resizable(False)
-        if self.bottom is None:
-            self.move(self.left, bar_y + bar_h)
-        else:
-            self.move(self.left, self.bottom - 1)    # dwm lifts it onto the bar when it maps
+            left = lo if bar_x > geo.x else hi
+        self.hang(geo, bar_y, bar_h, left, self.WIDTH)
         self.connect('focus-in-event', self.on_focus_in)
         self.connect('focus-out-event', self.on_focus_out)
-        self.connect('configure-event', self.on_configure)
         try:
             self.clicks = OutsideClicks(self.on_click_anywhere)
         except OSError as e:
@@ -1220,15 +1226,12 @@ class BarWindow(Gtk.Window):
         """True while a click outside must not close the window."""
         return False
 
-    def fit(self):
-        self.resize(self.WIDTH, 1)    # shrink back to the content of the page in view
-
-    def on_configure(self, _widget, event):
-        # The height follows the page in view; keep the lower edge on a bottom bar.
-        if self.bottom is not None and event.height != self.placed_h:
-            self.placed_h = event.height
-            self.move(self.left, self.bottom - event.height)
-        return False
+    def leave(self):
+        # Give the bus name back first: the tray button and a click on another panel need
+        # not wait until this one is gone from the screen.
+        if not self.leaving:
+            release_name()
+        super().leave()
 
     def on_focus_in(self, *_):
         self.had_focus = True
@@ -1248,17 +1251,17 @@ class BarWindow(Gtk.Window):
         # with the pointer does not close the panel. Focus that leaves while the pointer
         # is still here was moved by the keyboard (a dwm binding, a new window): close.
         if not self.is_active() and self.pointer_here() and not self.busy():
-            self.destroy()
+            self.leave()
         return False
 
     def on_click_anywhere(self, button):
-        if button in (1, 2, 3) and not self.pointer_here() and not self.busy():
+        if button in (1, 2, 3) and not self.leaving and not self.pointer_here() and not self.busy():
             try:
                 with open(CLOSED, 'w') as f:
                     f.write('%s %f' % (self.view(), time.monotonic()))
             except OSError as e:
                 print('%s: %s' % (GLib.get_prgname(), e), file=sys.stderr)
-            self.destroy()
+            self.leave()
 
 
 class Panel(BarWindow):
@@ -1288,9 +1291,7 @@ class Panel(BarWindow):
         self.dnd = 0
 
         self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        self.stack.set_transition_duration(160)
-        self.stack.set_vhomogeneous(False)
+        self.pages(self.stack, Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         self.stack.set_hhomogeneous(True)
         self.stack.add_named(self.main_page(), 'main')
         page, self.wifi_box, self.wifi_switch = self.sub_page('Wi-Fi', self.net.set_wifi,
@@ -1309,7 +1310,6 @@ class Panel(BarWindow):
         page.pack_start(self.power_bat, False, False, 0)
         page.reorder_child(self.power_bat, 1)
         self.stack.add_named(page, 'power')
-        self.stack.connect('notify::transition-running', self.on_transition)
         self.add(self.stack)
 
         self.connect('key-press-event', self.on_key)
@@ -1460,10 +1460,6 @@ class Panel(BarWindow):
         elif name == 'session':
             self.session_open = self.session_error = None
             self.rebuild_session()
-
-    def on_transition(self, *_):
-        if not self.stack.get_transition_running():
-            self.fit()
 
     # -------- state shown on the main page
     def update_tiles(self):
@@ -2258,7 +2254,7 @@ class Panel(BarWindow):
             if self.view() not in ('main', self.start_page):
                 self.go('main')
             else:
-                self.destroy()
+                self.leave()
             return True
         return False
 
@@ -2356,6 +2352,19 @@ class OutsideClicks:
         return True
 
 
+OWNED = []      # the bus name of the open window
+
+
+def release_name():
+    while OWNED:
+        try:
+            Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+                'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ReleaseName',
+                GLib.Variant('(s)', (OWNED.pop(),)), None, Gio.DBusCallFlags.NONE, 500, None)
+        except GLib.Error as e:
+            print('%s: %s' % (GLib.get_prgname(), e.message), file=sys.stderr)
+
+
 def run_window(name, make, css=CSS):
     """Open the window that make() returns, unless one with this bus name is open."""
     provider = Gtk.CssProvider()
@@ -2372,9 +2381,10 @@ def run_window(name, make, css=CSS):
         got = 1
     if got != 1:
         return
+    OWNED.append(name)
     holder = {}
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM,
-                         lambda: (holder['win'].destroy() if 'win' in holder else Gtk.main_quit(), False)[1])
+                         lambda: (holder['win'].leave() if 'win' in holder else Gtk.main_quit(), True)[1])
     win = holder['win'] = make()
     win.show_all()
     win.present()
@@ -2754,7 +2764,11 @@ def run_tray():
     SLOTS = ('quick', 'notif')
     st = {'hover': None, 'tries': 0, 'plug': None, 'home': None, 'redocked': 0.0,
           'open': dict.fromkeys(SLOTS, False), 'closed': dict.fromkeys(SLOTS, 0.0),
-          'last': dict.fromkeys(SLOTS, 0.0), 'unseen': 0, 'dnd': False, 'queued': False}
+          'last': dict.fromkeys(SLOTS, 0.0), 'unseen': 0, 'dnd': False, 'queued': False,
+          'fade': 0, 'then': 0.0}
+    # How far each button is lit, blue and dotted, from 0 to 1; fade() moves them.
+    look = {slot: {'lit': 0.0, 'blue': 0.0, 'dot': 0.0} for slot in SLOTS}
+    FADE = 0.13                                # seconds from one state to the other
 
     def slot_at(x):
         return SLOTS[0] if x < H + GAP / 2 else SLOTS[1]
@@ -2795,13 +2809,37 @@ def run_tray():
             cr.line_to(14.0, 14.8)
             cr.stroke()
 
+    def wanted(slot):
+        is_open = st['open'][slot]
+        return {'lit': float(is_open or st['hover'] == slot), 'blue': float(is_open),
+                'dot': float(slot == 'notif' and st['unseen'] > 0 and not is_open)}
+
+    def fade():
+        now = time.monotonic()
+        step, st['then'] = (now - st['then']) / FADE, now
+        moving = False
+        for slot in SLOTS:
+            for part, goal in wanted(slot).items():
+                at = look[slot][part]
+                look[slot][part] = at = min(goal, at + step) if at < goal else max(goal, at - step)
+                moving = moving or at != goal
+        if st['plug'] is not None:
+            st['plug'].queue_draw()
+        if not moving:
+            st['fade'] = 0
+        return moving
+
+    def mix(a, b, t):
+        return [x + (y - x) * t for x, y in zip(a, b)]
+
     def draw(widget, cr):
         cr.set_source_rgb(*BAR_BG)
         cr.paint()
         for i, slot in enumerate(SLOTS):
             cr.save()
             cr.translate(i * (H + GAP), 0)
-            if st['hover'] == slot or st['open'][slot]:
+            now = look[slot]
+            if now['lit']:
                 x0, y0, x1, y1, r = 1.5, 2.5, H - 1.5, H - 2.5, 4
                 cr.new_sub_path()
                 cr.arc(x1 - r, y0 + r, r, -1.5708, 0)
@@ -2809,7 +2847,7 @@ def run_tray():
                 cr.arc(x0 + r, y1 - r, r, 1.5708, 3.1416)
                 cr.arc(x0 + r, y0 + r, r, 3.1416, 4.7124)
                 cr.close_path()
-                cr.set_source_rgb(0x1a / 255, 0x23 / 255, 0x30 / 255)
+                cr.set_source_rgba(0x1a / 255, 0x23 / 255, 0x30 / 255, now['lit'])
                 cr.fill()
             # Glyphs on a 16-unit grid at 78 % of the box, like the other tray icons. The
             # cut-outs (DND slash, the ring around the dot) are cleared inside a group, so
@@ -2821,19 +2859,19 @@ def run_tray():
             cr.scale(0.78, 0.78)
             cr.translate(-8, -8)
             if slot == 'quick':
-                cr.set_source_rgb(*(COBALT if st['open'][slot] else WHITE))
+                cr.set_source_rgb(*mix(WHITE, COBALT, now['blue']))
                 power(cr)
             else:
-                cr.set_source_rgb(*(COBALT if st['open'][slot] else STEEL if st['dnd'] else WHITE))
+                cr.set_source_rgb(*mix(STEEL if st['dnd'] else WHITE, COBALT, now['blue']))
                 bell(cr)
             cr.restore()
-            if slot == 'notif' and st['unseen'] and not st['open'][slot]:
+            if now['dot']:                     # it grows and shrinks
                 cr.set_operator(cairo.OPERATOR_CLEAR)
-                cr.arc(12.7, 3.5, 3.4, 0, 6.2832)
+                cr.arc(12.7, 3.5, 3.4 * now['dot'], 0, 6.2832)
                 cr.fill()
                 cr.set_operator(cairo.OPERATOR_OVER)
                 cr.set_source_rgb(*COBALT)
-                cr.arc(12.7, 3.5, 2.4, 0, 6.2832)
+                cr.arc(12.7, 3.5, 2.4 * now['dot'], 0, 6.2832)
                 cr.fill()
             cr.pop_group_to_source()
             cr.paint()
@@ -2841,8 +2879,14 @@ def run_tray():
         return True
 
     def redraw():
+        if not Gtk.Settings.get_default().get_property('gtk-enable-animations'):
+            for slot in SLOTS:
+                look[slot].update(wanted(slot))
         if st['plug'] is not None:
             st['plug'].queue_draw()
+        if not st['fade'] and any(look[slot] != wanted(slot) for slot in SLOTS):
+            st['then'] = time.monotonic()
+            st['fade'] = GLib.timeout_add(16, fade)     # stops when every button has its look
 
     def on_tooltip(_w, x, _y, _keyboard, tip):
         if any(st['open'].values()):           # it would cover the panel

@@ -23,6 +23,7 @@ home/.local/bin/bar-panel
 home/.local/bin/dmenu
 home/.local/bin/notif-center
 home/.local/bin/notif-recorder
+home/.local/bin/panel_motion.py
 home/.local/bin/power-mode
 home/.local/bin/quick-settings
 home/.local/bin/quick-tray
