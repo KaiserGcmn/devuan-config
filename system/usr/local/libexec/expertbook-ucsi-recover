@@ -15,7 +15,7 @@ is handled by the EC and is not touched. `--status` is read-only; `--now`
 retries once at once (for a manual fix), never at the same time as the boot run.
 The cause: the EC reports a port change in place of the answer to a command and
 then ignores everything until the change is acknowledged (seen 2026-12-22). The
-patched ucsi_acpi (/usr/src/expertbook-ucsi-1.0) does that, so this helper is
+patched ucsi_acpi (/usr/src/expertbook-ucsi-1.2) does that, so this helper is
 the fallback for kernels without it, such as Debian's 6.12.
 """
 import argparse

@@ -17,6 +17,21 @@
 #define UCSI_DSM_FUNC_WRITE	1
 #define UCSI_DSM_FUNC_READ	2
 
+/* ASUS ExpertBook B3405CCA, see ucsi_expertbook_check_event() */
+#define UCSI_EXPERTBOOK_PORTS	4
+
+struct ucsi_expertbook {
+	bool active;
+	struct mutex lock;		/* mailbox writes and everything below */
+	struct delayed_work silence;	/* no answer at all */
+	bool waiting;			/* ua->cmd is not answered yet */
+	bool replay;			/* send ua->cmd again after the next ACK */
+	bool ack_change;		/* the next ACK covers a change, too */
+	unsigned int retries;		/* for ua->cmd */
+	unsigned long missed;		/* acknowledged changes, status not read yet */
+	u8 status[UCSI_EXPERTBOOK_PORTS + 1][14];	/* without the change bits */
+};
+
 struct ucsi_acpi {
 	struct device *dev;
 	struct ucsi *ucsi;
@@ -24,19 +39,12 @@ struct ucsi_acpi {
 	bool check_bogus_event;
 	guid_t guid;
 	u64 cmd;
-
-	/* ASUS ExpertBook B3405CCA, see ucsi_expertbook_check_event() */
-	bool lost_answers;
-	struct mutex lock;		/* mailbox writes and the fields below */
-	bool waiting;			/* cmd is written and not answered yet */
-	bool replay;			/* send cmd again after the next ACK */
-	unsigned int retries;		/* for cmd */
-	unsigned long missed;		/* changes acknowledged before reading the status */
+	struct ucsi_expertbook eb;
 };
 
 static unsigned int rescued;
 module_param(rescued, uint, 0444);
-MODULE_PARM_DESC(rescued, "Commands rescued after a connector change came in place of the answer");
+MODULE_PARM_DESC(rescued, "Commands sent again because the EC gave no answer to them");
 
 static int ucsi_acpi_dsm(struct ucsi_acpi *ua, int func)
 {
@@ -262,26 +270,40 @@ static const struct ucsi_operations ucsi_dell_ops = {
 };
 
 /*
- * The EC of the ASUS ExpertBook B3405CCA (firmware 3.25 and 3.26) sometimes
- * answers a command with a CCI that holds nothing but a connector change. The
- * command is lost then, and the EC ignores all others until the change is
- * acknowledged or the PPM is reset. This happens during init as well, where
- * the core has no reason to acknowledge a change, so the init times out.
+ * The EC of the ASUS ExpertBook B3405CCA (firmware 3.25 and 3.26) reports a
+ * connector change after every GET_CONNECTOR_STATUS, and the change bits in the
+ * status are always set. That has two effects:
  *
- * Acknowledge the change at once and send the lost command again. The core may
- * not have seen the change yet, so remember it in ua->missed: read_cci() keeps
- * reporting it, and the next status of that connector says that it changed.
+ * - The core does not acknowledge a change during init. The EC then answers a
+ *   later command with nothing but that change, drops the command and ignores
+ *   all others until the change is acknowledged: the init times out.
+ * - The core reads the status again one second after a connect change. That
+ *   raises the next change, and so on without end.
+ *
+ * So acknowledge a change together with the answer that reports it, and hide it
+ * if it comes from reading the status and the status is the same as before. If
+ * a change comes in place of an answer (or no answer comes), acknowledge it and
+ * send the command again. Changes that the core may not have seen are kept in
+ * eb->missed and reported until it reads the status of that connector.
  */
 #define UCSI_EXPERTBOOK_RETRIES	10
+#define UCSI_EXPERTBOOK_SILENCE	msecs_to_jiffies(300)	/* an answer takes up to 40 ms */
+#define UCSI_EXPERTBOOK_BUSY	msecs_to_jiffies(3000)
+
+static u32 ucsi_expertbook_add_missed(struct ucsi_acpi *ua, u32 cci)
+{
+	unsigned long missed = READ_ONCE(ua->eb.missed);
+
+	if (missed && !UCSI_CCI_CONNECTOR(cci))
+		cci |= __ffs(missed) << 1;
+
+	return cci;
+}
 
 static int ucsi_expertbook_read_cci(struct ucsi *ucsi, u32 *cci)
 {
-	struct ucsi_acpi *ua = ucsi_get_drvdata(ucsi);
-	unsigned long missed = READ_ONCE(ua->missed);
-
 	ucsi_acpi_read_cci(ucsi, cci);
-	if (missed && !UCSI_CCI_CONNECTOR(*cci))
-		*cci |= __ffs(missed) << 1;
+	*cci = ucsi_expertbook_add_missed(ucsi_get_drvdata(ucsi), *cci);
 
 	return 0;
 }
@@ -289,38 +311,23 @@ static int ucsi_expertbook_read_cci(struct ucsi *ucsi, u32 *cci)
 static int ucsi_expertbook_async_control(struct ucsi *ucsi, u64 command)
 {
 	struct ucsi_acpi *ua = ucsi_get_drvdata(ucsi);
+	struct ucsi_expertbook *eb = &ua->eb;
 
-	guard(mutex)(&ua->lock);
+	guard(mutex)(&eb->lock);
 
-	ua->waiting = true;
-	ua->replay = false;
-	ua->retries = 0;
+	if (UCSI_COMMAND(command) == UCSI_ACK_CC_CI && eb->ack_change)
+		command |= UCSI_ACK_CONNECTOR_CHANGE;
 	if (UCSI_COMMAND(command) == UCSI_PPM_RESET)
-		ua->missed = 0;
+		eb->missed = 0;
+
+	eb->ack_change = false;
+	eb->waiting = true;
+	eb->replay = false;
+	eb->retries = 0;
+	mod_delayed_work(system_dfl_wq, &eb->silence, UCSI_EXPERTBOOK_SILENCE);
 
 	dev_dbg(ua->dev, "command %llx\n", command);
 	return ucsi_acpi_async_control(ucsi, command);
-}
-
-static int ucsi_expertbook_sync_control(struct ucsi *ucsi, u64 command, u32 *cci,
-					void *val, size_t len, void *msg_out,
-					size_t msg_out_size)
-{
-	struct ucsi_acpi *ua = ucsi_get_drvdata(ucsi);
-	int ret;
-
-	ret = ucsi_sync_control_common(ucsi, command, cci, val, len,
-				       msg_out, msg_out_size);
-	if (ret < 0 || UCSI_COMMAND(command) != UCSI_GET_CONNECTOR_STATUS ||
-	    !val || *cci & UCSI_CCI_ERROR || !(*cci & UCSI_CCI_COMMAND_COMPLETE))
-		return ret;
-
-	if (test_and_clear_bit(UCSI_DEFAULT_GET_CONNECTOR_NUMBER(command), &ua->missed))
-		*(u16 *)val |= UCSI_CONSTAT_CONNECT_CHANGE |
-			       UCSI_CONSTAT_POWER_DIR_CHANGE |
-			       UCSI_CONSTAT_POWER_OPMODE_CHANGE;
-
-	return ret;
 }
 
 static const struct ucsi_operations ucsi_expertbook_ops = {
@@ -329,67 +336,130 @@ static const struct ucsi_operations ucsi_expertbook_ops = {
 	.poll_cci = ucsi_acpi_poll_cci,
 	.read_message_in = ucsi_acpi_read_message_in,
 	.write_message_out = ucsi_acpi_write_message_out,
-	.sync_control = ucsi_expertbook_sync_control,
+	.sync_control = ucsi_sync_control_common,
 	.async_control = ucsi_expertbook_async_control
 };
 
+/* Unlike async_control() this keeps ua->cmd, the command of the core. */
 static void ucsi_expertbook_send(struct ucsi_acpi *ua, u64 command)
 {
 	dev_dbg(ua->dev, "rescue: command %llx\n", command);
+	mod_delayed_work(system_dfl_wq, &ua->eb.silence, UCSI_EXPERTBOOK_SILENCE);
 	memcpy(ua->base + UCSI_CONTROL, &command, sizeof(command));
 	ucsi_acpi_dsm(ua, UCSI_DSM_FUNC_WRITE);
 }
 
-/* Called for every notification, returns the CCI for the core. */
-static u32 ucsi_expertbook_check_event(struct ucsi_acpi *ua)
+/* Acknowledge the changes of these connectors, then ua->cmd is sent again. */
+static void ucsi_expertbook_rescue(struct ucsi_acpi *ua, unsigned long connectors)
 {
 	u64 command = UCSI_ACK_CC_CI | UCSI_ACK_CONNECTOR_CHANGE;
-	unsigned long missed = READ_ONCE(ua->missed);
-	bool ack, pending;
-	u32 cci, con;
+	bool ack = test_bit(ACK_PENDING, &ua->ucsi->flags);
+	struct ucsi_expertbook *eb = &ua->eb;
 
-	guard(mutex)(&ua->lock);
+	if (!eb->waiting || !(ack || test_bit(COMMAND_PENDING, &ua->ucsi->flags)))
+		return;
 
-	ucsi_acpi_read_cci(ua->ucsi, &cci);
-	dev_dbg(ua->dev, "answer %08x\n", cci);
-	con = UCSI_CCI_CONNECTOR(cci);
-	if (missed && !con)
-		cci |= __ffs(missed) << 1;
+	if (eb->retries++ >= UCSI_EXPERTBOOK_RETRIES)
+		return;
 
-	if (cci & UCSI_CCI_BUSY)
-		return cci;
-
-	/* The change is acknowledged, now the lost command. */
-	if (ua->replay && cci & UCSI_CCI_ACK_COMPLETE) {
-		ua->replay = false;
-		ucsi_expertbook_send(ua, ua->cmd);
-		return cci & ~UCSI_CCI_ACK_COMPLETE;
-	}
-
-	if (cci & GENMASK(31, 25)) {
-		ua->waiting = false;
-		return cci;
-	}
-
-	ack = test_bit(ACK_PENDING, &ua->ucsi->flags);
-	pending = ack || test_bit(COMMAND_PENDING, &ua->ucsi->flags);
-	if (!con || con >= BITS_PER_LONG || !ua->waiting || !pending)
-		return cci;
-
-	if (ua->retries++ >= UCSI_EXPERTBOOK_RETRIES)
-		return cci;
-
-	set_bit(con, &ua->missed);
+	eb->missed |= connectors;
 	rescued++;
 
 	/* A lost ACK needs no replay, one ACK can hold both. */
 	if (ack)
 		command |= UCSI_ACK_COMMAND_COMPLETE;
 	else
-		ua->replay = true;
+		eb->replay = true;
 	ucsi_expertbook_send(ua, command);
+}
+
+static void ucsi_expertbook_silence(struct work_struct *work)
+{
+	struct ucsi_acpi *ua = container_of(work, struct ucsi_acpi, eb.silence.work);
+	unsigned int ports = min_t(unsigned int, ua->ucsi->cap.num_connectors,
+				   UCSI_EXPERTBOOK_PORTS);
+
+	guard(mutex)(&ua->eb.lock);
+
+	if (!ua->eb.waiting)
+		return;
+
+	/* Nobody knows which connector it was, so let the core read all. */
+	dev_dbg(ua->dev, "no answer to %llx\n", ua->cmd);
+	ucsi_expertbook_rescue(ua, ports ? GENMASK(ports, 1) : 0);
+}
+
+/* The answer to ua->cmd: returns the CCI without a change that is not real. */
+static u32 ucsi_expertbook_answer(struct ucsi_acpi *ua, u32 cci)
+{
+	u32 asked = UCSI_DEFAULT_GET_CONNECTOR_NUMBER(ua->cmd);
+	struct ucsi_expertbook *eb = &ua->eb;
+	u32 con = UCSI_CCI_CONNECTOR(cci);
+	u8 status[sizeof(eb->status[0])] = {};
+	size_t len = UCSI_CCI_LENGTH(cci);
+	bool same;
+
+	if (!(cci & UCSI_CCI_COMMAND_COMPLETE))
+		return cci;
+
+	eb->ack_change = con;
+
+	if (UCSI_COMMAND(ua->cmd) == UCSI_GET_CONNECTOR_STATUS &&
+	    !(cci & UCSI_CCI_ERROR) && asked && asked <= UCSI_EXPERTBOOK_PORTS &&
+	    len > sizeof(u16)) {
+		eb->missed &= ~BIT(asked);
+
+		len = min(len - sizeof(u16), sizeof(status));
+		memcpy(status, ua->base + UCSI_MESSAGE_IN + sizeof(u16), len);
+		same = !memcmp(status, eb->status[asked], sizeof(status));
+		memcpy(eb->status[asked], status, sizeof(status));
+
+		/* During init the core uses the whole status anyway. */
+		if (con == asked &&
+		    (same || !(ua->ucsi->ntfy & UCSI_ENABLE_NTFY_CONNECTOR_CHANGE)))
+			return cci & ~GENMASK(7, 1);
+	}
+
+	if (con && con <= UCSI_EXPERTBOOK_PORTS)
+		eb->missed |= BIT(con);
 
 	return cci;
+}
+
+/* Called for every notification, returns the CCI for the core. */
+static u32 ucsi_expertbook_check_event(struct ucsi_acpi *ua)
+{
+	struct ucsi_expertbook *eb = &ua->eb;
+	u32 cci, con;
+
+	guard(mutex)(&eb->lock);
+
+	ucsi_acpi_read_cci(ua->ucsi, &cci);
+	dev_dbg(ua->dev, "answer %08x\n", cci);
+	con = UCSI_CCI_CONNECTOR(cci);
+
+	if (cci & UCSI_CCI_BUSY) {
+		if (eb->waiting)
+			mod_delayed_work(system_dfl_wq, &eb->silence,
+					 UCSI_EXPERTBOOK_BUSY);
+		return cci;
+	}
+
+	if (eb->replay && cci & UCSI_CCI_ACK_COMPLETE) {
+		/* The change is acknowledged, now the lost command. */
+		eb->replay = false;
+		ucsi_expertbook_send(ua, ua->cmd);
+		cci &= ~UCSI_CCI_ACK_COMPLETE;
+	} else if (cci & GENMASK(31, 25)) {
+		if (eb->waiting)
+			cci = ucsi_expertbook_answer(ua, cci);
+		eb->waiting = false;
+		cancel_delayed_work(&eb->silence);
+	} else if (con && con <= UCSI_EXPERTBOOK_PORTS) {
+		ucsi_expertbook_rescue(ua, BIT(con));
+	}
+
+	return ucsi_expertbook_add_missed(ua, cci);
 }
 
 static const struct dmi_system_id ucsi_acpi_quirks[] = {
@@ -446,7 +516,7 @@ static void ucsi_acpi_notify(acpi_handle handle, u32 event, void *data)
 	u32 cci;
 	int ret;
 
-	if (ua->lost_answers) {
+	if (ua->eb.active) {
 		ucsi_notify_common(ua->ucsi, ucsi_expertbook_check_event(ua));
 		return;
 	}
@@ -495,8 +565,9 @@ static int ucsi_acpi_probe(struct platform_device *pdev)
 	if (id)
 		ops = id->driver_data;
 
-	mutex_init(&ua->lock);
-	ua->lost_answers = ops == &ucsi_expertbook_ops;
+	mutex_init(&ua->eb.lock);
+	INIT_DELAYED_WORK(&ua->eb.silence, ucsi_expertbook_silence);
+	ua->eb.active = ops == &ucsi_expertbook_ops;
 
 	ua->ucsi = ucsi_create(&pdev->dev, ops);
 	if (IS_ERR(ua->ucsi))
@@ -532,10 +603,10 @@ static void ucsi_acpi_remove(struct platform_device *pdev)
 	struct ucsi_acpi *ua = platform_get_drvdata(pdev);
 
 	ucsi_unregister(ua->ucsi);
-	ucsi_destroy(ua->ucsi);
-
 	acpi_remove_notify_handler(ACPI_HANDLE(&pdev->dev), ACPI_DEVICE_NOTIFY,
 				   ucsi_acpi_notify);
+	cancel_delayed_work_sync(&ua->eb.silence);
+	ucsi_destroy(ua->ucsi);
 }
 
 static int ucsi_acpi_suspend(struct device *dev)
@@ -575,5 +646,5 @@ module_platform_driver(ucsi_acpi_platform_driver);
 
 MODULE_AUTHOR("Heikki Krogerus <heikki.krogerus@linux.intel.com>");
 MODULE_LICENSE("GPL v2");
-MODULE_VERSION("expertbook-1");
+MODULE_VERSION("expertbook-3");
 MODULE_DESCRIPTION("UCSI ACPI driver");
