@@ -18,6 +18,7 @@
 #   system      zram swap, weekly TRIM, disk warnings, stricter kernel settings
 #   firewall    nftables: only the local network can open connections to this computer
 #   grub        theme for the boot menu
+#   no-avahi    turns off the search for network printers, if this computer has it
 #
 # Files that are replaced are kept, so that "undo" can bring them back:
 #   yours   ~/.local/state/devuan-config/DATE
@@ -29,7 +30,7 @@ umask 022
 export LC_ALL=C.UTF-8
 
 REPO=$(dirname "$(readlink -f "$0")")
-PARTS=(desktop camera wallpaper login shell apps power system firewall grub)
+PARTS=(desktop camera wallpaper login shell apps power system firewall grub no-avahi)
 ON_BY_DEFAULT=' desktop '
 MINE=$HOME/.local/state/devuan-config
 SYSTEM=/var/lib/devuan-config
@@ -64,6 +65,32 @@ ask() { # ask QUESTION DEFAULT(y|n)
 
 about() {
 	sed -n "s/^#   $1  *//p" "$0" | head -n 1
+}
+
+# ------------------------------------------------------------------ the search for printers
+printer_search() { # the services that search the network for printers and start with the computer
+	local name
+	for name in cups-browsed avahi-daemon; do
+		if [ -x "/etc/init.d/$name" ] && [ -n "$(find /etc/rc2.d -name "S??$name" -print -quit)" ]; then
+			echo "$name"
+		fi
+	done
+}
+
+explain_search() { # NAME...: what they do, for the question
+	local name
+	echo 'This computer searches the network for printers with:'
+	for name; do
+		case $name in
+			avahi-daemon)
+				echo '  avahi-daemon   finds printers and names like nas.local, and tells everybody in the'
+				echo '                 network the name of this computer'
+				;;
+			cups-browsed) echo '  cups-browsed   adds the network printers that were found to your list' ;;
+		esac
+	done
+	echo 'Keep it on if you use a network printer or .local names. Without it fewer programs can be'
+	echo 'reached from the network. USB printers and saving as PDF do not need it.'
 }
 
 # ------------------------------------------------------------------ the lists
@@ -171,7 +198,8 @@ root_install() { # STAGE KEEP USER PART...
 	shift 3
 	place "$stage" '' "$keep"
 	touch "$keep/services"
-	for name in $(cd "$stage" && find etc/init.d -type f -printf '%f\n' 2>/dev/null); do
+	mkdir -p "$stage/etc/init.d" # not every part has a start script
+	for name in $(find "$stage/etc/init.d" -type f -printf '%f\n'); do
 		[ -n "$(find /etc/rc?.d -name "[SK]??$name" -print -quit)" ] || echo "$name" >> "$keep/services"
 		update-rc.d "$name" defaults
 	done
@@ -186,6 +214,13 @@ root_install() { # STAGE KEEP USER PART...
 				;;
 			system) sysctl -q --system ;;
 			grub) update-grub ;;
+			no-avahi)
+				for name in $(printer_search); do
+					echo "$name" >> "$keep/turned-off"
+					service "$name" stop || echo "$name did not stop; it stays off after a restart"
+					update-rc.d "$name" disable
+				done
+				;;
 		esac
 	done
 }
@@ -198,6 +233,13 @@ root_undo() { # KEEP
 		[ -e "/etc/init.d/$name" ] || update-rc.d "$name" remove
 	done < "$1/services"
 	if grep -q boot/grub "$1/placed"; then update-grub; fi
+	if [ -f "$1/turned-off" ]; then
+		for name in $(tac "$1/turned-off"); do # avahi-daemon first, the other one uses it
+			[ -x "/etc/init.d/$name" ] || continue
+			update-rc.d "$name" enable
+			service "$name" start || echo "$name did not start; it is on again after a restart"
+		done
+	fi
 	mv "$1" "$1.undone"
 }
 
@@ -334,8 +376,15 @@ for part in "${PARTS[@]}"; do
 		die 'say which parts you want with --yes'
 	else
 		case $ON_BY_DEFAULT in *" $part "*) default=y ;; *) default=n ;; esac
+		question="Install $part?"
+		if [ "$part" = no-avahi ]; then
+			mapfile -t search < <(printer_search)
+			[ ${#search[@]} -gt 0 ] || continue
+			question='Turn it off?'
+		fi
 		printf '\n%s: %s\n' "$part" "$(about "$part")"
-		if ask "Install $part?" "$default"; then chosen+=("$part"); fi
+		if [ "$part" = no-avahi ]; then explain_search "${search[@]}"; fi
+		if ask "$question" "$default"; then chosen+=("$part"); fi
 	fi
 done
 [ ${#chosen[@]} -gt 0 ] || die 'nothing chosen'
@@ -371,6 +420,10 @@ echo 'Files you have that will be replaced (the old ones are kept):'
 manager=$(cat /etc/X11/default-display-manager 2>/dev/null) || manager=''
 if has login && [ -n "$manager" ] && [ "$manager" != /usr/sbin/greetd ]; then
 	echo "Login manager now: $manager. It stays installed, but greetd is started instead."
+fi
+if has no-avahi; then
+	mapfile -t search < <(printer_search)
+	echo "Services to turn off: ${search[*]:-none}"
 fi
 [ -z "$dry" ] || exit 0
 if [ -z "$yes" ]; then

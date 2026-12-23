@@ -63,8 +63,10 @@ It asks about every part, shows the packages and the files it would replace, and
 | `system` | zram swap, weekly TRIM, disk warnings, stricter kernel settings |
 | `firewall` | nftables: only the local network can open connections to this computer |
 | `grub` | theme for the boot menu |
+| `no-avahi` | turns off `avahi-daemon` and `cups-browsed`, which search the network for printers; asked only if they are on |
 
-`./install.sh undo` takes back the last run: replaced files return, new ones are removed. Packages stay.
+`./install.sh undo` takes back the last run: replaced files return, new ones are removed, services that were turned off
+start again. Packages stay.
 
 The login and lock screens check the password with `pam_unix` directly, so that a wrong one costs half a second and not
 three. If you log in another way (LDAP, a security key), change `/etc/pam.d/greetd` and `/etc/pam.d/dwm-fingerprint`.
