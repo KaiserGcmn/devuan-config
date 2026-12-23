@@ -30,7 +30,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
 | Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
-| Drivers: mute LED, USB-C ports missing at boot (ASUS B3405CCA, Linux 7.3.10), NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/expertbook-ucsi`, `src/vmd-mtl016` |
+| Drivers: mute LED, USB-C ports missing at boot (ASUS B3405CCA, Linux 7.3), NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/expertbook-ucsi`, `src/vmd-mtl016` |
 
 ## Folders
 

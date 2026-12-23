@@ -15,7 +15,7 @@ prereqs) echo "$PREREQ"; exit 0 ;;
 esac
 
 case "$version" in
-*-custom) ;;
+*-unofficial-devuan) ;;
 *) exit 0 ;;
 esac
 

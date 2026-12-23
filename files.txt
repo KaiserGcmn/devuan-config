@@ -154,8 +154,10 @@
 /usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
 /usr/src/expertbook-ucsi-* -> src/expertbook-ucsi
 /usr/src/vmd-mtl016-* -> src/vmd-mtl016
-/boot/config-*-custom -> src/kernel/config
+/boot/config-*-unofficial-devuan -> src/kernel/config
 ~/.local/src/kernel/REBUILD.md -> src/kernel/REBUILD.md
+~/.local/src/kernel/build.sh -> src/kernel/build.sh
+~/.local/src/kernel/install.sh -> src/kernel/install.sh
 
 # from my repository dwm-wallpaper; the installed ones are older
 ~/Documents/dwm-wallpaper/dwm-wallpaper -> system/usr/local/bin/dwm-wallpaper
