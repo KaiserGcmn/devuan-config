@@ -170,21 +170,63 @@
 		return (failed) ? -1 : seen;
 	}
 
+	static int
+	supply_is(const char *name, const char *file, const char *value)
+	{
+		char path[PATH_MAX], text[16];
+
+		return esnprintf(path, sizeof(path), POWER_SUPPLY_DIR "/%s/%s",
+		                 name, file) > 0 &&
+		       access(path, R_OK) == 0 &&
+		       pscanf(path, "%15s", text) == 1 && !strcmp(text, value);
+	}
+
 	/*
-	 * The battery panel of the bar, "[cells]  NN% arrow". dwm reads it back
-	 * (readbattery() in ../dwm/panels.h).
+	 * The name of the computer's battery, or NULL: BAT0, BAT1, CMB0... as the
+	 * firmware calls it. The batteries of mice and headsets have the scope
+	 * Device. power.py and battery-alerts choose the same one.
+	 */
+	static const char *
+	find_battery(void)
+	{
+		static char found[NAME_MAX + 1];
+		struct dirent *entry;
+		DIR *dir;
+
+		if (!(dir = opendir(POWER_SUPPLY_DIR)))
+			return NULL;
+		found[0] = '\0';
+		while ((entry = readdir(dir))) {
+			if (entry->d_name[0] == '.' ||
+			    (found[0] && strcmp(entry->d_name, found) > 0) ||
+			    !supply_is(entry->d_name, "type", "Battery") ||
+			    supply_is(entry->d_name, "scope", "Device") ||
+			    supply_is(entry->d_name, "present", "0"))
+				continue;
+			memcpy(found, entry->d_name, strlen(entry->d_name) + 1);
+		}
+		closedir(dir);
+
+		return found[0] ? found : NULL;
+	}
+
+	/*
+	 * The battery panel of the bar, "BAT [cells]  NN% arrow|". dwm reads it back
+	 * (readbattery() in ../dwm/panels.h). Empty without a battery.
 	 */
 	const char *
-	battery_panel(const char *bat)
+	battery_panel(const char *unused)
 	{
 		static const char *cells[] = {
 			"▱▱▱▱▱", "▰▱▱▱▱", "▰▰▱▱▱", "▰▰▰▱▱", "▰▰▰▰▱", "▰▰▰▰▰",
 		};
-		const char *s, *arrow = "?";
+		const char *s, *bat, *arrow = "?";
 		char *end;
 		long perc;
 		int mains;
 
+		if (!(bat = find_battery()))
+			return "";
 		if (!(s = battery_perc(bat)))
 			goto unknown;
 		perc = strtol(s, &end, 10);
@@ -206,10 +248,10 @@
 			}
 		}
 
-		return bprintf("[%s]  %3ld%% %s", cells[(perc + 19) / 20], perc, arrow);
+		return bprintf("BAT [%s]  %3ld%% %s|", cells[(perc + 19) / 20], perc, arrow);
 
 	unknown:
-		return "[▱▱▱▱▱]   --% ?";
+		return "BAT [▱▱▱▱▱]   --% ?|";
 	}
 #elif defined(__OpenBSD__)
 	#include <fcntl.h>

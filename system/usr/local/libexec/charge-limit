@@ -1,27 +1,55 @@
 #!/bin/sh
-# charge-limit 80|100 (2026-12-22): stop charging the battery at 80 % (battery care) or
-# charge it to 100 %. Writes STOP_CHARGE_THRESH_BAT0 in TLP's config, so the limit lasts
-# after a reboot and after 'tlp start', and sets it in the battery at once.
+# charge-limit 80|100: stop charging the battery at 80 % (battery care), or charge it to
+# 100 %. For every battery of the computer that has a limit, not for those of a mouse or a
+# headset. It is set at once, and /etc/tlp.d/95-charge-limit.conf keeps it: TLP sets it
+# again at every start.
 #
 # The quick settings panel (Power mode page) runs this with sudo:
 # /etc/sudoers.d/31-quick-settings allows exactly 'charge-limit 80' and 'charge-limit 100'.
-# system-check [charge-limit] compares the config with the battery.
 set -eu
 export LC_ALL=C
-CONF=/etc/tlp.d/90-expertbook-b3405.conf
-LIMIT=/sys/class/power_supply/BAT0/charge_control_end_threshold
+CONF=/etc/tlp.d/95-charge-limit.conf
+SUPPLIES=/sys/class/power_supply
 
 case ${1:-} in
-    80|100) ;;
+    80) start=75 ;;             # ThinkPads also want to know when to start again
+    100) start=0 ;;
     *) echo 'usage: charge-limit 80|100' >&2; exit 2 ;;
 esac
-if ! grep -q '^STOP_CHARGE_THRESH_BAT0=' "$CONF"; then
-    echo "charge-limit: no STOP_CHARGE_THRESH_BAT0 line in $CONF" >&2
+if [ ! -d /etc/tlp.d ]; then
+    echo 'charge-limit: TLP is not installed, so the limit would be lost at the next start' >&2
     exit 1
 fi
+# TLP reads this file last, so it would win at the next start.
+if grep -qs '^STOP_CHARGE_THRESH_BAT' /etc/tlp.conf; then
+    echo 'charge-limit: /etc/tlp.conf sets a limit; change it there' >&2
+    exit 1
+fi
+
+found=
+for dir in "$SUPPLIES"/*; do
+    [ "$(cat "$dir/type" 2>/dev/null)" = Battery ] || continue
+    [ "$(cat "$dir/scope" 2>/dev/null)" != Device ] || continue
+    [ -e "$dir/charge_control_end_threshold" ] || continue
+    # The start must never be above the end, not even for a moment.
+    if [ -e "$dir/charge_control_start_threshold" ]; then echo 0 >"$dir/charge_control_start_threshold"; fi
+    echo "$1" >"$dir/charge_control_end_threshold"
+    if [ -e "$dir/charge_control_start_threshold" ]; then echo "$start" >"$dir/charge_control_start_threshold"; fi
+    found=1
+done
+if [ -z "$found" ]; then
+    echo 'charge-limit: no battery with a charge limit' >&2
+    exit 1
+fi
+
 tmp=$(mktemp "$CONF.XXXXXX")       # not *.conf: TLP never reads it
 trap 'rm -f "$tmp"' EXIT
-sed "s/^STOP_CHARGE_THRESH_BAT0=.*/STOP_CHARGE_THRESH_BAT0=$1/" "$CONF" >"$tmp"
+{
+    echo '# Written by charge-limit (Battery care in the quick settings).'
+    for bat in BAT0 BAT1; do       # the only two names TLP uses, whatever Linux calls the battery
+        echo "START_CHARGE_THRESH_$bat=$start"
+        echo "STOP_CHARGE_THRESH_$bat=$1"
+    done
+} >"$tmp"
 chmod 644 "$tmp"
 mv -f "$tmp" "$CONF"
-echo "$1" >"$LIMIT"

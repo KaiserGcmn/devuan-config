@@ -13,14 +13,14 @@ static const char unknown_str[] = "--";
  * The panels of the bar. dwm splits the text at "|" and reads each panel by its
  * first word (statusbar() in ../dwm/panels.h): keep both sides in step.
  * The components are described in the README of slstatus; dnd_panel and
- * battery_panel are local ones.
+ * battery_panel are local ones, which write their "|" themselves: they can be empty.
  */
 static const struct arg args[] = {
 	/* function       format        argument */
 	{ dnd_panel,      "%s",         NULL },
 	{ cpu_perc,       "CPU %3s%%|", NULL },
 	{ ram_perc,       "RAM %3s%%|", NULL },
-	{ battery_panel,  "BAT %s|",    "BAT0" },
+	{ battery_panel,  "%s",         NULL },
 	{ datetime,       "DATE %s|",   "%d.%m.%Y" },
 	{ datetime,       "TIME %s",    "%H:%M:%S" },
 };

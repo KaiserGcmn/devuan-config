@@ -15,7 +15,8 @@ name of the root window, where dwm reads it (`../dwm/panels.h`).
 - `components/dnd.c` (`dnd_panel`): `DND|` while the marker of do-not-disturb exists.
 - `components/battery.c` (`battery_panel`): cells, percent and arrow (`↑` charging, `↓`
   discharging, `•` full or not charging on mains, `?` unknown). Mains is found by the type
-  of the entries in /sys/class/power_supply. A capacity outside 0-100 counts as unreadable.
+  of the entries in /sys/class/power_supply, and so is the battery, whatever its name. A capacity
+  outside 0-100 counts as unreadable. Without a battery there is no panel.
 - `components/ram.c` (`ram_perc`): the formula of htop (Shmem and SReclaimable).
 
 This source was recovered from the installed binary on 2026-12-22; the original was lost.

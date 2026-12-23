@@ -7,8 +7,8 @@ from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .common import esc, run_async, spawn  # noqa: E402
 from .power import (  # noqa: E402
-    CARE_LIMIT, CHARGE_LIMIT, POWER, POWER_MODE, POWER_ORDER, charge_limit, on_charger, power_icon,
-    power_in_effect, power_mode)
+    CARE_LIMIT, CHARGE_LIMIT, POWER, POWER_MODE, charge_limit, on_charger, power_icon, power_in_effect,
+    power_mode, power_order)
 from .ui import margins, text_label  # noqa: E402
 
 SESSION_ACTIONS = (   # key, name, icon, what it does. Lock acts at once, the others ask first.
@@ -43,13 +43,18 @@ class PowerPages:
                 self.power_error, charge_limit(), self.care_busy, self.care_error)
 
     def cycle_power(self):
-        mode = self.power_busy or power_mode()
-        self.set_power_mode(POWER_ORDER[(POWER_ORDER.index(mode) + 1) % len(POWER_ORDER)])
+        # After a mode that could not be set comes the one behind it, or this would never get past it.
+        order, mode = power_order(), self.power_busy or self.power_failed or power_mode()
+        self.set_power_mode(order[(order.index(mode) + 1) % len(order)] if mode in order else 'auto')
 
     def set_power_mode(self, mode):
-        if self.power_busy or mode == power_mode():
+        if self.power_busy:
             return
-        self.power_busy, self.power_error = mode, None
+        self.power_error = self.power_failed = None
+        if mode == power_mode():
+            self.update_power()
+            return
+        self.power_busy = mode
         self.update_power()
         try:
             proc = Gio.Subprocess.new([POWER_MODE, mode], Gio.SubprocessFlags.STDOUT_SILENCE
@@ -69,6 +74,7 @@ class PowerPages:
         proc.communicate_utf8_async(None, None, finished)
 
     def power_done(self, error):
+        self.power_failed = self.power_busy if error else None
         self.power_busy, self.power_error = None, error
         self.update_power()
 
@@ -120,7 +126,7 @@ class PowerPages:
         box = self.power_box
         self.clear(box)
         now = self.power_busy or power_mode()
-        for mode in POWER_ORDER:
+        for mode in power_order():
             name, _, about = POWER[mode]
             here = mode == now
             status = 'Switching...' if mode == self.power_busy else about

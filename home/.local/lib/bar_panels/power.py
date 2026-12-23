@@ -5,13 +5,14 @@ import os
 from .common import HERE
 from .ui import icon_or
 
-BATTERY = '/sys/class/power_supply/BAT0'
+SUPPLIES = '/sys/class/power_supply'
 CHARGE_LIMIT = '/usr/local/libexec/charge-limit'    # charge-limit 80|100
 CARE_LIMIT = 80                                     # battery care stops charging here
 POWER_MODE = os.path.join(HERE, 'power-mode')
 TLP_MANUAL = '/run/tlp/manual_mode'     # TLP's manual mode: 0 = AC settings, 1 = battery settings
 TLP_LAST = '/run/tlp/last_pwr'         # the settings TLP applied last: 0 = AC, 1 = battery
-NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # 0 = turbo on
+NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # Intel: 0 = turbo on
+BOOST = '/sys/devices/system/cpu/cpufreq/boost'              # other CPUs: 1 = turbo on
 POWER_ORDER = ('auto', 'performance', 'turbo', 'saver')
 POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode in effect
     'auto': ('Auto', None, 'AC: performance, battery: saver'),
@@ -24,14 +25,32 @@ POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode 
 }
 
 
+def supply(directory, name):
+    try:
+        with open(os.path.join(directory, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def find_battery():
+    """The folder of the computer's battery, or None: BAT0, BAT1, CMB0... as the firmware calls
+    it. The batteries of mice and headsets have the scope Device. slstatus and battery-alerts
+    choose the same one."""
+    for d in sorted(glob.glob(SUPPLIES + '/*')):
+        if supply(d, 'type') == 'Battery' and supply(d, 'scope') != 'Device' and supply(d, 'present') != '0':
+            return d
+    return None
+
+
 def battery():
     """(percent, icon, text, low) or None without a battery."""
+    found = find_battery()
+    if not found:
+        return None
+
     def rd(name):
-        try:
-            with open(os.path.join(BATTERY, name)) as f:
-                return f.read().strip()
-        except OSError:
-            return ''
+        return supply(found, name)
 
     def num(*names):
         for n in names:
@@ -68,11 +87,14 @@ def battery():
 
 def battery_details():
     """Second line on the power page: power now, health and charge cycles, as markup."""
+    found = find_battery()
+    if not found:
+        return ''
+
     def rd(name):
         try:
-            with open(os.path.join(BATTERY, name)) as f:
-                return abs(int(f.read()))
-        except (OSError, ValueError):
+            return abs(int(supply(found, name)))
+        except ValueError:
             return 0
 
     parts = []
@@ -89,10 +111,10 @@ def battery_details():
 
 def charge_limit():
     """The battery's charge limit in percent, or None if it has none."""
+    found = find_battery()
     try:
-        with open(os.path.join(BATTERY, 'charge_control_end_threshold')) as f:
-            return int(f.read())
-    except (OSError, ValueError):
+        return int(supply(found, 'charge_control_end_threshold')) if found else None
+    except ValueError:
         return None
 
 
@@ -110,20 +132,32 @@ def on_charger():
     return False
 
 
+def turbo():
+    """Is turbo boost on? None if this computer has no switch for it."""
+    for path, on in ((NO_TURBO, '0'), (BOOST, '1')):
+        try:
+            with open(path) as f:
+                return f.read().strip() == on
+        except OSError:
+            pass
+    return None
+
+
+def power_order():
+    """The modes that this computer has, in the order of Super+P."""
+    return [mode for mode in POWER_ORDER if mode != 'turbo' or turbo() is not None]
+
+
 def power_mode():
     """TLP's mode, as power-mode sets it: 'auto', 'performance', 'turbo' or 'saver'. Turbo is
-    TLP's AC mode with turbo boost on, told from Performance by the CPU's no_turbo switch."""
+    TLP's AC mode with turbo boost on, told from Performance by the CPU's switch."""
     try:
         with open(TLP_MANUAL) as f:
             manual = f.read().strip()
     except OSError:
         return 'auto'
     if manual == '0':
-        try:
-            with open(NO_TURBO) as f:
-                return 'turbo' if f.read().strip() == '0' else 'performance'
-        except OSError:
-            return 'performance'
+        return 'turbo' if turbo() else 'performance'
     return 'saver' if manual == '1' else 'auto'
 
 

@@ -13,21 +13,33 @@
 # TLP keeps a manual mode (tlp ac / tlp bat) in /run/tlp/manual_mode until
 # 'tlp start' or a reboot; plugging or unplugging the charger does not end it.
 # Turbo is the AC mode with one setting changed on TLP's command line, so it
-# also stays until the next mode change; the CPU's no_turbo switch tells it
-# from Performance. The last choice is saved in ~/.local/state/power-mode, so
-# 'restore' brings it back after a reboot. /etc/sudoers.d/30-power-mode lets
+# also stays until the next mode change; the CPU's switch for turbo boost tells
+# it from Performance. A computer without that switch has no mode Turbo. The last
+# choice is saved in ~/.local/state/power-mode, so 'restore' brings it back after a
+# reboot. /etc/sudoers.d/30-power-mode lets
 # this user run exactly these four TLP commands without a password.
 set -u
 export LC_ALL=C
 TLP=/usr/sbin/tlp
 MANUAL=/run/tlp/manual_mode
-NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo
+NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo   # Intel: 0 = turbo on
+BOOST=/sys/devices/system/cpu/cpufreq/boost              # other CPUs: 1 = turbo on
 SAVED="${XDG_STATE_HOME:-$HOME/.local/state}/power-mode"
+
+turbo() {   # on, off, or none if there is no switch for it
+    if [ -e "$NO_TURBO" ]; then
+        if [ "$(cat "$NO_TURBO")" = 0 ]; then echo on; else echo off; fi
+    elif [ -e "$BOOST" ]; then
+        if [ "$(cat "$BOOST")" = 1 ]; then echo on; else echo off; fi
+    else
+        echo none
+    fi
+}
 
 current() {
     case $(cat "$MANUAL" 2>/dev/null) in
         0)
-            if [ "$(cat "$NO_TURBO" 2>/dev/null)" = 0 ]; then
+            if [ "$(turbo)" = on ]; then
                 echo turbo
             else
                 echo performance
@@ -75,7 +87,7 @@ notice() {   # notice URGENCY SUMMARY BODY
     fi
 }
 
-# apply MODE: switch TLP; on failure print why and return 1.
+# apply MODE: switch TLP; on failure print why and return 1, or 2 if only turbo boost did not turn on.
 apply() {
     case $1 in
         auto) set -- "$1" start ;;
@@ -93,7 +105,13 @@ apply() {
         printf 'power-mode: tlp %s failed: %s\n' "$*" "${err:-no message}" >&2
         return 1
     fi
-    mkdir -p "$(dirname "$SAVED")" && printf '%s\n' "$mode" >"$SAVED"
+    local result=$mode
+    if [ "$mode" = turbo ] && [ "$(turbo)" != on ]; then result=performance; fi
+    mkdir -p "$(dirname "$SAVED")" && printf '%s\n' "$result" >"$SAVED"
+    if [ "$result" != "$mode" ]; then
+        echo 'power-mode: turbo boost does not turn on, the BIOS may have it off; the mode is Performance' >&2
+        return 2
+    fi
 }
 
 case ${1:-} in
@@ -108,9 +126,18 @@ case ${1:-} in
             turbo) mode=saver ;;
             *) mode=auto ;;
         esac
+        [ "$mode" != turbo ] || [ "$(turbo)" != none ] || mode=saver
         # Show the new mode at once; TLP takes about a second to apply it.
         notice low "Power mode: $(title "$mode")" "$(about "$mode")"
-        if ! err=$(apply "$mode" 2>&1); then
+        err=$(apply "$mode" 2>&1)
+        status=$?
+        if [ "$status" -eq 2 ]; then   # no turbo: go on, or Super+P would never get past Performance
+            mode=saver
+            notice low "Power mode: $(title "$mode")" "$(about "$mode")"
+            err=$(apply "$mode" 2>&1)
+            status=$?
+        fi
+        if [ "$status" -ne 0 ]; then
             notice critical "Power mode not changed" "${err#power-mode: }"
             printf '%s\n' "$err" >&2
             exit 1

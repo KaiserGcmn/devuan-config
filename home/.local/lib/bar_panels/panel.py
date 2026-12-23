@@ -43,7 +43,7 @@ class Panel(WifiPage, BluetoothPage, SoundPages, PowerPages, BarWindow):
         self.wifi_busy = {}                     # these three are keyed by (adapter, ssid)
         self.wifi_need_pw = set()
         self.wifi_dev = None                    # interface of the adapter chosen on the Wi-Fi page
-        self.power_busy = self.power_error = self.power_sig = None
+        self.power_busy = self.power_error = self.power_failed = self.power_sig = None
         self.cam_busy = self.cam_error = None   # the camera is being switched; why it failed
         self.care_busy = self.care_error = None    # the same for battery care
         self.session_open = self.session_error = None    # the action that asks first; why it failed
