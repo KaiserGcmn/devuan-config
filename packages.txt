@@ -20,6 +20,12 @@ gcc make patch dpkg-dev pkg-config libc6-dev libx11-dev libxft-dev libxinerama-d
 libxext-dev libxrender-dev libxcomposite-dev libxfixes-dev libxmuu-dev libfontconfig-dev libcairo2-dev
 libpango1.0-dev libjpeg-dev xz-utils valac libgtk-3-dev libdbusmenu-gtk3-dev
 
+[camera]
+python3 python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-gtk-3.0 gir1.2-nm-1.0
+gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-gtk3 gstreamer1.0-libav
+gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
+libqrencode4
+
 [wallpaper]
 python3 python3-pil mpv ffmpeg x11-xserver-utils
 gcc libc6-dev libx11-dev libxext-dev libxrender-dev

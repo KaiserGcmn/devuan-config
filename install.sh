@@ -9,6 +9,7 @@
 #
 # Parts:
 #   desktop     dwm with its bar, panels, notifications, lock screen, font and colours
+#   camera      camera program: photos, videos, QR codes, documents to PDF
 #   wallpaper   dwm-wallpaper: picture, GIF or video for the desktop, login and lock screen
 #   login       graphical login screen (greetd) in place of the login manager you have now
 #   shell       bash prompt and fastfetch; replaces ~/.bashrc and ~/.profile
@@ -28,7 +29,7 @@ umask 022
 export LC_ALL=C.UTF-8
 
 REPO=$(dirname "$(readlink -f "$0")")
-PARTS=(desktop wallpaper login shell apps power system firewall grub)
+PARTS=(desktop camera wallpaper login shell apps power system firewall grub)
 ON_BY_DEFAULT=' desktop '
 MINE=$HOME/.local/state/devuan-config
 SYSTEM=/var/lib/devuan-config
@@ -342,6 +343,10 @@ done
 has() { case " ${chosen[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 if has login && ! has desktop && [ ! -x /usr/local/bin/dwm-session ]; then
 	die 'the login part starts the dwm session: choose desktop as well'
+fi
+
+if has camera && ! has desktop && [ ! -d "$HOME/.local/lib/bar_panels" ]; then
+	die 'the camera part uses the panels of the desktop part: choose desktop as well'
 fi
 
 work=$(mktemp -d)

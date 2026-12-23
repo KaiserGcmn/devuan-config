@@ -24,6 +24,7 @@ setting uses this backend:
   - Brightness: brightnessctl. Keyboard light: elogind's Session.SetBrightness (no root).
   - Camera: camera-switch, a root helper allowed by /etc/sudoers.d/31-quick-settings; it
     de-authorizes the USB camera. quick-tray turns it off again at login if it was left off.
+    The arrow opens the camera program (~/.local/bin/camera), if there is one.
   - Battery care (Power mode page): charge-limit 80|100, the other root helper; it keeps
     the limit in TLP's config.
   - Screenshot: flameshot gui. Lock: xset s activate (xss-lock). Log out: TERM to dwm, so

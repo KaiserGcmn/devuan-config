@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- A screen with an open corner and scissors, for the Screenshot button. Drawn for 18 pixels, with
+       lines as thick as those of Adwaita. Only filled paths: GTK gives nothing else the text colour. -->
+  <path d="M1 1h15v2h-15z"/>
+  <path d="M1 1h2v11h-2z"/>
+  <path d="M14 1h2v4h-2z"/>
+  <path d="M1 10h4v2h-4z"/>
+  <path d="M13.85 9.93L4.35 7.14L3.94 8.44L13.34 11.55z"/>
+  <path d="M13.14 10.95a2.41 2.41 0 1 1 4.82 0a2.41 2.41 0 1 1 -4.82 0zM14.43 10.95a1.12 1.12 0 1 0 2.24 0a1.12 1.12 0 1 0 -2.24 0z"/>
+  <path d="M11.55 13.34L8.44 3.94L7.14 4.35L9.93 13.85z"/>
+  <path d="M8.55 15.55a2.41 2.41 0 1 1 4.82 0a2.41 2.41 0 1 1 -4.82 0zM9.83 15.55a1.12 1.12 0 1 0 2.24 0a1.12 1.12 0 1 0 -2.24 0z"/>
+</svg>

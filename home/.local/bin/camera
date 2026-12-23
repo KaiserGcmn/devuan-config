@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Photos, videos, QR codes and scanned documents with the laptop's camera (2026-12-23).
+
+  camera      open the window; a second start only brings it to the front
+
+If the Camera tile of quick settings is off, the camera is turned on for this window and off
+again when it closes, also after a crash. It also rests while nobody can see the window.
+Photos go to ~/Pictures/Camera exactly as the camera delivers them (with zoom: only the part that
+shows, not made larger), videos to ~/Videos/Camera (H.264 and AAC in MP4, coded by the graphics chip), documents as PDF to ~/Documents/Scans.
+"Mirror" only changes what the window shows.
+
+  Space, Enter   take a photo or a page, start or stop a video
+  V   photo or video           T   timer: off, 3, 5 or 10 seconds
+  Q   read QR codes            M   mirror
+  D   scan a document          S   sound of the videos; in a document: save the PDF
+  F   use a picture file for the QR code or the page
+  G   gallery                  P   settings of the picture
+  W   with QR codes: show the Wi-Fi network in use as one, for a phone
+  Esc stop the countdown, close what is open
+  Wheel, + and -  zoom, up to 4 times; drag to move, 0 for the whole picture
+
+  Gallery: Left and Right, Space plays, C copies, O opens, Delete moves to the trash.
+  Page: drag the corners, R turns, W white paper, Space adds it, Esc takes it again.
+
+The window is in ~/.local/lib/camera_app; this process only waits for it.
+"""
+import os
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+MARK = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', 'camera-window-%d')
+
+
+def main():
+    if len(sys.argv) > 1:
+        print(__doc__.strip())
+        sys.exit(0 if sys.argv[1] in ('-h', '--help') else 2)
+    child = os.fork()
+    if child == 0:
+        from camera_app.window import run
+        os._exit(run(MARK % os.getpid()))
+    # The camera goes off again even if the window crashes.
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda number, _frame: os.kill(child, number))
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    if os.path.exists(MARK % child):
+        os.remove(MARK % child)
+        from bar_panels.devices import CAMERA_STATE, CAMERA_SWITCH
+        try:
+            with open(CAMERA_STATE) as f:
+                stay = f.read().strip() == 'on'     # turned on with the tile in the meantime
+        except OSError:
+            stay = False
+        if not stay:
+            subprocess.run(['sudo', '-n', CAMERA_SWITCH, 'off'], check=False)
+    sys.exit(status if status >= 0 else 1)
+
+
+if __name__ == '__main__':
+    main()

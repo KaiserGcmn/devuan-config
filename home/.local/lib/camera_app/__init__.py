@@ -1,0 +1,20 @@
+"""The window of the `camera` command (2026-12-23).
+
+window.py    the window: preview and modes
+gallery.py   what was taken: look, play, copy, delete
+recorder.py  one video
+codes.py     QR codes, also in picture files
+zoom.py      which part of the picture is used
+wifi.py      joins the network of a QR code
+share.py     shows the network in use as a QR code
+document.py  a photo of a page becomes a page of a PDF
+page.py      the corners of a page, before it is added
+controls.py  the settings inside the camera, such as the brightness
+
+Tests: ~/.local/src/desktop-patches/camera-test/run.sh
+Colours and buttons come from bar_panels, like the panels of the bar.
+"""
+import gi
+
+for _name, _version in (('Gst', '1.0'), ('Gdk', '3.0'), ('Gtk', '3.0')):
+    gi.require_version(_name, _version)

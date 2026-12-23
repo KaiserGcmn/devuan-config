@@ -17,6 +17,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance | own | `home/.local/bin/quick-settings` |
 | What these panels share: pages, tray buttons, sliding and round corners without a compositor | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |
+| Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
 | Lock screen | xsecurelock 1.9.0 with its own clock, password field and power buttons | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
@@ -53,6 +54,7 @@ It asks about every part, shows the packages and the files it would replace, and
 | Part | What it installs |
 |---|---|
 | `desktop` | dwm with its bar, panels, notifications, lock screen, font and colours |
+| `camera` | camera program: photos, videos, QR codes, documents to PDF; needs `desktop` |
 | `wallpaper` | `dwm-wallpaper`: picture, GIF or video for the desktop, login and lock screen |
 | `login` | the graphical login screen, in place of the login manager you have now |
 | `shell` | bash prompt and fastfetch; replaces `~/.bashrc` and `~/.profile` |
@@ -64,10 +66,15 @@ It asks about every part, shows the packages and the files it would replace, and
 
 `./install.sh undo` takes back the last run: replaced files return, new ones are removed. Packages stay.
 
+The login and lock screens check the password with `pam_unix` directly, so that a wrong one costs half a second and not
+three. If you log in another way (LDAP, a security key), change `/etc/pam.d/greetd` and `/etc/pam.d/dwm-fingerprint`.
+
 The battery in the bar is the one Linux calls `BAT0`. Without it the bar shows `--%`.
 
 By hand, if you want them:
 
+- `src/camera-test` and `src/lock-core/test*.py`: tests of the camera program and of the lock and login screens, in hidden
+  displays.
 - `src/polkit-agent`: the password window of mate-polkit without its message about a missing session manager. The
   packaged one is used without it.
 - `src/dunst-countdown` and `src/urxvt`: patched dunst and urxvt. Their `build.sh` says what it needs. Afterwards copy

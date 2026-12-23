@@ -1,0 +1,67 @@
+"""Documents: take a page, correct it, add one from a file, save."""
+from desk import *
+from papers import far, photo, sheet
+
+TRUE = [(720, 90), (1240, 85), (1400, 1020), (560, 1030)]
+desk = Desk(234)
+try:
+    photo(sheet(), TRUE).save(desk.home + '/table.png')
+    photo(sheet('Page 2'), [(420, 380), (2500, 460), (2680, 3550), (300, 3420)], (3000, 4000)).save(desk.home + '/phone.jpg', quality=85)
+    p = desk.camera(PICTURE=desk.home + '/table.png')
+    desk.key('d')
+    desk.screen('mode')
+    desk.key('space')
+    desk.check('the editor opens and the camera rests', desk.wait(lambda q: q['page'] == 'editor' and not q['on'], 4))
+    desk.check('page found', desk.wait(lambda q: 'Move the corners if they do not fit' in q['texts'], 3))
+    off = far(desk.see()['corners'], TRUE, (1920, 1080))
+    desk.check('its corners', off < 14, off)
+    desk.screen('editor')
+    left, top, width, height = desk.see()['picture']
+    x, y = desk.see()['corners'][0]
+    desk.do('xdotool', 'mousemove', str(int(left + x * width) + 5), str(int(top + y * height) + 5), 'mousedown', '1')
+    desk.do('xdotool', 'mousemove', str(int(left + 0.30 * width)), str(int(top + 0.2 * height)))
+    time.sleep(0.2)
+    desk.do('xdotool', 'mouseup', '1')
+    x, y = desk.see()['corners'][0]
+    desk.check('a corner follows the mouse', abs(x - 0.30) < 0.003 and abs(y - 0.2) < 0.004, (x, y))
+    before = desk.see()['corners']
+    desk.key('r', 'r', 'r', 'r')
+    desk.check('four turns are none', all(abs(a - b) < 1e-6 for p1, p2 in zip(before, desk.see()['corners']) for a, b in zip(p1, p2)))
+    desk.key('Escape')
+    desk.check('take again', desk.wait(lambda q: q['on'] and q['sheets'] == 0, 4))
+    time.sleep(0.5)
+    desk.key('space')
+    desk.wait(lambda q: 'Move the corners if they do not fit' in q['texts'], 4)
+    desk.press('Add page')
+    desk.check('page added, camera back', desk.wait(lambda q: q['sheets'] == 1 and q['on'], 5) and '1 page' in desk.texts())
+    desk.key('f')
+    desk.choose(desk.home + '/phone.jpg')
+    desk.check('a file as a page', desk.wait(lambda q: 'Move the corners if they do not fit' in q['texts'], 5), desk.texts())
+    desk.screen('file')
+    desk.key('space')
+    desk.check('second page', desk.wait(lambda q: q['sheets'] == 2 and q['on'], 5) and '2 pages' in desk.texts())
+    time.sleep(0.5)
+    desk.screen('two')
+    desk.key('s')
+    desk.check('saved', desk.wait(lambda q: any(t.startswith('Saved: ~/Documents/Scans/') for t in q['texts']), 4), desk.texts())
+    made = desk.files('.pdf')
+    pages = subprocess.run(['pdfinfo', made[0]], capture_output=True, text=True).stdout
+    desk.check('a PDF with 2 pages', len(made) == 1 and 'Pages:           2' in pages, (made, pages))
+    subprocess.run(['pdftoppm', '-r', '40', '-png', made[0], (KEEP or desk.home) + '/pdf'])
+    desk.press('Close')
+    desk.check('the card goes', '~/Documents' not in desk.texts())
+    desk.key('space')
+    desk.wait(lambda q: 'Move the corners if they do not fit' in q['texts'], 4)
+    desk.key('space')
+    desk.wait(lambda q: q['sheets'] == 1 and q['on'], 5)
+    desk.end(p)
+    desk.check('closed with a page that was not saved: it is saved', len(desk.files('.pdf')) == 2)
+    Image.effect_noise((1920, 1080), 50).convert('RGB').save(desk.home + '/none.png')
+    p = desk.camera(PICTURE=desk.home + '/none.png')
+    desk.key('space')
+    desk.check('no page: told, corners by hand', desk.wait(lambda q: any(t.startswith('No page was found') for t in q['texts']), 4), desk.texts())
+    desk.key('Escape')
+    desk.check('and back', desk.wait(lambda q: q['on'], 4))
+    desk.end(p)
+finally:
+    desk.close()

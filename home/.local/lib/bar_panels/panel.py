@@ -2,6 +2,7 @@
 of its own, in page_*.py."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -101,7 +102,10 @@ class Panel(WifiPage, BluetoothPage, SoundPages, PowerPages, BarWindow):
         self.t_air = Tile('airplane-mode-symbolic', 'Airplane mode', self.toggle_airplane)
         self.t_dnd = Tile('notifications-disabled-symbolic', 'Do not disturb', self.toggle_dnd)
         self.t_mic = Tile('audio-input-microphone-symbolic', 'Microphone', self.toggle_mic)
-        self.t_cam = Tile('camera-web-symbolic', 'Camera', self.toggle_camera)
+        # The arrow opens the camera program, which turns the camera on for itself if the tile is off.
+        self.t_cam = Tile('camera-web-symbolic', 'Camera', self.toggle_camera,
+                          self.open_camera if shutil.which('camera') else None)
+        self.t_cam.buttons[-1].set_tooltip_text('Photo, video, QR code, document')
         self.t_power = Tile(power_icon('auto'), 'Power mode', self.cycle_power, lambda: self.go('power'))
         self.t_kbd = Tile(icon_or('keyboard-brightness-symbolic', 'input-keyboard-symbolic'), 'Keyboard light',
                           self.cycle_kbd)
@@ -141,7 +145,7 @@ class Panel(WifiPage, BluetoothPage, SoundPages, PowerPages, BarWindow):
         self.bat_label = text_label('')
         foot.pack_start(self.bat_icon, False, False, 0)
         foot.pack_start(self.bat_label, True, True, 0)
-        shot = icon_button(icon_or('applets-screenshooter-symbolic', 'camera-photo-symbolic'),
+        shot = icon_button(icon_or('screen-cut-symbolic', 'edit-cut-symbolic'),      # own drawing, see icons/
                            tip='Screenshot (the Print key too)')
         shot.connect('clicked', lambda *_: self.screenshot())
         look = icon_button(icon_or('applications-graphics-symbolic', 'preferences-desktop-wallpaper-symbolic'),
@@ -404,6 +408,10 @@ class Panel(WifiPage, BluetoothPage, SoundPages, PowerPages, BarWindow):
             print('quick-settings: keyboard light: %s' % e.message, file=sys.stderr)
             return
         self.update_kbd(level)      # the driver applies it a moment later
+
+    def open_camera(self):
+        spawn(['camera'])
+        self.destroy()
 
     def screenshot(self):
         # The panel closes first; flameshot waits until it is gone from the screen.

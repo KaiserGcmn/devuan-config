@@ -404,6 +404,7 @@ def run_window(name, make, css=CSS):
     # The desktop's icon theme lacks some of the symbols below and GTK fills the gaps from
     # Adwaita, so thin and thick lines stood side by side. Adwaita has all of them.
     Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')
+    Gtk.IconTheme.get_default().append_search_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons'))
     provider = Gtk.CssProvider()
     provider.load_from_data(colors.LOOK.css(css))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,

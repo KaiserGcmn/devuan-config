@@ -66,6 +66,10 @@ src/slstatus -> home/.local/src/desktop-patches/slstatus
 src/snixembed -> home/.local/src/desktop-patches/snixembed
 src/upstream -> home/.local/src/desktop-patches/upstream
 
+[camera]
+home/.local/bin/camera
+home/.local/lib/camera_app
+
 [wallpaper]
 home/.local/share/bash-completion/completions/dwm-wallpaper
 system/usr/local/bin/dwm-wallpaper
@@ -127,12 +131,14 @@ system/etc/acpi
 system/etc/bluetooth
 system/etc/cron.d/dwm-powerkey-check
 system/etc/default/bluetooth
+system/etc/default/cryptdisks
 system/etc/default/grub.d
 system/etc/elogind
 system/etc/init.d/expertbook-ucsi-recover
 system/etc/init.d/nvme-shutdown-audit
 system/etc/init.d/shutdown-console-log
 system/etc/initramfs-tools
+system/etc/modprobe.d/xe-unused.conf
 system/etc/modules-load.d
 system/etc/tlp.d
 system/etc/udev/rules.d/71-esp32-usb.rules
