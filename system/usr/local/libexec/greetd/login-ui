@@ -198,7 +198,8 @@ def sessions(wrapper):
     found = []
     folder = '/usr/share/xsessions'
     try:
-        names = sorted(os.listdir(folder))
+        # dwm first: this screen came with it, and the first one is chosen
+        names = sorted(os.listdir(folder), key=lambda name: (name != 'dwm-session.desktop', name))
     except OSError:
         return found
     for file_name in names:

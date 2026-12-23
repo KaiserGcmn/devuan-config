@@ -10,10 +10,10 @@ export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=en_US:en
 case "$(runlevel)" in
     *' 0'|*' 6') exec sleep infinity ;;
 esac
-# Use the same keyboard map as the console (Turkish on this machine).
+# Use the same keyboard map as the console.
 if [ -r /etc/default/keyboard ]; then
     . /etc/default/keyboard
-    export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-tr}"
+    export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-us}"
     export XKB_DEFAULT_MODEL="${XKBMODEL:-pc105}"
     export XKB_DEFAULT_VARIANT="${XKBVARIANT:-}"
     export XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
@@ -51,8 +51,11 @@ if [ -x /usr/bin/cage ] && [ -x "$ui" ]; then
         # With the atomic interface wlroots lowers the panel's "max bpc" from 12 to 8.
         # The panel has 8 anyway, but the kernel then switches it off and on again,
         # 1.1 s at every start. The older interface leaves it alone (2026-12-23).
-        # If the first attempt fails, the next ones do without it.
-        if [ "$attempt" -eq 1 ]; then
+        # Only for the Intel driver, where this was measured: in a virtual machine the
+        # login screen stays black with it. If the first attempt fails, the next ones
+        # do without it.
+        set -- /sys/bus/pci/drivers/i915/0000:*
+        if [ "$attempt" -eq 1 ] && [ -e "$1" ]; then
             export WLR_DRM_NO_ATOMIC=1
         else
             unset WLR_DRM_NO_ATOMIC

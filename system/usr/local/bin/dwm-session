@@ -79,7 +79,7 @@ trap 'exit 0' HUP INT TERM
 # Keep the login screen, desktop and locker on the same physical key map.
 if [ -r /etc/default/keyboard ]; then
     . /etc/default/keyboard
-    setxkbmap -model "${XKBMODEL:-pc105}" -layout "${XKBLAYOUT:-tr}" \
+    setxkbmap -model "${XKBMODEL:-pc105}" -layout "${XKBLAYOUT:-us}" \
         -variant "${XKBVARIANT:-}" -option '' -option "${XKBOPTIONS:-}"
 fi
 # Publish the display to D-Bus activated applications.
