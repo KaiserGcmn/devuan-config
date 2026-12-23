@@ -13,7 +13,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Texts of the bar | slstatus 1.1 | `src/slstatus` |
 | Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
-| Bar panels: clock, calendar, timer, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
+| Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
 | Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance | own | `home/.local/bin/quick-settings` |
 | What these panels share: pages, tray buttons, sliding and round corners without a compositor | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |

@@ -9,7 +9,7 @@
   quick-tray       the first two icons of the dwm systray, in one window: quick settings
                    (power symbol) and the notification list (bell, see notif-center).
                    dwm-services keeps it running (/etc/dwm/services.conf). It also rings when the
-                   timer of bar-panel's clock ends.
+                   timer of bar-panel's clock ends and reminds of the plans in its calendar.
 
 Both panels stay open while the pointer moves elsewhere; a click outside, Esc or the
 tray button closes them, as in Windows 11. That behaviour, the look and

@@ -8,7 +8,11 @@
   time          a clock, a stopwatch and a timer; the last two go on while the window is
                 closed, and quick-tray rings when the timer ends. Type the length of the
                 timer: 25 is minutes, 1:30 min:sec, 1:30:00 h:min:sec (a dot is a colon)
-  date          calendar of the month; the wheel or the arrows change the month
+  date          calendar of the month with the plans of the chosen day; the wheel or the arrows
+                change the month. A click on the month or the year in the title chooses another one.
+                Start typing to add a plan: '14:00 Maths' or only a title. A click on another day
+                moves the plan in the form there. quick-tray reminds of the plans (in
+                ~/.local/share/bar-panel/plans.json)
   cpu, ram      the programs that use the most CPU or memory, every 2 seconds
   bat           the power page of quick-settings, above the battery (the power button of the
                 bar has it too, in its own panel)
@@ -40,6 +44,7 @@ CHECK_STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduse
 CHECK_SHARE = 0.7   # of the screen height the check window may take, then its list scrolls
 PRESETS = (1, 5, 10, 25, 45)    # minutes
 DAYS = ('Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su')
+YEARS = 12          # on one page of the calendar's years
 SCRIPTS = re.compile(r'(python|perl|ruby)[\d.]*$|(ba|da|z)?sh$')    # their scripts have names of their own
 
 
@@ -190,11 +195,22 @@ def when_text(seconds, short=False):
 # ---------------------------------------------------------------- windows
 CSS = b"""
 .qs label.bp-clock { font-size: 42px; font-weight: 200; color: #e2e4e8; }
-.qs label.bp-weekend { color: #8a959d; }
-.qs label.bp-other { color: #434b52; }
-.qs label.bp-today { background-color: #3760a3; border-radius: 6px; color: #e2e4e8; font-weight: bold; }
-.qs button.bp-month { font-size: 11pt; font-weight: bold; color: #dcdfe3; padding: 0; }
-.qs button.bp-month:hover { color: #6baaee; }
+button.bp-day { background-color: transparent; background-image: none; border: 1px solid transparent;
+  border-radius: 6px; box-shadow: none; text-shadow: none; padding: 0; min-height: 28px; min-width: 32px; }
+button.bp-day:hover { background-color: #14181d; }
+button.bp-day.bp-picked { background-color: #1c2128; border-color: #3a4045; }
+.qs button.bp-day.bp-weekend label { color: #8a959d; }
+.qs button.bp-day.bp-other label { color: #434b52; }
+button.bp-day.bp-today { background-color: #3760a3; }
+button.bp-day.bp-today.bp-picked { border-color: #6baaee; }
+.qs button.bp-day.bp-today label { color: #e2e4e8; font-weight: bold; }
+.qs box.bp-dot { background-color: transparent; border-radius: 2px; min-width: 4px; min-height: 4px; }
+.bp-planned box.bp-dot { background-color: #6baaee; }
+.bp-planned.bp-other box.bp-dot { background-color: #434b52; }
+.bp-planned.bp-today box.bp-dot { background-color: #e2e4e8; }
+.qs button.bp-month { padding: 0; }
+.qs button.bp-month label { font-size: 11pt; font-weight: bold; color: #dcdfe3; }
+.qs button.bp-month:hover label, .qs button.bp-month.on label { color: #6baaee; }
 .qs label.bp-dim { color: #8a959d; font-size: 9pt; }
 button.bp-sort { background-image: none; background-color: transparent; border: none; box-shadow: none;
   text-shadow: none; padding: 0; min-height: 0; min-width: 0; }
@@ -229,7 +245,7 @@ button.bp-tab, .qs button.bp-tab label, .qs button.bp-sort label, .qs button.bp-
 
 
 def make_windows():
-    from bar_panels import clock, colors, ui
+    from bar_panels import clock, colors, plan_page, ui
     from bar_panels.common import esc, spawn
     from gi.repository import Gdk, Gio, GLib, Gtk, Pango
     vertical = Gtk.Orientation.VERTICAL
@@ -595,27 +611,54 @@ def make_windows():
             self.scrolled = 0.0
             bar = self.head_box     # the month and its arrows are the title
             bar.remove(self.head_left)
-            self.month = ui.styled(Gtk.Button(), 'qs-link', 'bp-month')
-            self.month.set_tooltip_text('Back to today')
-            self.month.connect('clicked', lambda *_: self.go(self.today))
-            bar.pack_start(self.month, False, False, 0)
-            for icon, step, tip in (('go-next-symbolic', 1, 'Next month'),
-                                    ('go-previous-symbolic', -1, 'Previous month')):
-                b = ui.icon_button(icon, tip=tip)
+            self.titles = {}
+            for view in ('months', 'years'):     # no tooltip: it would lie on the first row
+                b = ui.styled(Gtk.Button(label=''), 'qs-link', 'bp-month')
+                b.set_can_focus(False)
+                b.connect('clicked', lambda *_a, view=view: self.show_view(view))
+                bar.pack_start(b, False, False, 0)
+                self.titles[view] = b
+            self.arrows = {}
+            for icon, step in (('go-next-symbolic', 1), ('go-previous-symbolic', -1)):
+                b = self.arrows[step] = ui.icon_button(icon)
+                b.set_can_focus(False)
                 b.image.set_pixel_size(18)
-                b.connect('clicked', lambda *_a, step=step: self.move_month(step))
+                b.connect('clicked', lambda *_a, step=step: self.turn(step))
                 bar.pack_end(b, False, False, 0)
+            self.back = ui.styled(Gtk.Button(label='Today'), 'qs-link')      # while another day shows
+            self.back.set_can_focus(False)
+            self.back.get_child().show()
+            self.back.set_no_show_all(True)
+            self.back.connect('clicked', lambda *_: self.pick(self.today))
+            bar.pack_end(self.back, False, False, 0)
             grid = ui.margins(Gtk.Grid(column_homogeneous=True, row_spacing=3), 12, 14, 12, 14)
             for i, day in enumerate(DAYS):
                 grid.attach(ui.margins(ui.text_label(day, 0.5, 'bp-dim'), 0, 0, 6, 0), i, 0, 1, 1)
-            self.cells = []
+            self.cells = []         # (button, label)
             for i in range(42):     # always six weeks, so the window keeps its height
-                label = ui.text_label('', 0.5)
-                label.set_size_request(34, 30)
-                label.set_halign(Gtk.Align.CENTER)
-                grid.attach(label, i % 7, 1 + i // 7, 1, 1)
-                self.cells.append(label)
-            self.page.pack_start(grid, False, False, 0)
+                b = ui.styled(Gtk.Button(), 'bp-day')
+                b.set_can_focus(False)
+                b.set_halign(Gtk.Align.CENTER)
+                b.connect('clicked', lambda *_a, i=i: self.pick(self.day_of(i)))
+                face, label = Gtk.Overlay(), ui.text_label('', 0.5)
+                dot = ui.margins(ui.styled(Gtk.Box(), 'bp-dot'), 0, 0, 2, 0)      # this day has a plan
+                dot.set_halign(Gtk.Align.CENTER)
+                dot.set_valign(Gtk.Align.END)
+                face.add(label)
+                face.add_overlay(dot)
+                face.set_overlay_pass_through(dot, True)
+                b.add(face)
+                grid.attach(b, i % 7, 1 + i // 7, 1, 1)
+                self.cells.append((b, label))
+            self.first_year = 0     # of the page of years
+            self.views = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=140)
+            self.views.add_named(grid, 'days')      # all as high as the days, so nothing moves
+            self.months = self.add_choice('months', self.choose_month)
+            self.years = self.add_choice('years', self.choose_year)
+            self.views.show_all()
+            self.page.pack_start(self.views, False, False, 0)
+            self.plans = plan_page.Plans(self, self.fill)
+            self.page.pack_start(self.plans, False, False, 0)
             self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
             self.connect('scroll-event', self.on_scroll)
             self.fill()
@@ -624,9 +667,67 @@ def make_windows():
         def view(self):
             return 'calendar'
 
+        def add_choice(self, view, choose):
+            """A page of 12 buttons: the months, or years."""
+            grid = ui.margins(Gtk.Grid(column_homogeneous=True, row_homogeneous=True, column_spacing=8,
+                                       row_spacing=8), 14, 14, 14, 14)
+            buttons = []
+            for i in range(12):
+                b = ui.styled(Gtk.Button(label=''), 'bp-day')
+                b.set_can_focus(False)
+                b.set_hexpand(True)
+                b.set_vexpand(True)
+                b.connect('clicked', lambda *_a, i=i: choose(i))
+                grid.attach(b, i % 3, i // 3, 1, 1)
+                buttons.append(b)
+            self.views.add_named(grid, view)
+            return buttons
+
+        def chosen_view(self):
+            return self.views.get_visible_child_name()
+
+        def show_view(self, view):
+            """The months or years to choose from; the same again goes back to the days."""
+            self.views.set_visible_child_name('days' if view == self.chosen_view() else view)
+            self.first_year = self.shown.year - 4       # the present one in the second row
+            self.fill()
+
+        def choose_month(self, i):
+            self.show_view('days')
+            self.go(self.shown.replace(month=i + 1))
+
+        def choose_year(self, i):
+            year = self.first_year + i
+            self.show_view('days')
+            self.go(self.shown.replace(year=year))
+
+        def turn(self, step):
+            """The arrows and the wheel: the next month, year or page of years."""
+            view = self.chosen_view()
+            if view == 'years':
+                first = self.first_year + step * YEARS
+                if first + YEARS > datetime.MINYEAR and first <= datetime.MAXYEAR:
+                    self.first_year = first
+                    self.fill()
+            else:
+                self.move_month(step * 12 if view == 'months' else step)
+
         def go(self, day):
             self.shown = day.replace(day=1)
             self.fill()
+
+        def day_of(self, i):
+            """The day in cell i, None before year 1 and after 9999."""
+            try:
+                return datetime.date.fromordinal(self.shown.toordinal() - self.shown.weekday() + i)
+            except ValueError:
+                return None
+
+        def pick(self, day):
+            if day:
+                self.plans.show_day(day)
+                self.views.set_visible_child_name('days')
+                self.go(day)
 
         def move_month(self, step):
             n = self.shown.year * 12 + self.shown.month - 1 + step
@@ -636,38 +737,68 @@ def make_windows():
         def new_day(self):
             if self.today != datetime.date.today():
                 here = self.shown == self.today.replace(day=1)
+                follow = self.plans.day == self.today and not self.plans.form_open()
                 self.today = datetime.date.today()
+                if follow:
+                    self.plans.show_day(self.today)
                 self.go(self.today if here else self.shown)
             return True
 
         def fill(self):
-            self.month.set_label(self.shown.strftime('%B %Y'))
-            first = self.shown.toordinal() - self.shown.weekday()
-            for i, label in enumerate(self.cells):
-                try:
-                    day = datetime.date.fromordinal(first + i)
-                except ValueError:      # before year 1 or after 9999
-                    label.set_text('')
-                    continue
-                label.set_text(str(day.day))
-                ctx = label.get_style_context()
-                for name, on in (('bp-today', day == self.today), ('bp-weekend', day.weekday() > 4),
-                                 ('bp-other', day.month != self.shown.month)):
-                    (ctx.add_class if on else ctx.remove_class)(name)
+            view = self.chosen_view()
+            for name, title in (('months', self.shown.strftime('%B')), ('years', str(self.shown.year))):
+                self.titles[name].set_label(title)
+                ui.set_class(self.titles[name], 'on', view == name)
+            unit = {'days': 'month', 'months': 'year', 'years': '%d years' % YEARS}[view]
+            self.arrows[1].set_tooltip_text('Next ' + unit)
+            self.arrows[-1].set_tooltip_text('Previous ' + unit)
+            self.back.set_visible(self.shown != self.today.replace(day=1) or self.plans.day != self.today)
+            for i, button in enumerate(self.months):
+                button.set_label(datetime.date(2000, i + 1, 1).strftime('%b'))
+                ui.set_class(button, 'bp-today', (self.shown.year, i + 1) == (self.today.year, self.today.month))
+                ui.set_class(button, 'bp-picked', i + 1 == self.shown.month)
+            for i, button in enumerate(self.years):
+                year = self.first_year + i
+                exists = datetime.MINYEAR <= year <= datetime.MAXYEAR
+                button.set_label(str(year) if exists else '')
+                button.set_sensitive(exists)
+                ui.set_class(button, 'bp-today', year == self.today.year)
+                ui.set_class(button, 'bp-picked', year == self.shown.year)
+            for i, (button, label) in enumerate(self.cells):
+                day = self.day_of(i)
+                label.set_text(str(day.day) if day else '')
+                button.set_sensitive(day is not None)
+                for name, on in (('bp-today', day == self.today), ('bp-weekend', day and day.weekday() > 4),
+                                 ('bp-other', day and day.month != self.shown.month),
+                                 ('bp-picked', day == self.plans.day),
+                                 ('bp-planned', day and any(plan.on(day) for plan in self.plans.plans))):
+                    ui.set_class(button, name, on)
 
         def on_scroll(self, _w, e):
             step, self.scrolled = wheel(e, self.scrolled)
             if step:
-                self.move_month(step)
+                self.turn(step)
             return True
 
         def on_key(self, w, e):
-            step = {Gdk.KEY_Left: -1, Gdk.KEY_Page_Up: -1, Gdk.KEY_Right: 1, Gdk.KEY_Page_Down: 1,
-                    Gdk.KEY_Up: -12, Gdk.KEY_Down: 12}.get(e.keyval)
-            if step:
-                self.move_month(step)
+            if e.keyval == Gdk.KEY_Escape and self.chosen_view() != 'days':
+                self.show_view('days')
                 return True
-            return super().on_key(w, e)
+            if self.plans.on_key(e):
+                return True
+            if self.plans.form_open():      # the text field uses the arrows
+                return False
+            step = {Gdk.KEY_Left: -1, Gdk.KEY_Page_Up: -1, Gdk.KEY_Right: 1, Gdk.KEY_Page_Down: 1}.get(e.keyval)
+            years = {Gdk.KEY_Up: -1, Gdk.KEY_Down: 1}.get(e.keyval)
+            if step or years and self.chosen_view() == 'years':
+                self.turn(step or years)
+            elif years:
+                self.move_month(years * 12)
+            elif e.keyval == Gdk.KEY_Home:
+                self.pick(self.today)
+            else:
+                return super().on_key(w, e)
+            return True
 
     class Load(BarPanel):
         WIDTH = 392
@@ -901,7 +1032,7 @@ def main():
     view = VIEWS[panel]
     middle = int(sys.argv[2]) if len(sys.argv) > 2 else None
     more = [Programs(), view] if view in ('cpu', 'memory') else []    # the first reading, before GTK loads
-    from bar_panels import ui
+    from bar_panels import plan_page, ui
     ui.GLib.set_prgname('bar-panel')
     if not ui.Gtk.init_check(sys.argv)[0]:
         sys.exit('bar-panel: cannot open display')
@@ -912,7 +1043,7 @@ def main():
         ui.run_window(NAME, lambda: Panel('power', middle))
         return
     window = make_windows()[view]
-    ui.run_window(NAME, lambda: window(middle, *more), ui.CSS + CSS)
+    ui.run_window(NAME, lambda: window(middle, *more), ui.CSS + CSS + plan_page.CSS)
 
 
 if __name__ == '__main__':

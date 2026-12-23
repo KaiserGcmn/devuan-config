@@ -13,6 +13,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import colors  # noqa: E402
 from .clock import TimerAlarm  # noqa: E402
+from .plans import PlanAlarm  # noqa: E402
 from .common import DND_LEVEL, DWM_DND, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
 from .devices import restore_camera  # noqa: E402
 from .pairing import PairingAgent  # noqa: E402
@@ -397,9 +398,9 @@ def run_tray():
     refresh_bell()
     redock()
     restore_camera()
-    alarm = TimerAlarm()
+    alarms = TimerAlarm(), PlanAlarm()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
-    del watches, state_mon, agent, alarm
+    del watches, state_mon, agent, alarms
     if st.get('failed'):
         sys.exit(1)

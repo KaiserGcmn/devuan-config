@@ -196,5 +196,14 @@
     timeout = 0
     new_icon = ~/.config/dunst/icons/timer.svg
 
+# Reminders of the plans in the calendar window (bar-panel). They stay until they are clicked.
+[plan]
+    appname = "^calendar-plan$"
+    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    override_pause_level = 80
+    countdown_bar = no
+    timeout = 0
+    new_icon = ~/.config/dunst/icons/calendar.svg
+
 [notification-sound]
     script = "~/.config/dunst/notification-sound"
