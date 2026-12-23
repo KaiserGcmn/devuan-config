@@ -48,8 +48,8 @@ For Devuan 6 on amd64 with sysvinit, as your own user:
     cd devuan-config
     ./install.sh
 
-It asks about every part, shows the packages and the files it would replace, and asks once more before it starts.
-`./install.sh --dry-run` only shows the plan.
+It asks about every part, shows the packages, the space they need, the packages that would have to go and the files it
+would replace, and asks once more before it starts. `./install.sh --dry-run` only shows the plan.
 
 | Part | What it installs |
 |---|---|
@@ -59,19 +59,49 @@ It asks about every part, shows the packages and the files it would replace, and
 | `login` | the graphical login screen, in place of the login manager you have now |
 | `shell` | bash prompt and fastfetch; replaces `~/.bashrc` and `~/.profile` |
 | `apps` | Thunar, Mousepad, qimgv, Zathura and VLC, with settings |
-| `power` | TLP, and Super+P for the power mode without a password |
+| `power` | TLP and its power modes with Super+P, without a password; turbo boost only in the mode Turbo |
 | `system` | zram swap, weekly TRIM, disk warnings, stricter kernel settings |
 | `firewall` | nftables: only the local network can open connections to this computer |
 | `grub` | theme for the boot menu |
-| `no-avahi` | turns off `avahi-daemon` and `cups-browsed`, which search the network for printers; asked only if they are on |
 
-`./install.sh undo` takes back the last run: replaced files return, new ones are removed, services that were turned off
-start again. Packages stay.
+Then it offers these settings, explains each one, and asks only about those that make sense on your computer. Enter leaves
+everything as it is.
 
-The login and lock screens check the password with `pam_unix` directly, so that a wrong one costs half a second and not
-three. If you log in another way (LDAP, a security key), change `/etc/pam.d/greetd` and `/etc/pam.d/dwm-fingerprint`.
+| Setting | What it does |
+|---|---|
+| `keyboard` | the keyboard layout of the login screen, the desktop and the text consoles; without questions: `keyboard=tr:f` |
+| `security-updates` | installs the security updates of Devuan every day |
+| `hide-menu` | starts without showing the GRUB menu; F4, Shift or Esc shows it |
+| `steady-wifi` | no power saving for Wi-Fi |
+| `battery-limit` | stops charging at 80 %, so that the battery lasts more years; uses TLP |
+| `camera-off` | cuts the camera off when you log in, until you turn it on in the quick settings; needs `desktop` |
+| `history` | `file-history`: every hour a record of your settings and `/etc`, on your computer only |
+| `no-avahi` | turns off `avahi-daemon` and `cups-browsed`, which search the network for printers |
+| `no-nfs` | turns off `rpcbind` and `nfs-common`, the services for network folders of other Linux computers |
 
-The battery in the bar is the one Linux calls `BAT0`. Without it the bar shows `--%`.
+Later:
+
+- `./install.sh check` looks whether the files, packages and services are still in place and working, and whether an
+  installation stopped half way.
+- `./install.sh update` gets the new version of this repository and installs it for all parts you have. Files that you
+  changed yourself stay as they are; if such a file is new here as well, it tells you where the new one is. A file that
+  the new version does not have any more goes, and yours of before comes back. Your answers stay as they are now: the
+  keyboard layout, the camera, the charge limit, the services you turned off.
+- `./install.sh undo` takes back the last run: replaced files return, new ones are removed, services that were turned off
+  start again. What you changed since then is kept, and it says where. Packages stay.
+
+Good to know:
+
+- The login and lock screens check the password with `pam_unix` directly, so that a wrong one costs half a second and not
+  three. If logins on your computer need more than that (an account from a server, an encrypted home folder, a second
+  factor), the script sees it in `/etc/pam.d/common-auth` and both screens use that file. If you add such a thing later,
+  run `./install.sh desktop login` again.
+- With `power`, the modes Auto and Performance run without turbo boost: cooler and quieter, but slower. The mode Turbo
+  turns it on. If you always want it on the charger, set `CPU_BOOST_ON_AC=1` in `/etc/tlp.d/90-power-modes.conf`.
+- The script is for one user of the computer. The rights to change the power mode, the charge limit and the camera
+  without a password belong to the user who installed last.
+
+The bar and the panels find the battery themselves. A computer without one has no battery in the bar.
 
 By hand, if you want them:
 
@@ -83,12 +113,6 @@ By hand, if you want them:
   `home/.local/share/dbus-1`, so that D-Bus starts the patched dunst as well.
 - Floorp, VS Code, Discord and SpoofDPI settings: copy them from `home/` after you installed the programs. Put your user
   name in place of `USER`: `grep -rlw USER home system`. The folder `PROFILE` is your Floorp profile.
-- `file-history`, an hourly record of these files: add this line with `crontab -e`
-
-      3 * * * * $HOME/.local/bin/file-history save
-
-- `system/etc/insserv/overrides/unattended-upgrades`: with elogind and unattended-upgrades a shutdown can wait 4 seconds
-  for nothing. Copy it to `/etc/insserv/overrides` and run `sudo update-rc.d unattended-upgrades defaults`.
 - `src/xorg-exit-hang`: changes the Xorg program itself to work around
   [Devuan bug #994](https://bugs.devuan.org/994). Read its README first.
 

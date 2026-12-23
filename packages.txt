@@ -1,4 +1,5 @@
-# Packages of each part of install.sh, names as in Devuan 6 (excalibur).
+# Packages of each part of install.sh, names as in Devuan 6 (excalibur). "a|b": one of them is
+# enough, and a is installed if there is none.
 
 [desktop]
 # session
@@ -44,12 +45,30 @@ tlp
 
 [system]
 zram-tools smartmontools zstd
+# the weekly TRIM, also if the computer was off at that hour
+cron|cronie|bcron anacron
 
 [firewall]
 nftables
 
 [grub]
 grub2-common
+
+[keyboard]
+keyboard-configuration console-setup
+
+[security-updates]
+# anacron does the daily work later if the computer was off at that hour.
+unattended-upgrades cron|cronie|bcron anacron
+
+[hide-menu]
+grub2-common
+
+[battery-limit]
+tlp
+
+[history]
+python3 git cron|cronie|bcron
 
 [-]
 # The mute LED driver of this laptop (src/expertbook-mute-led) and its power key.

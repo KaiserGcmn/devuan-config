@@ -34,6 +34,8 @@ system/etc/X11/xorg.conf.d/40-ignore-joysticks.conf
 system/etc/dwm
 system/etc/init.d/polkit-rules-dirs
 system/etc/init.d/stop-user-pulseaudio
+# elogind stops after the check of unattended-upgrades, which else waits 4 s for it at some shutdowns.
+system/etc/insserv/overrides/unattended-upgrades
 system/etc/logrotate.d/dwm-session
 system/etc/pam.d/dwm-fingerprint
 # Devuan 6 has a fault in this rule: "GOTO alsa_restore_std has no matching label".
@@ -58,6 +60,10 @@ system/usr/local/share/man
 system/usr/share/icons
 system/usr/share/qt5ct
 system/usr/share/xsessions
+# The Camera tile and Battery care of the quick settings.
+system-root/etc/sudoers.d/31-quick-settings -> system/etc/sudoers.d/31-quick-settings
+system/usr/local/libexec/camera-switch
+system/usr/local/libexec/charge-limit
 src/dwm -> home/.local/src/desktop-patches/dwm
 src/dmenu -> home/.local/src/desktop-patches/dmenu
 src/lock-plain -> home/.local/src/desktop-patches/lock-plain
@@ -95,9 +101,6 @@ home/.local/share/applications/vlc.desktop
 
 [power]
 system-root/etc/sudoers.d/30-power-mode -> system/etc/sudoers.d/30-power-mode
-system-root/etc/sudoers.d/31-quick-settings -> system/etc/sudoers.d/31-quick-settings
-system/usr/local/libexec/camera-switch
-system/usr/local/libexec/charge-limit
 
 [system]
 system/etc/cron.weekly/weekly-fstrim
@@ -115,6 +118,27 @@ system/etc/nftables.conf
 [grub]
 system/boot/grub/themes
 system/etc/default/grub.d/99-grub-theme.cfg
+
+[security-updates]
+system/etc/apt/apt.conf.d/20auto-upgrades
+system/etc/insserv/overrides/unattended-upgrades
+
+[hide-menu]
+system/etc/default/grub.d/95-expertbook-boot.cfg -> system/etc/default/grub.d/95-hide-menu.cfg
+
+[steady-wifi]
+system/etc/NetworkManager/conf.d/wifi-powersave-off.conf
+
+[battery-limit]
+system/usr/local/libexec/charge-limit
+
+[camera-off]
+system-root/etc/sudoers.d/31-quick-settings -> system/etc/sudoers.d/31-quick-settings
+system/usr/local/libexec/camera-switch
+
+[history]
+home/.config/file-history.conf
+home/.local/bin/file-history
 
 [-]
 # Only for this laptop and its devices.
@@ -150,8 +174,6 @@ system/usr/local/libexec/dwm-powerkey
 system/usr/local/libexec/expertbook-led-access
 system/usr/local/libexec/expertbook-ucsi-recover
 system/usr/local/libexec/nvme-shutdown-audit
-# Needs "update-rc.d unattended-upgrades defaults" afterwards.
-system/etc/insserv/overrides/unattended-upgrades
 # Changes the Xorg program itself; read src/xorg-exit-hang/README.md first.
 system/etc/apt/apt.conf.d/80xorg-seat-lock-fix
 system/usr/local/sbin/xorg-seat-lock-fix
@@ -170,8 +192,6 @@ home/.local/share/applications/discord.desktop
 home/.vscode
 system/usr/local/bin/spoofdpi-launch
 # A matter of taste.
-home/.config/file-history.conf
 home/.local/bin/claude-askpass
-home/.local/bin/file-history
 system-root/etc/sudoers.d/90-no-mail
 system-root/etc/sudoers.d/99-pwfeedback
