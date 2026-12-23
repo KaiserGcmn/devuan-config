@@ -1,9 +1,22 @@
-#!/usr/bin/python3
-"""Start XSecureLock for this dwm session (called by xss-lock on lock/suspend)."""
+#!/usr/bin/python3 -I
+"""Lock the screen of this dwm session with XSecureLock (called by xss-lock on lock/suspend).
 
+XSecureLock gives up after a second if another program holds the keyboard or the mouse, as
+an open menu and dmenu do, and the screen stayed open without a word (found 2026-12-23). So
+this program stays until the screen is unlocked: it closes such a menu first, starts the
+locker again whenever that fails or crashes, and says so if it takes long.
+
+To end a lock from a text console: pkill -TERM xsecurelock
+Test: ~/.local/src/desktop-patches/lock-core/test-start.py
+"""
+
+import ctypes
 import os
 import resource
+import signal
 import subprocess
+import sys
+import time
 
 
 # This local core was reviewed against this exact Debian package revision.
@@ -49,12 +62,13 @@ def choose_locker():
         return '/usr/bin/xsecurelock'
 
 
-def lock_command(session_id, unit):
+def lock_command(session_id, unit, packaged=False):
+    """packaged: only what comes with the Debian package, for when the local build does not start."""
     # Start with a clean environment: inherited debug/auth/key-command options
     # must not change the lock's authentication or execute extra commands.
     home = os.path.expanduser('~')
     runtime = f'/run/user/{os.getuid()}'
-    locker = choose_locker()
+    locker = '/usr/bin/xsecurelock' if packaged else choose_locker()
     auth_ui = '/usr/libexec/xsecurelock/auth_x11'
     # The plain lock screen (desktop-patches/lock-plain, styled like the login
     # screen) is a pair: saver-lock-plain draws the screen and the power
@@ -132,10 +146,152 @@ def lock_command(session_id, unit):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     return locker, environment
 
+
+
+class Input:
+    """The keyboard and the mouse of the X server."""
+    ESCAPE = 0xff1b
+
+    def __init__(self):
+        self.x = ctypes.CDLL('libX11.so.6')
+        pointer, number, window = ctypes.c_void_p, ctypes.c_int, ctypes.c_ulong
+        for name, result, *arguments in (
+                ('XOpenDisplay', pointer, ctypes.c_char_p), ('XCloseDisplay', number, pointer),
+                ('XDefaultRootWindow', window, pointer), ('XSync', number, pointer, number),
+                ('XGrabKeyboard', number, pointer, window, number, number, number, window),
+                ('XGrabPointer', number, pointer, window, number, ctypes.c_uint, number, number, window, window, window),
+                ('XUngrabKeyboard', number, pointer, window), ('XUngrabPointer', number, pointer, window),
+                ('XKeysymToKeycode', ctypes.c_ubyte, pointer, window), ('XQueryKeymap', number, pointer, ctypes.c_char_p),
+                ('XQueryPointer', number, pointer, window, *[pointer] * 7)):
+            function = getattr(self.x, name)
+            function.restype, function.argtypes = result, arguments
+        self.display = self.x.XOpenDisplay(None)
+        if not self.display:
+            raise ConnectionError('The X server does not answer')
+        self.root = self.x.XDefaultRootWindow(self.display)
+
+    def close(self):
+        self.x.XCloseDisplay(self.display)
+
+    def free(self):
+        """Whether no program holds the keyboard or the mouse."""
+        keyboard = self.x.XGrabKeyboard(self.display, self.root, 0, 1, 1, 0)
+        mouse = self.x.XGrabPointer(self.display, self.root, 0, 0, 1, 1, 0, 0, 0)
+        self.x.XUngrabPointer(self.display, 0)      # does nothing to the grab of another program
+        self.x.XUngrabKeyboard(self.display, 0)
+        self.x.XSync(self.display, 0)
+        return keyboard == 0 and mouse == 0
+
+    def press_escape(self):
+        """It goes to the program that holds the keyboard."""
+        test = ctypes.CDLL('libXtst.so.6').XTestFakeKeyEvent
+        test.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        key = self.x.XKeysymToKeycode(self.display, self.ESCAPE)
+        test(self.display, key, 1, 0)
+        test(self.display, key, 0, 0)
+        self.x.XSync(self.display, 0)
+
+    def pressed(self):
+        """Whether a key or a button of the mouse is down."""
+        keys, state, other = ctypes.create_string_buffer(32), ctypes.c_uint(), [ctypes.c_ulong() for _ in range(6)]
+        self.x.XQueryKeymap(self.display, keys)
+        self.x.XQueryPointer(self.display, self.root, *map(ctypes.byref, other), ctypes.byref(state))
+        return any(keys.raw) or bool(state.value & 0x1f00)
+
+    def wait_free(self, seconds):
+        end = time.monotonic() + seconds
+        while not self.free():
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.005)
+        return True
+
+    def release(self):
+        """Close the menu that holds them, if there is one. Returns whether they are free."""
+        # While the key of the shortcut is down, dwm holds the keyboard: no menu, it ends by itself.
+        end = time.monotonic() + 1.5
+        while not self.free() and self.pressed() and time.monotonic() < end:
+            time.sleep(0.005)
+        for _ in range(6):          # a menu inside a menu needs one for each
+            if self.free():
+                return True
+            self.press_escape()
+            if self.wait_free(0.08):
+                return True
+        # dmenu does not listen while it waits for its list
+        subprocess.run(['/usr/bin/pkill', '-x', '-U', str(os.getuid()), 'dmenu'], check=False)
+        return self.wait_free(0.1)
+
+
+def release_input():
+    """ConnectionError if the X server is gone: then there is nothing left to lock."""
+    source = Input()
+    try:
+        return source.release()
+    except OSError as e:            # no libXtst: the locker tries to take them by force
+        print('dwm-lock: %s' % e, flush=True)
+        return False
+    finally:
+        source.close()
+
+
+def warn():
+    text = 'Another program holds the keyboard or the lock does not start. It is tried again every second.'
+    print('dwm-lock: not locked yet. ' + text, flush=True)
+    try:
+        subprocess.Popen(['/usr/bin/notify-send', '-u', 'critical', '-a', 'dwm-lock', '-i', 'dialog-warning',
+                          'The screen could not be locked at ' + time.strftime('%H:%M'), text])
+    except OSError as e:
+        print('dwm-lock: %s' % e, flush=True)
+
+
+def main():
+    child, ending = None, False
+
+    def end(number, _frame):        # xss-lock: the session was unlocked, or it ends
+        nonlocal ending
+        ending = True
+        if child is not None and child.poll() is None:
+            child.send_signal(number)
+
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, end)
+    failed = refused = 0            # refused: although nothing held the keyboard
+    while not ending:
+        try:
+            free = release_input()
+        except ConnectionError as e:
+            print('dwm-lock: %s' % e, flush=True)
+            return 1
+        # No notify command: authentication starts at the first key press, not at
+        # lock time. Started at once, the fingerprint request (10 s) expired long
+        # before the user came back and the prompt stayed password-only until the
+        # 5 min authentication timeout.
+        locker, environment = lock_command(os.environ.get('XDG_SESSION_ID', ''), None, packaged=refused >= 3)
+        if not free:
+            environment['XSECURELOCK_FORCE_GRAB'] = '1'
+        if ending:
+            break
+        sleep_fd = os.environ.pop('XSS_SLEEP_LOCK_FD', None)        # only for the first try
+        began = time.monotonic()
+        child = subprocess.Popen([locker], env=environment, pass_fds=(int(sleep_fd),) if sleep_fd else ())
+        if ending:                  # the signal came before there was a child
+            child.terminate()
+        if sleep_fd:
+            os.close(int(sleep_fd))
+        status = child.wait()
+        if status in (0, -signal.SIGTERM):      # unlocked, or ended on purpose
+            return 0
+        if time.monotonic() - began > 10:       # it was locked before
+            failed = refused = 0
+        failed, refused = failed + 1, refused + free
+        print('dwm-lock: %s ended with %d, locking again' % (locker, status), flush=True)
+        if failed == 2:
+            warn()
+        if failed > 1:
+            time.sleep(1)
+    return 0
+
+
 if __name__ == '__main__':
-    locker, environment = lock_command(os.environ.get('XDG_SESSION_ID', ''), None)
-    # No notify command: authentication starts at the first key press, not at
-    # lock time. Started at once, the fingerprint request (10 s) expired long
-    # before the user came back and the prompt stayed password-only until the
-    # 5 min authentication timeout.
-    os.execve(locker, [locker], environment)
+    sys.exit(main())

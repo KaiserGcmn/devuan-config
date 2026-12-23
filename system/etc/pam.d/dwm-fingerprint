@@ -8,5 +8,11 @@
 auth [success=1 default=ignore] pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate check
 auth sufficient pam_fprintd.so max-tries=3 timeout=10
 auth optional pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate mark
-@include common-auth
+# The password. These are the lines of common-auth, but a wrong password waits about
+# half a second instead of two (the longest request counts, so common-auth cannot be
+# included), and an empty password never unlocks.
+auth optional pam_faildelay.so delay=500000
+auth [success=1 default=ignore] pam_unix.so nodelay
+auth requisite pam_deny.so
+auth required pam_permit.so
 auth optional pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate clear

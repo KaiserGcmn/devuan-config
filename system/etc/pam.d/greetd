@@ -1,9 +1,13 @@
 #%PAM-1.0
-# Preserve login's delay, nologin restriction and group setup.
+# Preserve login's nologin restriction and group setup.
 # Password login only; the lock screen retains its separate fingerprint stack.
-auth optional pam_faildelay.so delay=3000000
+# A wrong password waits about half a second (login: 3 s). The longest request counts and
+# common-auth asks for 2 s, so its lines are here instead, with nodelay.
+auth optional pam_faildelay.so delay=500000
 auth requisite pam_nologin.so
-auth substack common-auth
+auth [success=1 default=ignore] pam_unix.so nullok nodelay
+auth requisite pam_deny.so
+auth required pam_permit.so
 auth optional pam_group.so
 
 # Retain the distribution's account, password and session policy from login.

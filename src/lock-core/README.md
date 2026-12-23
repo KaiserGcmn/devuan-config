@@ -10,6 +10,31 @@ screen and the password panel are in `../lock-plain/`.
 | `2-button-size.patch` | buttons 120x32 instead of 240x54 |
 | `build.sh` | `./build.sh` builds, `./build.sh install` also installs, `./build.sh check` compares with the lost build |
 | `test.py` | `./test.py OLD NEW` does the same things in both and compares; only hidden displays, no PAM, nothing can restart the computer |
+| `test-start.py` | `./test-start.py [DWM-LOCK]` does the screen really lock while a menu, dmenu or another program holds the keyboard; 15 s, hidden displays 140 to 148, so only one run at a time |
+| `test-keys.py` | `./test-keys.py [SUPERKEYS]` Ctrl+Alt+L with and without an open menu, up to the locked screen; not together with the other two |
+| `test-login.py` | `./test-login.py [LOGIN-UI]` the login screen (`/usr/local/libexec/greetd/login-ui`): is any letter lost when typing right after a wrong password |
+
+## The program that starts it: /usr/local/libexec/dwm-lock
+
+XSecureLock gives up after a second when another program holds the keyboard or the mouse. An open menu and
+dmenu do that, and the screen stayed open without a word (found and fixed 2026-12-23). `dwm-lock` now stays
+until the screen is unlocked: it closes the menu (Escape through XTest, dmenu also with pkill), starts the
+locker again when it fails or crashes, takes the grab by force from normal windows, uses the packaged locker
+after three failed starts, and shows a critical notification after the second failure.
+From a text console `pkill -TERM xsecurelock` ends a lock.
+It waits for the menu only as long as needed (0.2 s in all). While the key of the shortcut is down dwm holds
+the keyboard, so the lock comes when it is let go.
+
+dwm does not get Ctrl+Alt+L while a menu is open. `~/.local/bin/superkeys` sees the key even then (XInput2 raw
+events) and asks for the lock if dwm did not.
+
+## After a wrong password
+
+PAM waits about half a second (`pam_faildelay` 0.5 s, `pam_unix nodelay` in `/etc/pam.d/dwm-fingerprint`; the
+longest request counts, so `common-auth` with its 2 s cannot be included there). The panel then stays, says
+"Wrong password" until the next key and asks again at once; upstream it closes and the next keys are lost.
+Keys typed while the password is checked are dropped. If the helper crashes, the panel closes and starts afresh.
+To test another build of the panel: `LOCK_PANEL=/path/auth_x11_plain ./test.py OLD NEW`.
 
 ## What the patches change
 

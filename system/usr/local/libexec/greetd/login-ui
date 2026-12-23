@@ -314,6 +314,7 @@ class LoginScreen(Gtk.Window):
         self.pending_user = None
         self.refusals = 0
         self.got_prompt = False
+        self.retrying = False       # asking again after a wrong password
         self.picture = None
         self.scaled = None
         self.sessions = sessions(args.session_wrapper)
@@ -564,7 +565,7 @@ class LoginScreen(Gtk.Window):
 
     def set_busy(self, busy):
         self.busy = busy
-        self.entry.set_sensitive(not busy)
+        self.entry.set_sensitive(not busy or self.retrying)
         self.name_entry.set_sensitive(not busy)
         if not busy:
             self.focus_input()
@@ -573,7 +574,8 @@ class LoginScreen(Gtk.Window):
         if self.name_entry.get_visible() and not self.name_entry.get_text():
             self.name_entry.grab_focus()
         else:
-            self.entry.grab_focus()
+            # Selecting would let the next key replace what is typed already.
+            self.entry.grab_focus_without_selecting()
 
     # ---- greetd flow
     def send(self, message, done):
@@ -641,6 +643,7 @@ class LoginScreen(Gtk.Window):
 
     def prompt(self, kind, text):
         text = text.strip()
+        self.retrying = False
         if kind in ('secret', 'visible'):
             self.entry.set_visibility(kind == 'visible')
             label = text.rstrip(':').strip() or 'Password'
@@ -690,7 +693,13 @@ class LoginScreen(Gtk.Window):
         def again():
             self.begin(login)
             self.say(message, error=True)
-        GLib.timeout_add(400, lambda: (again(), False)[1])
+        if auth and self.got_prompt:
+            # A wrong password: ask again at once, and keep what is typed meanwhile.
+            self.retrying = True
+            again()
+        else:
+            # Refused without a question, which may repeat: not in a tight loop.
+            GLib.timeout_add(400, lambda: (again(), False)[1])
 
     def on_name(self, entry):
         name = entry.get_text().strip()

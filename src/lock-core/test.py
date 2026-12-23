@@ -20,7 +20,7 @@ CARDINAL, ATOM, STRING = 6, 4, 31
 
 AUTHPROTO = """#!/usr/bin/python3 -I
 # asks for a password and accepts "right"; writes down what the panel sent
-import os, sys
+import os, sys, time
 def send(kind, text):
     os.write(1, b'%%c %%d\\n%%s\\n' %% (kind, len(text), text))
 send(b'P', b'Password:')
@@ -32,7 +32,7 @@ with open(%r, 'a') as f:
     f.write((head[:1] + b':' + text).decode() + '\\n')
 if head[:1] == b'p' and text == b'right':
     sys.exit(0)
-send(b'e', b'Wrong password')
+time.sleep(float(os.environ.get('WRONG_WAIT', 0)))      # the real one says nothing, PAM only waits
 sys.exit(1)
 """
 
@@ -153,6 +153,8 @@ class Lock:
         env = importlib.machinery.SourceFileLoader('dwm_lock', '/usr/local/libexec/dwm-lock').load_module()
         os.environ.pop('XSS_SLEEP_LOCK_FD', None)
         env = {k: v for k, v in env.lock_command('', None)[1].items() if not k.startswith('XSECURELOCK_KEY_')}
+        if os.environ.get('LOCK_PANEL'):        # another build of the password panel
+            env['XSECURELOCK_AUTH'] = os.environ['LOCK_PANEL']
         env.update(extra)
         env.update(DISPLAY=desk.display, HOME=desk.home, XDG_RUNTIME_DIR=desk.home, PATH=desk.path, XAUTHORITY='/nonexistent',
                    DBUS_SESSION_BUS_ADDRESS='disabled:', DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent',
@@ -299,12 +301,25 @@ def wrong_then_right_password(d, k):
     up = k.open_panel()                         # this key must not become part of the password
     k.enter('wrong')
     locked = k.locked()
-    wait(lambda: not k.child('auth'))
     locked_again = k.locked()
-    k.open_panel()
-    k.enter('right')
+    k.enter('right')                            # the panel is still there and asks again
     return {'panel': up, 'after wrong': locked, 'locked after wrong': locked_again, 'exit': k.exit_code(),
             'received': k.received(), 'grabs': d.grabbed(), 'buttons withdrawn': not d.prop(UI) and d.prop(SHOWN) != [1]}
+
+
+@case({'same panel': True, 'locked': True, 'received': ['p:wrong', 'p:wrong', 'p:wrong', 'p:right'], 'exit': 0}, WRONG_WAIT='0.6')
+def typing_after_a_wrong_password(d, k):
+    k.open_panel()
+    pid = k.child('auth')
+    for i in range(3):
+        k.enter('wrong')
+        d.do('xdotool', 'type', 'xx')           # while it is checked: not part of the next password
+        time.sleep(0.75)                        # it says "Wrong password" since 0.1 s
+        if i < 2:
+            continue
+        same, locked = k.child('auth') == pid, k.locked()
+        k.enter('right')
+    return {'same panel': same, 'locked': locked, 'received': k.received(), 'exit': k.exit_code()}
 
 
 @case({'panel': True, 'hover': [1, 2, 0], 'locked': True})

@@ -48,6 +48,15 @@ if [ -x /usr/bin/cage ] && [ -x "$ui" ]; then
         # which starts Xwayland, an accessibility bus and desktop portals.
         export DBUS_SESSION_BUS_ADDRESS=disabled: NO_AT_BRIDGE=1
         unset GTK_MODULES GTK_PATH LD_PRELOAD LD_LIBRARY_PATH DISPLAY WAYLAND_DISPLAY
+        # With the atomic interface wlroots lowers the panel's "max bpc" from 12 to 8.
+        # The panel has 8 anyway, but the kernel then switches it off and on again,
+        # 1.1 s at every start. The older interface leaves it alone (2026-12-23).
+        # If the first attempt fails, the next ones do without it.
+        if [ "$attempt" -eq 1 ]; then
+            export WLR_DRM_NO_ATOMIC=1
+        else
+            unset WLR_DRM_NO_ATOMIC
+        fi
         # The UI's own messages stay on stderr (fd 3); cage's go to a file.
         if /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
             3>&2 2>"$runtime/cage.log"; then

@@ -13,7 +13,8 @@
  *                over XSECURELOCK_FPRINT_TIMEOUT seconds; not recognised;
  *                adjust finger;
  *   password:    a field with one dot per character, then "Checking…" and,
- *                when PAM rejects a typed password, "Wrong password";
+ *                when PAM rejects a typed password, "Wrong password", which
+ *                stays below the empty field until the next key;
  *   message:     any other PAM text.
  * Scenes crossfade. Nothing is redrawn while nothing moves. An animated
  * background (lock_anim.h) moves as long as the screen is lit.
@@ -58,6 +59,7 @@ struct UiView {
   int echo;            /* visible input (username prompts) */
   int show_dots;       /* asterisks mode: one dot per character */
   int count;           /* characters typed; never the characters */
+  int rejected;        /* the password before this one was wrong */
   char echo_text[260]; /* only for visible prompts */
   char placeholder[64];
   double dot_t[UI_MAX_DOTS]; /* when each visible dot appeared */
@@ -228,7 +230,7 @@ static void UiDrawPassword(cairo_t *cr, const struct UiView *v, double now,
   double fx = ax - FIELD_W / 2.0 + shake, fy = ay + FIELD_TOP;
 
   if (parts & UI_WORDS) {
-    if (v->kind == UI_FAILED) {
+    if (v->kind == UI_FAILED || (v->kind == UI_PASSWORD && v->rejected)) {
       LockText(cr, F_SMALL, "Wrong password", ax, ay + MESSAGE_TOP, C_ERROR,
                1, 0, 0);
     } else if (v->kind == UI_CHECKING) {
@@ -639,6 +641,7 @@ static void UiPromptUpdate(const char *msg, int echo, int count,
                            const char *echo_text, size_t echo_len) {
   double now = UiNow();
   if (ui_cur.kind != UI_PASSWORD) {
+    ui_cur.rejected = ui_cur.kind == UI_FAILED;
     UiSetScene(UI_PASSWORD);
     ui_cur.count = 0;
     ui_cur.gone_t = -100;
@@ -656,6 +659,7 @@ static void UiPromptUpdate(const char *msg, int echo, int count,
   }
   if (count != ui_cur.count) {
     ui_cur.key_t = now;
+    ui_cur.rejected = 0;
     if (count > ui_cur.count) {
       for (int i = ui_cur.count; i < count && i < UI_MAX_DOTS; ++i) {
         ui_cur.dot_t[i] = now;

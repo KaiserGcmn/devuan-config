@@ -1268,7 +1268,11 @@ int Prompt(const char *msg, char **response, int echo) {
  *
  * \return The authentication status (0 for OK, 1 otherwise).
  */
+// Local change: the last password was typed and rejected, so ask again.
+static int rejected = 0;
+
 int Authenticate() {
+  rejected = 0;
   int requestfd[2], responsefd[2];
   if (pipe(requestfd)) {
     LogErrno("pipe");
@@ -1415,12 +1419,14 @@ done:
   if (status == 0) {
     PlaySound(SOUND_SUCCESS);
   } else if (submitted) {
-    // Local change: say that the typed password was rejected.
+    // Local change: say that the typed password was rejected. main() asks again
+    // at once. Keys from before this moment were not meant for the new prompt,
+    // those from now on are; the first one ends the shake. If the helper crashed
+    // (negative status), the panel closes as before and starts afresh.
+    rejected = status > 0;
     UiSetFailed();
-    double end = UiNow() + 1.4;
-    while (UiNow() < end) {
-      UiWait(-1, end - UiNow());
-    }
+    UiDiscardTypeahead();
+    UiWait(0, 0.5);
   }
   return status != 0;
 }
@@ -1656,7 +1662,12 @@ int main(int argc_local, char **argv_local) {
   InitWaitPgrp();
   UiInit();
 
-  int status = Authenticate();
+  // Local change: after a wrong password the panel stays and asks again.
+  // Upstream it closes, and the next keys are lost until it is open again.
+  int status;
+  do {
+    status = Authenticate();
+  } while (status != 0 && rejected);
 
   // Clear any possible processing message by closing our windows.
   DestroyPerMonitorWindows(0);
