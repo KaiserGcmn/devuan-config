@@ -53,6 +53,8 @@ class ProxyIcon : Object {
             // made on the first click; "/" and "/NO_DBUSMENU" mean that there is none
             if (path != null && menu == null && path != "/" && path != "/NO_DBUSMENU") {
                 menu = new DbusmenuGtk.Menu(bus_name, path);
+                // the entries with a shortcut need a group, and it has to be there before they arrive
+                menu.get_client().set_accel_group(new Gtk.AccelGroup());
             }
             if (menu != null) {
                 // the entries arrive over D-Bus: wait for them, two seconds at most
@@ -108,8 +110,32 @@ class ProxyIcon : Object {
             Source.remove(menu_timeout);
             menu_timeout = 0;
         }
+        show_shortcuts(menu.get_client().get_root());
         menu.popup_at_pointer(pending_menu_event);
         pending_menu_event = null;
+    }
+
+    // When a program changes the shortcut of an entry, the library goes on showing the old one, and
+    // it shows "VoidSymbol" for a key that GTK does not know. So the labels get theirs from here.
+    void show_shortcuts(Dbusmenu.Menuitem item) {
+        unowned Gtk.MenuItem? entry = menu.get_client().menuitem_get(item);
+        if (entry != null) {
+            uint key;
+            Gdk.ModifierType modifiers;
+            DbusmenuGtk.menuitem_property_get_shortcut(item, out key, out modifiers);
+            set_label_shortcut(entry, key == Gdk.Key.VoidSymbol ? 0 : key, modifiers);
+        }
+        foreach (unowned Dbusmenu.Menuitem child in item.get_children()) show_shortcuts(child);
+    }
+
+    void set_label_shortcut(Gtk.Widget widget, uint key, Gdk.ModifierType modifiers) {
+        if (widget is Gtk.AccelLabel) {
+            var label = (Gtk.AccelLabel) widget;
+            label.set_accel_widget(null);
+            label.set_accel(key, modifiers);
+        } else if (widget is Gtk.Container) {
+            ((Gtk.Container) widget).forall(child => set_label_shortcut(child, key, modifiers));
+        }
     }
 
     async void send_action(string method, Variant args) { // does not block the other icons
