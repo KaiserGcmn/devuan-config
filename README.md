@@ -26,7 +26,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot` |
 | Font | [Maple Mono](https://github.com/subframe7536/maple-font) | `system/usr/local/share/fonts` |
 | Local history of these files | own | `home/.local/bin/file-history` |
-| Checks that the fixes of this laptop are still in place (badge in the bar, notices about updates that need a rebuild) | own | `system/usr/local/bin/system-check`, `system/etc/system-check` |
+| Checks that the fixes of this laptop are still in place (badge in the bar, notices about updates that need a rebuild) | [system-check](https://github.com/KaiserGcmn/system-check), own | `system/usr/local/bin/system-check`, `system/etc/system-check` |
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
 | Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
