@@ -85,6 +85,8 @@ By hand, if you want them:
 
       3 * * * * $HOME/.local/bin/file-history save
 
+- `system/etc/insserv/overrides/unattended-upgrades`: with elogind and unattended-upgrades a shutdown can wait 4 seconds
+  for nothing. Copy it to `/etc/insserv/overrides` and run `sudo update-rc.d unattended-upgrades defaults`.
 - `src/xorg-exit-hang`: changes the Xorg program itself to work around
   [Devuan bug #994](https://bugs.devuan.org/994). Read its README first.
 

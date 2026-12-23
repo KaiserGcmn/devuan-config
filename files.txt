@@ -122,6 +122,7 @@
 /etc/initramfs-tools/initramfs.conf
 /etc/initramfs-tools/modules
 /etc/initramfs-tools/hooks
+/etc/insserv/overrides/unattended-upgrades
 /etc/logrotate.d/dwm-session
 /etc/modprobe.d/snd-pcsp.conf
 /etc/modprobe.d/xe-unused.conf

@@ -150,6 +150,8 @@ system/usr/local/libexec/dwm-powerkey
 system/usr/local/libexec/expertbook-led-access
 system/usr/local/libexec/expertbook-ucsi-recover
 system/usr/local/libexec/nvme-shutdown-audit
+# Needs "update-rc.d unattended-upgrades defaults" afterwards.
+system/etc/insserv/overrides/unattended-upgrades
 # Changes the Xorg program itself; read src/xorg-exit-hang/README.md first.
 system/etc/apt/apt.conf.d/80xorg-seat-lock-fix
 system/usr/local/sbin/xorg-seat-lock-fix

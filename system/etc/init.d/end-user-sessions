@@ -30,8 +30,8 @@ case "$1" in
 		kill -TERM $pids
 		# A normal logout takes well under a second; allow 10 s.
 		i=0
-		while pgrep -x Xorg >/dev/null && [ "$i" -lt 20 ]; do
-			sleep 0.5
+		while pgrep -x Xorg >/dev/null && [ "$i" -lt 100 ]; do
+			sleep 0.1
 			i=$((i + 1))
 		done
 		if pgrep -x Xorg >/dev/null; then
