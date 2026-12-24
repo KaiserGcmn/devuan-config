@@ -240,6 +240,49 @@ class Network:
         else:
             done('password')
 
+    @staticmethod
+    def details(dev):
+        """[(name, value)] of the connection of this adapter."""
+        found, ap, ip = [], dev.get_active_access_point(), dev.get_ip4_config()
+        if ap is not None:
+            mhz = ap.get_frequency()
+            found.append(('Signal', '%d %%, %.1f GHz, channel %d' % (ap.get_strength(), mhz / 1000, NM.utils_wifi_freq_to_channel(mhz))))
+        if dev.get_bitrate():
+            found.append(('Speed', '%d Mbit/s' % (dev.get_bitrate() // 1000)))
+        if ip is not None:
+            found.append(('Address', ', '.join(a.get_address() for a in ip.get_addresses())))
+            found.append(('Router', ip.get_gateway()))
+            found.append(('Name servers', ', '.join(ip.get_nameservers())))
+        found.append(('Adapter address', dev.get_hw_address()))
+        return [(name, value) for name, value in found if value]
+
+    def saved_networks(self):
+        """The saved Wi-Fi profiles, the one used last first."""
+        found = [c for c in (self.client.get_connections() if self.client else []) if c.get_setting_wireless() is not None]
+        return sorted(found, key=lambda c: -c.get_setting_connection().get_timestamp())
+
+    @staticmethod
+    def forget(con, done):
+        def finished(c, res):
+            try:
+                c.delete_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+        con.delete_async(None, finished)
+
+    @staticmethod
+    def set_auto(con, on, done):
+        """Whether NetworkManager may connect to it by itself."""
+        def finished(c, res):
+            try:
+                c.commit_changes_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+        con.get_setting_connection().set_property(NM.SETTING_CONNECTION_AUTOCONNECT, on)
+        con.commit_changes_async(True, None, finished)
+
     def disconnect(self, n, done):
         ac = n['dev'].get_active_connection()
         if ac is None:

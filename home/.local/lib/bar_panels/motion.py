@@ -214,6 +214,7 @@ class SlideWindow(Gtk.Window):
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.connect('realize', self.slide_realized)
         self.connect('map-event', self.slide_mapped)
+        self.connect('configure-event', self.slide_moved)
 
     def add(self, widget):
         self.slider.add(widget)
@@ -257,7 +258,19 @@ class SlideWindow(Gtk.Window):
     def slide_mapped(self, *_):
         if not self.opened_up:
             self.opened_up = True
-            self.slide_to(self.slide_goal, OPEN_MS, ease_out)
+            if not self.leaving:    # told to close before it was on the screen: opening would undo that
+                self.slide_to(self.slide_goal, OPEN_MS, ease_out)
+        return False
+
+    def busy(self):
+        """True while the panel must stay open."""
+        return False
+
+    def slide_moved(self, _w, e):
+        # dwm keeps the windows of other workspaces to the left of the screen. The panel would stay
+        # open there unseen, and the next click or swipe would only close it.
+        if e.x + e.width <= 0 and not self.busy():
+            self.leave()
         return False
 
     def content_height(self, height):

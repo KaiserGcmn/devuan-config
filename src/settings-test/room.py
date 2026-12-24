@@ -1,0 +1,235 @@
+"""A hidden desktop for the settings window: dwm, dunst, a sound server without speakers and a home folder
+of its own (the display is the one of ../camera-test). Commands that would reach the real desktop are
+stand-ins that only note their call in ~/calls. LIB=/some/folder tries a copy that has bin/ and lib/.
+The system bus is the real one: do not click Wi-Fi, Bluetooth, power, the camera or the keyboard light."""
+import json
+import os
+import shutil
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '../camera-test'))
+import desk  # noqa: E402
+
+REAL = os.path.expanduser('~')
+LIB = os.environ.get('LIB') or REAL + '/.local'
+STANDINS = ('pkill', 'dwm-services', 'xrdb', 'pavucontrol', 'nm-connection-editor', 'dwm-wallpaper', 'brightnessctl', 'sudo', 'xdg-open')
+START = '''
+import sys
+sys.argv = sys.argv[1:]; sys.path.insert(0, %r)
+from bar_panels import touchpad
+def init(self, old=touchpad.Touchpads.__init__):
+    old(self); self.ids = self.ids or [99]          # the hidden display has no touchpad
+touchpad.Touchpads.__init__ = init
+
+
+# Tells the test where something is on the screen: it writes "KIND TEXT" to ~/ask and reads ~/answer.
+import json, os
+from gi.repository import GLib
+HOME = os.environ['HOME']
+
+
+def all_widgets(w):
+    yield w
+    if hasattr(w, 'forall'):
+        found = []
+        w.forall(found.append)
+        for child in found:
+            yield from all_widgets(child)
+
+
+def look(kind, text):
+    from gi.repository import Gtk
+    kinds = {'switch': Gtk.Switch, 'scale': Gtk.Scale, 'button': Gtk.Button, 'entry': Gtk.Entry}
+    for top in Gtk.Window.list_toplevels():
+        if not top.get_mapped():
+            continue
+        shown = [w for w in all_widgets(top) if w.get_mapped() and w.get_child_visible()]
+        if kind == 'texts':
+            return [w.get_text() for w in shown if isinstance(w, Gtk.Label)]
+        for label in shown:
+            if kind == 'entry' and isinstance(label, Gtk.Entry) and label.get_placeholder_text() == text:
+                return place(top, label)
+            if not isinstance(label, Gtk.Label) or label.get_text() != text:
+                continue
+            w = label
+            while w is not None:
+                if kind == 'row' and (isinstance(w, Gtk.ListBoxRow) or w.get_style_context().has_class('qs-row')):
+                    return place(top, w)
+                if kind == 'button' and isinstance(w, Gtk.Button):
+                    return place(top, w)
+                inside = [i for i in all_widgets(w) if isinstance(i, kinds.get(kind, ()))] if kind in ('switch', 'scale') else []
+                if inside:
+                    return place(top, inside[0]) + [inside[0].get_active() if kind == 'switch' else inside[0].get_value()]
+                w = w.get_parent()
+    return None
+
+
+def place(top, w):
+    from gi.repository import Gtk
+    page = w.get_ancestor(Gtk.ScrolledWindow)
+    if page is not None and page.get_child() is not None:
+        inside = page.get_child().get_child()
+        y = w.translate_coordinates(inside, 0, 0)[1] if inside else 0
+        adjustment = page.get_vadjustment()
+        adjustment.set_value(min(max(0, y - 200), adjustment.get_upper() - adjustment.get_page_size()))
+        page.check_resize()
+    x, y = w.translate_coordinates(top, 0, 0)
+    ox, oy = top.get_window().get_origin()[1:]
+    return [ox + x, oy + y, w.get_allocated_width(), w.get_allocated_height()]
+
+
+def ask():
+    try:
+        with open(HOME + '/ask') as f:
+            kind, _, text = f.read().partition(' ')
+        os.remove(HOME + '/ask')
+    except FileNotFoundError:
+        return True
+    try:
+        found = look(kind, text)
+    except Exception as e:
+        found = repr(e)
+    with open(HOME + '/answer.new', 'w') as f:
+        json.dump(found, f)
+    os.replace(HOME + '/answer.new', HOME + '/answer')
+    return True
+
+
+GLib.timeout_add(20, ask)
+exec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'))
+''' % (LIB + '/lib')
+
+
+class Room(desk.Desk):
+    def __init__(self, number, look=None):
+        super().__init__(number)
+        self.good = self.wrong = 0
+        self.config, state = self.home + '/.config', self.home + '/.local/state'
+        os.makedirs(self.config + '/appearance')
+        shutil.copytree(REAL + '/.config/dunst', self.config + '/dunst', ignore=lambda _d, names: {'95-settings.conf'} & set(names))
+        for name in ('gtk-3.0', 'mimeapps.list'):
+            if os.path.exists('%s/.config/%s' % (REAL, name)):
+                (shutil.copytree if name == 'gtk-3.0' else shutil.copy)('%s/.config/%s' % (REAL, name), '%s/%s' % (self.config, name))
+        chosen = {}
+        if os.path.exists(REAL + '/.config/appearance/settings.json'):
+            with open(REAL + '/.config/appearance/settings.json') as f:
+                chosen = json.load(f)
+        self.write('.config/appearance/settings.json', dict(chosen, **(look or {})))
+        if os.path.exists(REAL + '/.local/state/system-check'):
+            shutil.copytree(REAL + '/.local/state/system-check', state + '/system-check')
+        self.write('.local/state/notification-center/history.json', [{'app': 'Ferdium'}, {'app': 'Discord (beta)'}])
+        os.remove(self.home + '/bin/pactl')         # for the camera tests
+        for name in STANDINS:
+            with open('%s/bin/%s' % (self.home, name), 'w') as f:
+                f.write('#!/bin/sh\necho "%s $*" >>%s/calls\n' % (name, self.home))
+                if name == 'dwm-services':
+                    f.write('[ $# = 0 ] && printf "dunst running 1 2 min\\nslstatus ended - 3 s\\n"; true\n')
+            os.chmod('%s/bin/%s' % (self.home, name), 0o755)
+        self.env.update(XDG_CONFIG_HOME=self.config, PYTHONDONTWRITEBYTECODE='1',
+                        PATH='%s/bin:%s/bin:%s/.local/bin:/usr/local/bin:/usr/bin:/bin' % (self.home, LIB, REAL))
+        shutil.copy(HERE + '/xrandr.py', self.home + '/bin/xrandr')
+        os.chmod(self.home + '/bin/xrandr', 0o755)
+        with open(self.home + '/start.py', 'w') as f:
+            f.write(START)
+        self.errors = open(self.home + '/errors', 'w')
+        self.start([REAL + '/.local/bin/dunst'], stderr=self.errors)
+        # Asked before it is up, D-Bus would start a second one.
+        self.until(lambda: 'true' in self.do('gdbus', 'call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/',
+                                             '--method', 'org.freedesktop.DBus.NameHasOwner', 'org.freedesktop.Notifications').stdout)
+
+    def write(self, name, data):
+        os.makedirs(os.path.dirname('%s/%s' % (self.home, name)), exist_ok=True)
+        with open('%s/%s' % (self.home, name), 'w') as f:
+            json.dump(data, f)
+
+    def read(self, name):
+        try:
+            with open('%s/%s' % (self.home, name)) as f:
+                return f.read()
+        except FileNotFoundError:
+            return ''
+
+    def chosen(self):
+        return json.loads(self.read('.config/desktop.json') or '{}')
+
+    def program(self, name, *words):
+        return self.start(['/usr/bin/python3', self.home + '/start.py', '%s/bin/%s' % (LIB, name), *words], stderr=self.errors)
+
+    def windows(self, name='settings'):
+        return self.do('xdotool', 'search', '--onlyvisible', '--class', '^%s$' % name).stdout.split()
+
+    def until(self, test, seconds=8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if test():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def page(self, name):
+        p = self.program('settings', name)
+        self.until(self.windows)
+        time.sleep(0.9)
+        return p
+
+    def ask(self, kind, text=''):
+        with open(self.home + '/ask.new', 'w') as f:
+            f.write('%s %s' % (kind, text))
+        os.replace(self.home + '/ask.new', self.home + '/ask')
+        self.until(lambda: os.path.exists(self.home + '/answer'), 4)
+        answer = json.loads(self.read('answer') or 'null')
+        if answer is not None or os.path.exists(self.home + '/answer'):
+            os.remove(self.home + '/answer')
+        return answer
+
+    def texts(self):
+        return self.ask('texts') or []
+
+    def shows(self, text):
+        return self.until(lambda: any(text in t for t in self.texts()), 4)
+
+    def press(self, kind, text, share=0.5):
+        """A real click on the row, button, switch, scale or entry with this text. False if it is not there."""
+        first = self.ask(kind, text)            # this scrolls to it
+        time.sleep(0.15)
+        spot = self.ask(kind, text) if isinstance(first, list) else None
+        if not isinstance(spot, list):
+            print('BAD no %s "%s": %s' % (kind, text, first))
+            return False
+        x, y, width, height = spot[:4]
+        if kind == 'row':                       # an open row has buttons further down
+            height = min(height, 40)
+        self.click(x + width * share, y + height / 2)
+        time.sleep(0.3)
+        return True
+
+    def value(self, kind, text):
+        spot = self.ask(kind, text)
+        return spot[4] if isinstance(spot, list) else None
+
+    def picture(self, name):
+        """The settings window, 1000x720 in the middle of the screen; a place in it is a place for tap()."""
+        image = self.screen(name).crop((460, 240, 1460, 960))
+        if os.environ.get('SHOTS'):
+            image.save('%s/%s.png' % (os.environ['SHOTS'], name))
+        return image
+
+    def tap(self, x, y):
+        self.click(460 + x, 240 + y)
+        time.sleep(0.25)
+
+    def say(self, good, text):
+        print('ok ' if good else 'BAD', text, flush=True)
+
+    def close(self):
+        messages = self.read('errors')
+        if messages:
+            print('BAD messages:', messages)
+        for p in reversed(self.running):
+            p.terminate()
+        for p in self.running:
+            p.wait(10)
+        shutil.rmtree(self.home)

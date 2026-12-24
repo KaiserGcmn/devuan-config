@@ -61,7 +61,7 @@ class WifiPage:
                                  error=self.wifi_error.get(key))
                 elif (n['eap'] or n['wep']) and not n['saved']:
                     self.actions(outer, [('Wi-Fi settings', False,
-                                          lambda: (spawn(['nm-connection-editor']), self.destroy()))],
+                                          lambda: (spawn(['nm-connection-editor']), self.step_aside()))],
                                  error='This network needs setting up in Wi-Fi settings.')
                 else:
                     entry = None
@@ -73,10 +73,51 @@ class WifiPage:
                         focus = entry
                     self.actions(outer, [('Connect', True, lambda n=n, e=entry: self.wifi_connect(n, e))],
                                  entry, self.wifi_error.get(key))
+            if self.BIG:
+                self.wifi_more(box, dev)
         box.show_all()
         if focus is not None:
             focus.grab_focus()
         self.fit()
+
+    # ---------------------------------------------------------------- only in the settings window
+    def wifi_more(self, box, dev):
+        if dev.get_state() == NM.DeviceState.ACTIVATED:
+            box.pack_start(self.part('Connection'), False, False, 0)
+            for name, value in self.net.details(dev):
+                self.fact(box, name, value)
+        saved = self.net.saved_networks()
+        if not saved:
+            return
+        box.pack_start(self.part('Saved networks'), False, False, 0)
+        adapters = {d.get_iface(): self.net.adapter_name(d) for d in self.net.wifi_devices()}
+        for con in saved:
+            about, key = con.get_setting_connection(), 'saved ' + con.get_uuid()
+            iface, opened = about.get_interface_name(), self.opened == key
+            words = [adapters.get(iface, iface)] if iface else []
+            words.append('connects by itself' if about.get_autoconnect() else 'only when you choose it')
+            outer = self.row(box, 'network-wireless-symbolic', con.get_id(), ', '.join(words), opened, lambda k=key: self.open_saved(k))
+            if opened:
+                auto = not about.get_autoconnect()
+                self.actions(outer, [
+                    self.asked(key, 'Forget', 'Forget it and its password', lambda c=con, k=key: self.net.forget(c, self.saved_done(k)),
+                               self.rebuild_wifi),
+                    ('Connect by itself' if auto else 'Only when I choose it', False,
+                     lambda c=con, k=key, a=auto: self.net.set_auto(c, a, self.saved_done(k)))], error=self.wifi_error.get(key))
+
+    def open_saved(self, key):
+        self.opened, self.sure = None if self.opened == key else key, None
+        self.wifi_error.pop(key, None)
+        self.rebuild_wifi()
+
+    def saved_done(self, key):
+        def done(error):
+            self.wifi_error.pop(key, None)
+            if error:
+                self.wifi_error[key] = 'Not changed: %s' % error
+            if self.shows('wifi'):
+                self.rebuild_wifi()
+        return done
 
     def adapter_picker(self, box, devs, current):
         """One button per Wi-Fi adapter. The list below shows what the chosen adapter

@@ -63,6 +63,7 @@
 ~/.local/bin/power-mode
 ~/.local/bin/quick-settings
 ~/.local/bin/quick-tray
+~/.local/bin/settings
 ~/.local/bin/superkeys
 ~/.local/bin/vlc
 ~/.local/lib/bar_panels
@@ -149,6 +150,7 @@
 ~/.local/src/desktop-patches/lock-core -> src/lock-core
 ~/.local/src/desktop-patches/slstatus -> src/slstatus
 ~/.local/src/desktop-patches/camera-test -> src/camera-test
+~/.local/src/desktop-patches/settings-test -> src/settings-test
 ~/.local/src/desktop-patches/snixembed -> src/snixembed
 ~/.local/src/desktop-patches/dunst-countdown -> src/dunst-countdown
 ~/.local/src/desktop-patches/polkit-agent -> src/polkit-agent
@@ -172,8 +174,10 @@
 
 # compiled programs and what they replaced stay out: install.sh builds them
 
-# written by the appearance command: my own colours
+# written by the appearance command and the settings window: my own choices
 !~/.config/dunst/dunstrc.d/90-appearance.conf
+!~/.config/dunst/dunstrc.d/95-settings.conf
+!~/.config/fastfetch/logo.txt
 
 !*/__pycache__
 !*.pyc

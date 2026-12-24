@@ -183,17 +183,22 @@ fi
 
 
 
-# With the colours of the Appearance page, when there are any.
+# With the colours of the Appearance page and with a logo of my own, when there are any.
+# That logo is drawn with a font which only urxvt knows (~/.Xresources); other terminals
+# show the red Devuan logo of config.jsonc.
 fastfetch() {
+    local options=() logo=~/.config/fastfetch/logo.txt
     if [ -r ~/.config/appearance/fastfetch.jsonc ]; then
-        command fastfetch --config ~/.config/appearance/fastfetch.jsonc "$@"
-    else
-        command fastfetch "$@"
+        options+=(--config ~/.config/appearance/fastfetch.jsonc)
     fi
+    if [[ $TERM == rxvt-unicode* && -r $logo ]]; then
+        options+=(--logo-type file-raw --logo "$logo" --logo-width 32 --logo-height 15 --logo-padding-top 0)
+    fi
+    command fastfetch "${options[@]}" "$@"
 }
 
 if [ -t 1 ] && command -v fastfetch >/dev/null 2>&1; then
-    # The info panel is 64 columns and the red Devuan logo (config.jsonc) 36
+    # The info panel is 64 columns and the logo 36
     # with its padding. Narrower terminals get the panel without a logo.
     __ff_cols=$(tput cols 2>/dev/null || echo 0)
     if [ "$__ff_cols" -ge 100 ]; then

@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """Notifications for a low battery and for the charger coming and going.
 
-The battery is warned about once at 20 % and again at 10 % (a critical alert
+The battery is warned about once at 20 %, or the level chosen in the Settings
+window (battery_low in ~/.config/desktop.json), and again at 10 % (a critical alert
 that stays until it is clicked or the charger is connected). Plugging and
 unplugging the charger shows the charge level and an estimated time; the
 charger sounds themselves stay with usb-sounds, so these notifications are
@@ -15,6 +16,7 @@ percent.
 """
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import selectors
@@ -43,6 +45,16 @@ CPU = Path('/sys/devices/system/cpu')
 TURBO = ((CPU / 'intel_pstate/no_turbo', '0'), (CPU / 'cpufreq/boost', '1'))
 # TLP switches within about a second of the charger event (measured 2026-12-19).
 TLP_WAIT_SECONDS = 5
+
+
+def chosen_low():
+    """The level of the first warning from the settings, else LOW."""
+    config = os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config'
+    try:
+        level = json.loads((Path(config) / 'desktop.json').read_text())['battery_low']
+    except (OSError, ValueError, KeyError, TypeError):
+        return LOW
+    return level if type(level) is int and CRITICAL < level <= 50 else LOW
 
 
 def read_int(path):
@@ -319,6 +331,7 @@ def monitor(session_pid, notifier):
                     settle, next_poll = None, now + POLL_SECONDS
                     state = read_state()
                     if state is not None:
+                        alerts.low = chosen_low()
                         for kind in alerts.update(state):
                             if not notifier.show(kind, state) and kind in ('low', 'critical'):
                                 alerts.not_shown(kind)

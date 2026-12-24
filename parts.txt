@@ -27,6 +27,7 @@ home/.local/bin/notif-recorder
 home/.local/bin/power-mode
 home/.local/bin/quick-settings
 home/.local/bin/quick-tray
+home/.local/bin/settings
 home/.local/bin/superkeys
 home/.local/lib/bar_panels
 system/etc/X11/xorg.conf.d/30-touchpad.conf

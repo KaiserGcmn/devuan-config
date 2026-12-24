@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Super-key shortcuts for dwm (its own bindings are all Alt-based), 2026-12-11.
+"""Super-key shortcuts and touchpad swipes for dwm (its own bindings are all Alt-based), 2026-12-11.
 
 Grabs the keys below on the root window and runs their command. dwm-services
 keeps it running (/etc/dwm/services.conf). A key that another program holds is
@@ -14,6 +14,13 @@ while the screen is locked (raw events arrive then too).
 
 Ctrl+Alt+L locks the screen and belongs to dwm, but dwm does not get it while a menu or dmenu is
 open, because these hold the keyboard. The raw events arrive even then, so it is watched here too.
+
+Swipes on the touchpad: three fingers to the side go to the next or the previous workspace, four
+take the focused window along. What three and four fingers up and down do is chosen on the Touchpad
+page of quick settings, and also how long a swipe is and which way is next. With quick settings, the
+notifications or a window of the bar open, a swipe with four fingers or up and down only closes it. A
+swipe does one thing, as soon as it is long enough; the fingers do not have to be lifted first. The
+other settings of that page are given to the touchpad when this program starts.
 """
 import ctypes
 import glob
@@ -22,11 +29,16 @@ import select
 import signal
 import subprocess
 import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+from bar_panels import desktop, touchpad  # noqa: E402
 
 BINDINGS = {
     'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
     'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
     'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, turbo, saver)
+    'i': ['settings'],          # Super+I: the window with all settings (like Win+I)
 }
 
 TAP = ['quick-settings']        # the Super key alone
@@ -35,7 +47,14 @@ TAP_MS = 800                    # held longer, it is not a tap
 LOCK = ['/bin/sh', '-c', 'sleep 0.1; pgrep -U "$(id -u)" -f "^/usr/bin/python3 -I /usr/local/libexec/dwm-lock" >/dev/null '
         '|| exec xset s activate']
 
-Mod4Mask, LockMask, Mod2Mask = 1 << 6, 1 << 1, 1 << 4
+SWIPE = {'quick-settings': ['quick-settings'], 'notifications': ['notif-center'],
+         'screenshot': ['flameshot', 'gui']}
+SWIPE_REST = 0.15               # seconds: the fingers left after one was lifted go on within 0.05
+SWIPE_TIME = 0.7                # seconds to get that far; else the fingers only rest there
+WORKSPACES = 6                  # tags in dwm's config.h, on Alt+1 and so on
+ONE_WINDOW = 2                  # the place of its layout there, on Alt+M; Alt+space goes back
+
+Mod4Mask, LockMask, Mod2Mask, Mod1Mask, ShiftMask = 1 << 6, 1 << 1, 1 << 4, 1 << 3, 1 << 0
 KeyPress, KeyRelease, GrabModeAsync = 2, 3, 1
 AnyModifier, BadAccess = 1 << 15, 10
 GRAB_RETRY = 10        # seconds
@@ -58,6 +77,16 @@ x.XPending.argtypes = [ctypes.c_void_p]
 x.XConnectionNumber.argtypes = [ctypes.c_void_p]
 x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 x.XkbSetDetectableAutoRepeat.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+x.XInternAtom.restype = ctypes.c_ulong
+x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+x.XFlush.argtypes = x.XFree.argtypes = [ctypes.c_void_p]
+x.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+                                 ctypes.c_int, ctypes.c_ulong] + [ctypes.c_void_p] * 5
+x.XQueryExtension.argtypes = [ctypes.c_void_p, ctypes.c_char_p] + [ctypes.POINTER(ctypes.c_int)] * 3
+x.XGetEventData.argtypes = x.XFreeEventData.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.POINTER(ctypes.c_ulong)] * 2 \
+    + [ctypes.POINTER(ctypes.c_int)] * 4 + [ctypes.POINTER(ctypes.c_uint)]
 
 
 class XKeyEvent(ctypes.Structure):
@@ -83,6 +112,32 @@ class XIRawEvent(ctypes.Structure):     # up to the key or button number
                 ('display', ctypes.c_void_p), ('extension', ctypes.c_int), ('evtype', ctypes.c_int),
                 ('time', ctypes.c_ulong), ('deviceid', ctypes.c_int), ('sourceid', ctypes.c_int),
                 ('detail', ctypes.c_int), ('flags', ctypes.c_int)]
+
+
+class XISwipeEvent(ctypes.Structure):   # up to the flags
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('extension', ctypes.c_int), ('evtype', ctypes.c_int),
+                ('time', ctypes.c_ulong), ('deviceid', ctypes.c_int), ('sourceid', ctypes.c_int),
+                ('detail', ctypes.c_int), ('root', ctypes.c_ulong), ('event', ctypes.c_ulong),
+                ('child', ctypes.c_ulong), ('root_x', ctypes.c_double), ('root_y', ctypes.c_double),
+                ('event_x', ctypes.c_double), ('event_y', ctypes.c_double), ('delta_x', ctypes.c_double),
+                ('delta_y', ctypes.c_double), ('unaccel_x', ctypes.c_double), ('unaccel_y', ctypes.c_double),
+                ('flags', ctypes.c_int)]
+
+
+class XIHierarchyEvent(ctypes.Structure):   # up to the flags
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('extension', ctypes.c_int), ('evtype', ctypes.c_int),
+                ('time', ctypes.c_ulong), ('flags', ctypes.c_int)]
+
+
+class XIGrabModifiers(ctypes.Structure):
+    _fields_ = [('modifiers', ctypes.c_int), ('status', ctypes.c_int)]
+
+
+class XineramaScreenInfo(ctypes.Structure):
+    _fields_ = [('number', ctypes.c_int), ('x', ctypes.c_short), ('y', ctypes.c_short),
+                ('width', ctypes.c_short), ('height', ctypes.c_short)]
 
 
 class XIEventMask(ctypes.Structure):
@@ -133,38 +188,75 @@ def screen_locked():
     return False
 
 
-class SuperTap:
-    """Tells when the Super key was pressed and let go with nothing else in between."""
-    GENERIC_EVENT, ALL_MASTER_DEVICES = 35, 1
-    KEY_PRESS, KEY_RELEASE, BUTTON_PRESS = 13, 14, 15       # XI_Raw...
-    OTHERS = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 7 | 0x1f << 8  # Shift, Ctrl, Alt, AltGr, mouse buttons
+def open_panel():
+    """The pid of quick settings, the notification centre or a window of the bar, if one is open."""
+    for path in glob.glob('/proc/[0-9]*/cmdline'):
+        try:
+            with open(path, 'rb') as f:
+                args = f.read().split(b'\0')
+            if (os.path.basename(args[0]).startswith(b'python3')
+                    and os.path.basename(b''.join(args[1:2])) in (b'quick-settings', b'notif-center', b'bar-panel')
+                    and not b''.join(args[2:3]).startswith(b'--') and os.stat(path).st_uid == os.getuid()):
+                return int(path.split('/')[2])
+        except OSError:         # the process has just ended
+            pass
+    return None
 
-    def __init__(self, d, root):
-        self.d, self.root, self.down = d, root, None        # down: (keycode, X time) of a possible tap
-        self.l, self.lock_time = x.XKeysymToKeycode(d, x.XStringToKeysym(b'l')), None
-        self.codes = {x.XKeysymToKeycode(d, x.XStringToKeysym(k)) for k in (b'Super_L', b'Super_R')} - {0}
+
+class XInput:
+    """The XInput2 extension: its library, the number of its events and its version."""
+    GENERIC_EVENT, ALL_MASTER_DEVICES = 35, 1
+
+    def __init__(self, d):
         self.xi = ctypes.CDLL('libXi.so.6')
         intp = ctypes.POINTER(ctypes.c_int)
-        x.XQueryExtension.argtypes = [ctypes.c_void_p, ctypes.c_char_p, intp, intp, intp]
-        x.XGetEventData.argtypes = x.XFreeEventData.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        x.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.POINTER(ctypes.c_ulong)] * 2 \
-            + [intp] * 4 + [ctypes.POINTER(ctypes.c_uint)]
         self.xi.XIQueryVersion.argtypes = [ctypes.c_void_p, intp, intp]
         self.xi.XISelectEvents.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XIEventMask), ctypes.c_int]
         opcode, other = ctypes.c_int(), ctypes.c_int()
-        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        major, minor = ctypes.c_int(2), ctypes.c_int(4)
         if (not x.XQueryExtension(d, b'XInputExtension', opcode, other, other)
                 or self.xi.XIQueryVersion(d, major, minor) != 0):
+            raise OSError('no XInput 2')
+        self.opcode, self.version = opcode.value, (major.value, minor.value)
+
+    def mask(self, *events):
+        bits = (ctypes.c_ubyte * 5)()
+        for e in events:
+            bits[e >> 3] |= 1 << (e & 7)
+        return XIEventMask(self.ALL_MASTER_DEVICES, len(bits), bits)
+
+
+class NewDevices:
+    """Tells when a keyboard or mouse was plugged in: it starts with the driver's own settings."""
+    HIERARCHY, ENABLED, ALL_DEVICES = 11, 1 << 6, 0
+
+    def __init__(self, d, root, xinput):
+        mask = xinput.mask(self.HIERARCHY)
+        mask.deviceid = self.ALL_DEVICES
+        xinput.xi.XISelectEvents(d, root, mask, 1)
+
+    def event(self, data):
+        return bool(ctypes.cast(data, ctypes.POINTER(XIHierarchyEvent)).contents.flags & self.ENABLED)
+
+
+class SuperTap:
+    """Tells when the Super key was pressed and let go with nothing else in between."""
+    KEY_PRESS, KEY_RELEASE, BUTTON_PRESS = 13, 14, 15       # XI_Raw...
+    OTHERS = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 7 | 0x1f << 8  # Shift, Ctrl, Alt, AltGr, mouse buttons
+
+    def __init__(self, d, root, xinput):
+        self.d, self.root, self.xinput = d, root, xinput
+        self.down = None        # (keycode, X time) of a possible tap
+        self.l, self.lock_time = x.XKeysymToKeycode(d, x.XStringToKeysym(b'l')), None
+        self.codes = {x.XKeysymToKeycode(d, x.XStringToKeysym(k)) for k in (b'Super_L', b'Super_R')} - {0}
+        if xinput.version < (2, 2):
             raise OSError('no XInput 2.2')
-        self.opcode = opcode.value
         self.listen()
 
     def listen(self, buttons=False):
         """Ask for keys, and for mouse buttons only while Super is down."""
-        bits = (ctypes.c_ubyte * 4)()
-        for e in (self.KEY_PRESS, self.KEY_RELEASE) + ((self.BUTTON_PRESS,) if buttons else ()):
-            bits[e >> 3] |= 1 << (e & 7)
-        self.xi.XISelectEvents(self.d, self.root, XIEventMask(self.ALL_MASTER_DEVICES, len(bits), bits), 1)
+        events = (self.KEY_PRESS, self.KEY_RELEASE) + ((self.BUTTON_PRESS,) if buttons else ())
+        self.xinput.xi.XISelectEvents(self.d, self.root, self.xinput.mask(*events), 1)
 
     def modifiers(self):
         """The modifier keys and mouse buttons that are down."""
@@ -185,14 +277,10 @@ class SuperTap:
         if not repeated and not screen_locked():
             run(LOCK)
 
-    def event(self, ev):
+    def event(self, kind, data):
         """True when this event ends a tap."""
-        cookie = ctypes.cast(ctypes.byref(ev), ctypes.POINTER(XGenericEventCookie))
-        if cookie.contents.extension != self.opcode or not x.XGetEventData(self.d, cookie):
-            return False
-        raw = ctypes.cast(cookie.contents.data, ctypes.POINTER(XIRawEvent)).contents
-        kind, code, when = raw.evtype, raw.detail, raw.time
-        x.XFreeEventData(self.d, cookie)
+        raw = ctypes.cast(data, ctypes.POINTER(XIRawEvent)).contents
+        code, when = raw.detail, raw.time
         if kind == self.KEY_PRESS and code == self.l:
             self.lock(when)
         if kind == self.KEY_PRESS and code in self.codes and self.down is None:
@@ -207,6 +295,179 @@ class SuperTap:
         first, self.down = self.down[1], None
         self.listen()
         return kind == self.KEY_RELEASE and (when - first) % (1 << 32) <= TAP_MS and not screen_locked()
+
+
+class Swipe:
+    """Tells which way three or more fingers move on the touchpad.
+
+    The swipes are grabbed on the root window, so that they also arrive over a program that asks for
+    them itself. From the first event on this holds the pointer, and the screen locker could not start
+    meanwhile: so it is let go as soon as the way is known, and after SWIPE_TIME in any case. While
+    another program holds the pointer, such as the screen locker, no swipes arrive here."""
+    BEGIN, UPDATE, END = 30, 31, 32         # XI_GestureSwipe...
+    GRAB_ASYNC, ANY_MODIFIER, CANCELLED = 1, -1 << 31, 1
+
+    def __init__(self, d, root, xinput):
+        if xinput.version < (2, 4):
+            raise OSError('no XInput 2.4')
+        self.d, self.xi = d, xinput.xi
+        self.way = None         # [x, y] so far, or None when the swipe is over or has done its work
+        self.end = 0            # when it has to be done
+        self.fingers = 0
+        self.moving = self.done = False     # a swipe is under way; it did its work
+        self.rest = 0           # no new swipe before this time
+        self.xi.XIUngrabDevice.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ulong]
+        grab, any_state = xinput.xi.XIGrabSwipeGestureBegin, XIGrabModifiers(self.ANY_MODIFIER, 0)
+        grab.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ulong] + [ctypes.c_int] * 3 \
+            + [ctypes.POINTER(XIEventMask), ctypes.c_int, ctypes.POINTER(XIGrabModifiers)]
+        if grab(d, xinput.ALL_MASTER_DEVICES, root, self.GRAB_ASYNC, self.GRAB_ASYNC, 0,
+                xinput.mask(self.BEGIN, self.UPDATE, self.END), 1, any_state) != 0:
+            raise OSError('another program has the swipes')
+
+    def event(self, kind, data):
+        """'left', 'right', 'up' or 'down' when the swipe is long enough; once for each."""
+        e = ctypes.cast(data, ctypes.POINTER(XISwipeEvent)).contents
+        now = time.monotonic()
+        if kind == self.END:
+            # The driver cancels a swipe when the number of fingers changes, and the fingers that
+            # are left may begin a new one. That is still the same movement of the hand.
+            if self.done and e.flags & self.CANCELLED:
+                self.rest = now + SWIPE_REST
+            self.way, self.moving = None, False
+            return None
+        if not self.moving or kind == self.BEGIN:       # the first event can be missing
+            self.device, self.fingers, self.done, self.end = e.deviceid, e.detail, False, now + SWIPE_TIME
+            self.way, self.moving = [0, 0], True
+            # The driver needs 3 to 6 mm before it calls it a swipe; the length counts from there.
+            self.length = touchpad.load()['swipe_length'] * touchpad.UNITS_PER_MM
+            if now < self.rest:
+                self.done = True
+                self.let_go()
+        if kind == self.BEGIN:
+            return None
+        if self.way is None:
+            return None
+        self.way[0] += e.unaccel_x
+        self.way[1] += e.unaccel_y
+        (across, down), short, long = self.way, *sorted(map(abs, self.way))
+        if long < self.length or long < 1.5 * short:       # not yet, or not clear which way
+            return None
+        self.done = True
+        self.let_go()
+        if abs(across) == long:
+            return 'left' if across < 0 else 'right'
+        return 'up' if down < 0 else 'down'
+
+    def let_go(self):
+        self.way = None
+        self.xi.XIUngrabDevice(self.d, self.device, 0)
+        x.XFlush(self.d)
+
+    def time_left(self):
+        """Seconds until the swipe under way has to be let go, or None."""
+        return None if self.way is None else max(0, self.end - time.monotonic())
+
+
+class Workspaces:
+    """Goes to the next or the previous workspace of dwm.
+
+    dwm keeps what it shows in the property _DWM_RECOVER (its recover.h). It is told by the event of
+    its keys, such as Alt+number, sent to dwm alone: no key is pressed, so no other program notices."""
+    PER_MONITOR = 5             # numbers in the property of the root window, the first are the tags
+    REDIRECT_MASK = 1 << 20     # only the window manager gets events with it
+
+    def __init__(self, d, root):
+        self.d, self.root = d, root
+        self.saved, self.active = (x.XInternAtom(d, a, 0) for a in (b'_DWM_RECOVER', b'_NET_ACTIVE_WINDOW'))
+        self.keys = [x.XKeysymToKeycode(d, x.XStringToKeysym(b'%d' % (n + 1))) for n in range(WORKSPACES)]
+
+    def read(self, window, name):
+        """The numbers in a property; an empty list if there is none."""
+        kind, size, count, rest = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.POINTER(ctypes.c_ulong)()
+        failed = x.XGetWindowProperty(self.d, window, name, 0, 64, 0, 0,
+                                      *map(ctypes.byref, (kind, size, count, rest, data)))
+        if failed or not data:
+            return []
+        numbers = data[:count.value] if size.value == 32 else []
+        x.XFree(data)
+        return numbers
+
+    def monitor(self, views):
+        """The number of dwm's selected monitor: that of the focused window, else that of the pointer."""
+        if len(views) < 2:
+            return 0
+        window = (self.read(self.root, self.active) or [0])[0]
+        place = self.read(window, self.saved) if window else []
+        if len(place) > 1:
+            return place[1]
+        px, py, n = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        other, state = ctypes.c_ulong(), ctypes.c_uint()
+        x.XQueryPointer(self.d, self.root, other, other, px, py, n, n, state)
+        xinerama = ctypes.CDLL('libXinerama.so.1')
+        xinerama.XineramaQueryScreens.restype = ctypes.POINTER(XineramaScreenInfo)
+        xinerama.XineramaQueryScreens.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+        screens = xinerama.XineramaQueryScreens(self.d, n)
+        areas = list(dict.fromkeys((s.x, s.y, s.width, s.height) for s in screens[:n.value]))   # as dwm counts
+        x.XFree(screens)
+        return next((i for i, (sx, sy, w, h) in enumerate(areas)
+                     if sx <= px.value < sx + w and sy <= py.value < sy + h), 0)
+
+    def view(self):
+        """What the selected monitor shows: its tags and the number of its layout."""
+        saved = self.read(self.root, self.saved)
+        monitors = [saved[i:i + 2] for i in range(0, len(saved), self.PER_MONITOR) if saved[i]]
+        return monitors[min(self.monitor(monitors), len(monitors) - 1)] if monitors else (0, 0)
+
+    def go(self, step, take=False):
+        """One workspace further (1) or back (-1), and take the focused window along if asked to.
+        Nothing happens at the first and the last."""
+        shown = self.view()[0]
+        if not shown:
+            return
+        now = (shown & -shown).bit_length() - 1             # the first one, if several are shown
+        if not 0 <= now + step < WORKSPACES:
+            return
+        if take:
+            self.press(self.keys[now + step], Mod1Mask | ShiftMask)
+        self.press(self.keys[now + step])
+
+    def one_window(self, on):
+        """Let the focused window fill the screen, or go back to the layout from before."""
+        shown, layout = self.view()
+        if shown and on != (layout == ONE_WINDOW):
+            self.press(x.XKeysymToKeycode(self.d, x.XStringToKeysym(b'm' if on else b'space')))
+
+    def press(self, code, state=Mod1Mask):
+        ev = XEvent()
+        ev.xkey = XKeyEvent(type=KeyPress, display=self.d, window=self.root, root=self.root,
+                            state=state, keycode=code, same_screen=1)
+        x.XSendEvent(self.d, self.root, 0, self.REDIRECT_MASK, ctypes.byref(ev))
+        x.XFlush(self.d)
+
+
+def swiped(way, fingers, workspaces):
+    if screen_locked():
+        return
+    wish, four, across = touchpad.load(), fingers > 3, way in ('left', 'right')
+    step = 1 if (way == 'right') == wish['right_is_next'] else -1
+    if across and not four:
+        workspaces.go(step)
+        return
+    pid = open_panel()          # it has the focus then, so it would be the window to take along
+    if pid is None:
+        action = wish['%s_%s' % ('four' if four else 'three', way)] if not across else None
+        if across:
+            workspaces.go(step, take=True)
+        elif action in ('one-window', 'all-windows'):
+            workspaces.one_window(action == 'one-window')
+        elif action in SWIPE:
+            run(SWIPE[action])
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:      # it has just closed
+        pass
 
 
 def run(cmd):
@@ -227,6 +488,8 @@ def main():
         sys.exit('superkeys: cannot open display')
     x.XSetErrorHandler(on_error)
     root = x.XDefaultRootWindow(d)
+    touchpad.apply()
+    desktop.apply()
     actions, missing = {}, {}   # keycode -> command, keycode -> key not grabbed yet
     for key, cmd in BINDINGS.items():
         code = x.XKeysymToKeycode(d, x.XStringToKeysym(key.encode()))
@@ -238,26 +501,52 @@ def main():
             missing[code] = key
             print('superkeys: Super+%s is held by another program, trying again' % key.upper(),
                   file=sys.stderr, flush=True)
+    xinput = tap = swipe = None
+    workspaces = Workspaces(d, root)
     try:
-        tap = SuperTap(d, root)
+        xinput = XInput(d)
+        devices = NewDevices(d, root, xinput)
+        tap = SuperTap(d, root, xinput)
     except OSError as e:
-        tap = None
         print('superkeys: the Super key alone does nothing: %s' % e, file=sys.stderr, flush=True)
+    try:
+        swipe = xinput and Swipe(d, root, xinput)
+    except OSError as e:
+        print('superkeys: touchpad swipes do nothing: %s' % e, file=sys.stderr, flush=True)
     # Auto-repeat then sends presses without releases between them, so repeats can be told apart.
     x.XkbSetDetectableAutoRepeat(d, 1, None)
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # no zombies from spawned commands
     ev = XEvent()
     held = {}   # keycode -> X time of its last press while held
     while True:
-        if not x.XPending(d) and not select.select([x.XConnectionNumber(d)], [], [],
-                                                   GRAB_RETRY if missing else None)[0]:
+        left = swipe.time_left() if swipe else None
+        if left == 0:
+            swipe.let_go()
+            left = None
+        if not x.XPending(d):
+            wait = left or (GRAB_RETRY if missing else None)
+            if select.select([x.XConnectionNumber(d)], [], [], wait)[0] or left:
+                continue
             for code in [c for c in missing if grab(d, root, c)]:
                 print('superkeys: Super+%s works now' % missing.pop(code).upper(), file=sys.stderr, flush=True)
             continue
         x.XNextEvent(d, ctypes.byref(ev))
-        if ev.type == SuperTap.GENERIC_EVENT:
-            if tap and tap.event(ev):
+        if ev.type == XInput.GENERIC_EVENT:
+            cookie = ctypes.cast(ctypes.byref(ev), ctypes.POINTER(XGenericEventCookie))
+            if not xinput or cookie.contents.extension != xinput.opcode or not x.XGetEventData(d, cookie):
+                continue
+            kind, data, way = cookie.contents.evtype, cookie.contents.data, None
+            if kind == NewDevices.HIERARCHY:
+                if devices.event(data):
+                    desktop.new_device()
+                    touchpad.apply()
+            elif swipe and Swipe.BEGIN <= kind <= Swipe.END:
+                way = swipe.event(kind, data)
+            elif tap and tap.event(kind, data):
                 run(TAP)
+            x.XFreeEventData(d, cookie)
+            if way:
+                swiped(way, swipe.fingers, workspaces)
             continue
         code = ev.xkey.keycode
         if ev.type == KeyRelease:

@@ -56,6 +56,7 @@ def box(cr, x, y, w, h, colour):
 
 def make_page(panel):
     vertical = Gtk.Orientation.VERTICAL
+    big = panel.BIG                     # the settings window: more room, and no way back is needed
 
     def write(cr, x, y, parts, size=9, bold=False, end=False):
         """Write parts, a list of (text, colour), with the middle of the line at y."""
@@ -289,18 +290,24 @@ def make_page(panel):
             head = margins(Gtk.Box(spacing=10), 11, 18, 11, 12)
             wrap = styled(Gtk.EventBox(), 'qs-head')
             wrap.add(head)
-            back = icon_button('go-previous-symbolic', tip='Back')
-            back.connect('clicked', lambda *_: panel.go('main'))
-            head.pack_start(back, False, False, 0)
-            head.pack_start(text_label('Appearance', cls='ap-title'), True, True, 0)
+            if big:
+                margins(head, 18, 56, 12, 28)
+                wrap.get_style_context().remove_class('qs-head')
+            else:
+                back = icon_button('go-previous-symbolic', tip='Back')
+                back.connect('clicked', lambda *_: panel.go('main'))
+                head.pack_start(back, False, False, 0)
+            head.pack_start(text_label('Appearance', cls='st-title' if big else 'ap-title'), True, True, 0)
             self.default = styled(Gtk.Button(label='Default'), 'qs-link')
             self.default.set_tooltip_text('Choose the original look')
             self.default.connect('clicked', lambda *_: self.choose(**colors.DEFAULT))
             head.pack_end(self.default, False, False, 0)
-            self.pack_start(wrap, False, False, 0)
+            self.pack_start(panel.clamp(wrap) if big else wrap, False, False, 0)
 
             body = margins(Gtk.Box(orientation=vertical, spacing=12), 12, 17, 14, 17)
-            self.pack_start(body, False, False, 0)
+            if big:
+                margins(body, 4, 28, 14, 28)
+            self.pack_start(panel.clamp(body) if big else body, big, big, 0)
             self.picture = Gtk.DrawingArea()
             self.picture.set_size_request(WIDTH, 115)
             self.picture.connect('draw', draw_desktop, self)
@@ -310,7 +317,15 @@ def make_page(panel):
             self.stack = Gtk.Stack()
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(120)
-            body.pack_start(self.stack, False, False, 0)
+            if big:
+                scroll = Gtk.ScrolledWindow()
+                scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                self.stack.set_valign(Gtk.Align.START)
+                self.stack.set_vhomogeneous(False)
+                scroll.add(self.stack)
+                body.pack_start(scroll, True, True, 0)
+            else:
+                body.pack_start(self.stack, False, False, 0)
             self.tabs = {}
             for name, make in (('Themes', self.themes_tab), ('Colours', self.colours_tab),
                                ('Terminal', self.terminal_tab), ('Status', self.status_tab),
@@ -321,7 +336,7 @@ def make_page(panel):
                 tabs.pack_start(b, True, True, 0)
                 self.tabs[name] = b
 
-            foot = margins(Gtk.Box(spacing=8), 10, 18, 10, 18)
+            foot = margins(Gtk.Box(spacing=8), 10, 27 if big else 18, 10, 27 if big else 18)
             wrap = margins(styled(Gtk.EventBox(), 'qs-foot'), 0, 1, 1, 1)
             wrap.add(foot)
             self.note = text_label('', cls='ap-note')
@@ -333,7 +348,7 @@ def make_page(panel):
             self.apply.connect('clicked', lambda *_: self.run(self.words()))
             foot.pack_start(self.undo, False, False, 0)
             foot.pack_start(self.apply, False, False, 0)
-            self.pack_start(wrap, False, False, 0)
+            self.pack_start(panel.clamp(wrap) if big else wrap, False, False, 0)
             for editor in self.editors.values():    # filled now, so that all tabs keep one height
                 editor.show_key()
             self.show_all()
@@ -444,12 +459,15 @@ def make_page(panel):
         def themes_tab(self):
             page = Gtk.Box(orientation=vertical, spacing=10)
             self.cards = Gtk.Grid(row_spacing=6, column_spacing=6, column_homogeneous=True)
-            scroll = Gtk.ScrolledWindow()
-            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            scroll.set_propagate_natural_height(True)
-            scroll.set_max_content_height(300)
-            scroll.add(self.cards)
-            page.pack_start(scroll, True, True, 0)
+            if big:
+                page.pack_end(self.cards, False, False, 0)
+            else:
+                scroll = Gtk.ScrolledWindow()
+                scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                scroll.set_propagate_natural_height(True)
+                scroll.set_max_content_height(300)
+                scroll.add(self.cards)
+                page.pack_start(scroll, True, True, 0)
             row = Gtk.Box(spacing=6)
             self.name = Gtk.Entry()
             self.name.set_max_length(20)
@@ -467,8 +485,17 @@ def make_page(panel):
         def fill_themes(self):
             for old in self.cards.get_children():
                 old.destroy()
-            own = colors.own_themes()
-            for i, (name, theme) in enumerate([*colors.THEMES.items(), *own.items()]):
+            own, columns, top = colors.own_themes(), 4 if big else 2, 0
+            for title, themes in (('Yours', own), ('One colour', colors.SIMPLE), ('Known palettes', colors.PALETTES)):
+                if themes:
+                    label = margins(text_label(title, cls='ap-note'), 6 if top else 0, 0, 0, 2)
+                    self.cards.attach(label, 0, top, columns, 1)
+                    self.add_cards(themes, top + 1, columns, title == 'Yours')
+                    top += 1 + (len(themes) + columns - 1) // columns
+            self.cards.show_all()
+
+        def add_cards(self, themes, top, columns, own):
+            for i, (name, theme) in enumerate(themes.items()):
                 b = styled(Gtk.Button(), 'ap-theme')
                 b.set_relief(Gtk.ReliefStyle.NONE)
                 area = Gtk.DrawingArea()
@@ -476,7 +503,7 @@ def make_page(panel):
                 area.connect('draw', self.draw_card, name, theme)
                 b.add(area)
                 b.connect('clicked', lambda _b, t=theme: self.choose(**colors.with_theme(self.chosen, t)))
-                if name in own:
+                if own:
                     delete = icon_button('window-close-symbolic', tip='Delete this theme')
                     delete.image.set_pixel_size(12)
                     delete.set_halign(Gtk.Align.END)
@@ -485,8 +512,7 @@ def make_page(panel):
                     card, b = b, Gtk.Overlay()
                     b.add(card)
                     b.add_overlay(delete)
-                self.cards.attach(b, i % 2, i // 2, 1, 1)
-            self.cards.show_all()
+                self.cards.attach(b, i % columns, top + i // columns, 1, 1)
 
         def draw_card(self, area, cr, name, theme):
             s = colors.with_theme(self.chosen, theme)
@@ -550,10 +576,11 @@ def make_page(panel):
             if editor:
                 editor.show_key(moved, typed)
                 self.ramps.load_from_data(editor.ramps().encode())
-            self.provider.load_from_data(look.css(PANEL_CSS + motion.CSS + CSS.encode()))
+            self.provider.load_from_data(look.css(PANEL_CSS + (panel.STYLE if big else motion.CSS) + CSS.encode()))
             colors.repaint(panel)
-            panel.insets = motion.corner_insets(look.radius(motion.RADIUS))
-            panel.slide_cut()
+            if not big:
+                panel.insets = motion.corner_insets(look.radius(motion.RADIUS))
+                panel.slide_cut()
             self.picture.queue_draw()
             self.stack.queue_draw()
 
@@ -594,6 +621,7 @@ def make_page(panel):
 
         def wallpaper(self, where):
             spawn([os.path.join(HERE, 'appearance'), 'wallpaper', where])
-            panel.leave()
+            if not big:
+                panel.leave()
 
     return Page()

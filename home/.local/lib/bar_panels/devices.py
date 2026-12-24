@@ -1,8 +1,10 @@
 """Screen and keyboard light, night light and the camera."""
+import math
 import os
 import re
 import subprocess
 
+from . import desktop
 from .common import STATE, run_async
 
 BACKLIGHT = '/sys/class/backlight'
@@ -13,7 +15,6 @@ VIDEO = '/sys/class/video4linux'
 CAMERA_SWITCH = '/usr/local/libexec/camera-switch'  # camera-switch off|on
 CAMERA_OFF = '/run/camera-off'                      # camera-switch keeps it while the cameras are off
 CAMERA_STATE = os.path.join(STATE, 'camera')        # 'off' or 'on': the last choice; quick-tray restores 'off'
-NIGHT_LIGHT = (1, 0.81, 0.65)           # red, green and blue of white with night light (about 4000 K)
 
 
 def backlight():
@@ -42,6 +43,12 @@ def kbd_light():
     return (name, level, top) if top > 0 else None
 
 
+def white(kelvin):
+    """Red, green and blue of white light of this warmth, 1 at most (fitted by Tanner Helland)."""
+    t = kelvin / 100
+    return 1, round(0.39008 * math.log(t) - 0.63184, 3), round(0.54321 * math.log(t - 10) - 1.19625, 3)
+
+
 def night_light(on=None):
     """True if night light is on, False if it is off, None if the driver has no colour matrix.
     With on it is switched first, on every output, so a screen plugged in later gets it too."""
@@ -57,7 +64,7 @@ def night_light(on=None):
     if on is None:
         # not m[8] < 1: xrandr 1.5.3 prints 0.65 as -2147483647.65 (it extends the sign)
         return any(abs(m[8] - 1) > 0.01 for m in found.values())
-    red, green, blue = NIGHT_LIGHT if on else (1, 1, 1)
+    red, green, blue = white(desktop.load()['warmth']) if on else (1, 1, 1)
     args = ['xrandr', '--current']
     for name in found:
         args += ['--output', name, '--set', 'CTM', '%s,0,0,0,%s,0,0,0,%s' % (red, green, blue)]

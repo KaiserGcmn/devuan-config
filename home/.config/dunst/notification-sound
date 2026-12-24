@@ -28,4 +28,7 @@ exec 9>"${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/dunst-notification-s
 flock -n 9 || exit 0
 # dwm-sound stays alive for the length of the sound, so the lock above still
 # covers the whole playback.
-exec dwm-sound --client Notifications -- "$sound" </dev/null >/dev/null 2>&1
+# Alerts are heard even when the sound of notifications is off in the settings.
+client=Notifications
+[ "${DUNST_URGENCY:-}" != CRITICAL ] || client=Alerts
+exec dwm-sound --client "$client" -- "$sound" </dev/null >/dev/null 2>&1

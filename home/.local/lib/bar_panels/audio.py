@@ -8,6 +8,9 @@ from gi.repository import Gio, GLib
 from .common import out
 
 
+EFFECTS = ('Volume', 'Notifications', 'Alerts', 'USB Sounds')      # clients of dwm-sound: over in a moment
+
+
 def volume_icon(volume, muted):
     if muted or volume == 0:
         return 'audio-volume-muted-symbolic'
@@ -17,8 +20,8 @@ def volume_icon(volume, muted):
 class Audio:
     """PulseAudio through pactl. on_change runs after server events, debounced."""
 
-    def __init__(self, on_change):
-        self.on_change = on_change
+    def __init__(self, on_change, on_streams=None):
+        self.on_change, self.on_streams = on_change, on_streams
         self.queued = False
         self.proc = None
         self.read()
@@ -52,6 +55,8 @@ class Audio:
         if line is None:     # pactl ended (PulseAudio restarted): listen again shortly
             GLib.timeout_add_seconds(2, lambda: (self.subscribe(), False)[1])
             return
+        if self.on_streams and ' on sink-input ' in line:
+            self.on_streams()
         if (' on sink ' in line or ' on source ' in line or ' on server' in line) and not self.queued:
             self.queued = True
             GLib.timeout_add(80, self.changed)
@@ -66,6 +71,24 @@ class Audio:
     def stop(self):
         if self.proc is not None:
             self.proc.force_exit()
+
+    @staticmethod
+    def streams():
+        """What plays now, program by program: index, name, icon, volume, muted."""
+        try:
+            data = json.loads(out(['pactl', '-f', 'json', 'list', 'sink-inputs']) or '[]')
+        except ValueError:
+            data = []
+        found = []
+        for s in data:
+            about = s.get('properties') or {}
+            name = about.get('application.name') or about.get('application.process.binary') or about.get('media.name') or 'Program'
+            if name in EFFECTS:
+                continue
+            loud = [int(v['value_percent'].rstrip('%')) for v in (s.get('volume') or {}).values()]
+            found.append({'index': s['index'], 'name': name, 'icon': about.get('application.icon_name'),
+                          'volume': max(loud, default=0), 'muted': bool(s.get('mute'))})
+        return found
 
     @staticmethod
     def sinks():

@@ -34,7 +34,7 @@ class PowerPages:
             tip = tip or 'Auto, %s now' % name.lower()
         self.t_power.set_title('Power · auto' if mode == 'auto' else 'Power mode')
         self.t_power.set(mode != 'auto', name, power_icon(mode), tip=tip)
-        if self.stack.get_visible_child_name() == 'power' and self.power_signature() != self.power_sig:
+        if self.shows('power') and self.power_signature() != self.power_sig:
             self.rebuild_power()
 
     def power_signature(self):
@@ -155,11 +155,11 @@ class PowerPages:
     def session_do(self, key):
         if key == 'lock':
             spawn(['xset', 's', 'activate'])     # xss-lock runs dwm-lock, like Alt+Ctrl+L
-            self.destroy()
+            self.step_aside()
         elif key == 'logout':
             # dwm-session ends the session when dwm ends with TERM, as after Alt+Shift+Q.
             spawn(['pkill', '-TERM', '-x', '-u', str(os.getuid()), 'dwm'])
-            self.destroy()
+            self.step_aside()
         else:
             def done(error):
                 self.session_error = error

@@ -399,8 +399,8 @@ def release_name():
             print('%s: %s' % (GLib.get_prgname(), e.message), file=sys.stderr)
 
 
-def run_window(name, make, css=CSS):
-    """Open the window that make() returns, unless one with this bus name is open."""
+def prepare(css=CSS):
+    """The icons and the look, before the first window of a program."""
     # The desktop's icon theme lacks some of the symbols below and GTK fills the gaps from
     # Adwaita, so thin and thick lines stood side by side. Adwaita has all of them.
     Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')
@@ -409,6 +409,11 @@ def run_window(name, make, css=CSS):
     provider.load_from_data(colors.LOOK.css(css))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def run_window(name, make, css=CSS):
+    """Open the window that make() returns, unless one with this bus name is open."""
+    prepare(css)
     # Single instance: two toggles at the same moment must not open two panels.
     try:
         got = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(

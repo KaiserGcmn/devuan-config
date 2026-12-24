@@ -3,9 +3,10 @@
 
   quick-settings   opens or closes the panel (tray click, Super key, Super+A)
   quick-settings power
-                   opens it on one page: power, sound, input, wifi, bluetooth, session or
-                   appearance. A click on the battery in the bar opens the power page too, but
+                   opens it on one page: power, sound, input, wifi, bluetooth, touchpad,
+                   session or appearance. A click on the battery in the bar opens the power page too, but
                    above the battery, in a window of its own (bar-panel)
+  settings         the same pages and some more in a large window; the gear or Super+I (~/.local/bin/settings)
   quick-tray       the first two icons of the dwm systray, in one window: quick settings
                    (power symbol) and the notification list (bell, see notif-center).
                    dwm-services keeps it running (/etc/dwm/services.conf). It also rings when the
@@ -13,7 +14,7 @@
 
 Both panels stay open while the pointer moves elsewhere; a click outside, Esc or the
 tray button closes them, as in Windows 11. That behaviour, the look and
-the pages are in the package bar_panels (~/.local/lib), which bar-panel uses too.
+the pages are in the package bar_panels (~/.local/lib), which bar-panel and settings use too.
 
 The panel sits on the bar next to the tray, like notif-center's panel. Each
 setting uses this backend:
@@ -34,6 +35,8 @@ setting uses this backend:
   - Do not disturb: dwm-dnd.
   - Power mode: TLP, through power-mode (auto, performance, turbo, power saver; Super+P
     cycles it too).
+  - Touchpad: properties of the device in the X server, kept in ~/.config/touchpad.json.
+    superkeys sets them again at login and does the swipes.
   - Appearance: the appearance command; the page is appearance.py, the colours of all panels
     go through colors.py.
 nm-applet keeps running without a tray icon, because it still handles Wi-Fi
@@ -60,8 +63,8 @@ def main():
         sys.exit('quick-settings: cannot open display')
     page = sys.argv[1] if len(sys.argv) > 1 else None
     if page:
-        if page not in ('power', 'sound', 'input', 'wifi', 'bluetooth', 'session', 'appearance'):
-            sys.exit('usage: quick-settings [power|sound|input|wifi|bluetooth|session|appearance]')
+        if page not in ('power', 'sound', 'input', 'wifi', 'bluetooth', 'touchpad', 'session', 'appearance'):
+            sys.exit('usage: quick-settings [power|sound|input|wifi|bluetooth|touchpad|session|appearance]')
         if click_turn(PANEL_NAME, page):
             run_window(PANEL_NAME, lambda: Panel(page))
         return

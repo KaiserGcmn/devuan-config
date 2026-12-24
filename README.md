@@ -14,7 +14,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
-| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance | own | `home/.local/bin/quick-settings` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance; all of it in a large window too | own | `home/.local/bin/quick-settings`, `settings` |
 | What these panels share: pages, tray buttons, sliding and round corners without a compositor | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |
 | Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
@@ -106,8 +106,8 @@ The bar and the panels find the battery themselves. A computer without one has n
 
 By hand, if you want them:
 
-- `src/camera-test` and `src/lock-core/test*.py`: tests of the camera program and of the lock and login screens, in hidden
-  displays.
+- `src/camera-test`, `src/settings-test` and `src/lock-core/test*.py`: tests of the camera program, the settings window and
+  the lock and login screens, in hidden displays.
 - `src/polkit-agent`: the password window of mate-polkit without its message about a missing session manager. The
   packaged one is used without it.
 - `src/dunst-countdown` and `src/urxvt`: patched dunst and urxvt. Their `build.sh` says what it needs. Afterwards copy
@@ -140,6 +140,9 @@ From elsewhere, unchanged:
 | Alt+Ctrl+L | lock |
 | Alt+Shift+Q | log out |
 | Super alone or with A, Super+N, Super+P | quick settings, notifications, power mode |
+| Super+I | all settings in a large window |
+| three fingers on the touchpad: right, left, up, down (can be changed in quick settings) | next workspace, previous one, quick settings, notifications |
+| four fingers on the touchpad: right, left, up, down | take the window along to the next workspace, the previous one, one window only, all windows again |
 | Print | screenshot |
 
 All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.

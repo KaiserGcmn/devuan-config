@@ -1,0 +1,33 @@
+#!/usr/bin/python3
+"""All settings of the desktop in one large window (2026-12-24).
+
+  settings [PAGE]   PAGE is main, wifi, bluetooth, sound, display, notifications, power, privacy, keyboard,
+                    touchpad, appearance, programs, storage, about or session
+
+The gear in quick settings opens it too, and Super+I. The window stays open until Esc or its cross; a
+second start brings the same window to the workspace that is seen, on PAGE if one is given. It is made in
+bar_panels/settings.py (~/.local/lib) and shares its pages with quick-settings, where each setting's
+backend is listed.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
+
+
+def main():
+    from gi.repository import GLib
+    GLib.set_prgname('settings')        # the window class
+    from bar_panels.settings import OTHER_NAMES, PAGES, run
+    from bar_panels.ui import Gtk
+    page = sys.argv[1] if len(sys.argv) > 1 else ''
+    if len(sys.argv) > 2 or page and page not in [name for name, *_ in PAGES] + list(OTHER_NAMES):
+        print(__doc__.strip())
+        return 0 if page in ('-h', '--help') else 2
+    if not Gtk.init_check(sys.argv)[0]:
+        sys.exit('settings: cannot open display')
+    return run(page)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

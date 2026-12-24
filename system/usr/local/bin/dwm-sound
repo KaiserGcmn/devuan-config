@@ -16,6 +16,8 @@
 # stops the sound). While the WAV does not exist yet (first use, or the file
 # changed) mpv plays the file as before and the WAV is made in the background.
 #
+# A file with the name of the client in ~/.config/effect-sounds-off silences it (Settings window).
+#
 # Usage: dwm-sound [--client NAME] [--gain DB] [--] FILE
 #        dwm-sound --preload [--gain DB] [--] FILE...
 set -eu
@@ -88,6 +90,8 @@ if [ "$preload" = 1 ]; then
     done
     exit "$status"
 fi
+
+[ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/effect-sounds-off/$client" ] || exit 0
 
 file=$1
 [ -f "$file" ] && [ -r "$file" ] || exit 0
