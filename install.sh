@@ -295,7 +295,7 @@ explain() { # explain OPTION: what it is, for the question
 			echo 'Without it you install them yourself. It never restarts the computer.'
 			;;
 		hide-menu)
-			echo 'The computer starts the first entry after 2 seconds. F4, Shift or Esc shows the menu.'
+			echo 'The computer starts the first entry after 1 second. F4, Shift or Esc shows the menu.'
 			echo 'Say no if you choose between two systems there, for example Windows.'
 			;;
 		steady-wifi)
