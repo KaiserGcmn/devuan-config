@@ -111,7 +111,10 @@
 /etc/elogind/logind.conf.d
 /etc/elogind/sleep.conf.d
 /etc/greetd/config.toml
+/etc/grub.d/00_fast
+/etc/grub.d/50_asked
 /etc/init.d/end-user-sessions
+/etc/init.d/eudev
 /etc/init.d/expertbook-ucsi-recover
 /etc/init.d/greetd
 /etc/init.d/host-firewall
@@ -126,7 +129,9 @@
 /etc/insserv/overrides/unattended-upgrades
 /etc/logrotate.d/dwm-session
 /etc/modprobe.d/snd-pcsp.conf
+/etc/modprobe.d/sof-power.conf
 /etc/modprobe.d/xe-unused.conf
+/etc/modules-load.d/cups-filters.conf
 /etc/modules-load.d/expertbook-mute-led.conf
 /etc/nftables.conf
 /etc/NetworkManager/conf.d/usb-wifi-preferred.conf
@@ -141,6 +146,7 @@
 /etc/udev/rules.d/90-alsa-restore.rules
 /etc/udev/rules.d/90-usb-no-autosuspend.rules
 /etc/udev/rules.d/91-audio-leds.rules
+/etc/udev/rules.d/99-display-ready.rules
 /etc/X11/xorg.conf.d
 
 # sources of the compiled programs

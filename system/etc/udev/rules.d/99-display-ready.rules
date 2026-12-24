@@ -1,0 +1,2 @@
+# Tells /etc/init.d/eudev at the start that the display driver is ready, see wait_for_devices there.
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="intel_backlight", TEST=="/run/udev/display-ready", RUN+="/bin/sh -c 'echo display 1<>/run/udev/display-ready'"

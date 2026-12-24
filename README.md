@@ -15,7 +15,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
 | Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance; all of it in a large window too | own | `home/.local/bin/quick-settings`, `settings` |
-| What these panels share: pages, tray buttons, sliding and round corners without a compositor | own | `home/.local/lib/bar_panels` |
+| What these panels share: pages, tray buttons, round corners without a compositor, one process kept ready so that they open at once | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |
 | Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
@@ -31,6 +31,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
 | Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
+| Quicker start of this laptop: GRUB loads the kernel before its menu, the start scripts wait for the display instead of every USB device | own | `system/etc/grub.d`, `system/etc/init.d/eudev` |
 | Drivers: mute LED, USB-C ports missing at boot (ASUS B3405CCA, Linux 7.3), NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/expertbook-ucsi`, `src/vmd-mtl016` |
 
 ## Folders
@@ -171,6 +172,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 - dwm and dmenu: MIT. slstatus: ISC.
 - xsecurelock and `src/lock-plain`, which is based on it: Apache 2.0, changed by me.
 - xwinwrap: see `licenses/xwinwrap.txt`. snixembed: ISC.
+- `system/etc/init.d/eudev`: the start script of the eudev package, LGPL 2.1 or later, changed by me.
 - mate-polkit and its patch: LGPL 2. dunst patch: BSD 3-clause. urxvt patches: GPL 3.
 - GTK theme: GPL 3, based on [Graphite](https://github.com/vinceliuice/Graphite-gtk-theme).
 - Icons: LGPL 3, recoloured from KDE's Breeze.

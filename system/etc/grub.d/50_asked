@@ -1,0 +1,8 @@
+#!/bin/sh
+# Second half of 00_fast: a key was pressed there or the quick start failed, so show the menu and wait.
+cat <<END
+if [ "\${menu_asked}" = 1 ]; then
+  set timeout_style=menu
+  set timeout=-1
+fi
+END

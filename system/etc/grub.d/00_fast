@@ -1,0 +1,37 @@
+#!/bin/sh
+# Start the default system before GRUB loads its fonts, theme and graphics (2026-12-24).
+# The menu is hidden, so all of that was loaded for nothing at every start. The kernel is
+# loaded first, then GRUB waits GRUB_TIMEOUT seconds for F4, Esc or Shift. With one of them,
+# or if the kernel cannot be loaded, the rest of grub.cfg runs as before and shows the menu
+# (50_asked). A start chosen with grub-reboot also takes the normal way.
+set -e
+[ "${GRUB_TIMEOUT_STYLE}" = hidden ] && [ "${GRUB_DEFAULT:-0}" = 0 ] || exit 0
+[ "${GRUB_TIMEOUT:-0}" -gt 0 ] 2>/dev/null || exit 0
+
+# The first entry that 10_linux writes. Its messages ("Found linux image") come again when
+# grub-mkconfig runs it for the menu itself, so they are not lost here.
+entry=$("$(dirname "$0")/10_linux" 2>/dev/null | sed -n '/^menuentry /,/^}/p')
+linux=$(printf '%s\n' "$entry" | sed -n 's/^[[:space:]]*linux[[:space:]]\{1,\}//p' | head -n 1)
+initrd=$(printf '%s\n' "$entry" | sed -n 's/^[[:space:]]*initrd[[:space:]]\{1,\}//p' | head -n 1)
+find=$(printf '%s\n' "$entry" | sed -n 's/^[[:space:]]*\(insmod part_\|insmod ext\|search \)/\1/p')
+if [ -z "$linux" ] || [ -z "$initrd" ] || [ -z "$find" ]; then
+    echo "00_fast: no Linux entry found, only the normal menu is written" >&2
+    exit 0
+fi
+
+cat <<END
+if [ -s \$prefix/grubenv ]; then
+  load_env
+fi
+if [ -z "\${next_entry}" -a -z "\${prev_saved_entry}" ]; then
+$(printf '%s\n' "$find" | sed 's/^/  /')
+  if linux $linux; then
+    if initrd $initrd; then
+      if sleep --interruptible ${GRUB_TIMEOUT}; then
+        boot
+      fi
+    fi
+  fi
+  set menu_asked=1
+fi
+END

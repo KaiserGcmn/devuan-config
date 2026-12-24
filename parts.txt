@@ -159,10 +159,15 @@ system/etc/default/bluetooth
 system/etc/default/cryptdisks
 system/etc/default/grub.d
 system/etc/elogind
+# The start script of the eudev package, changed: read its comment before using it elsewhere.
+system/etc/init.d/eudev
+system/etc/udev/rules.d/99-display-ready.rules
+system/etc/grub.d
 system/etc/init.d/expertbook-ucsi-recover
 system/etc/init.d/nvme-shutdown-audit
 system/etc/init.d/shutdown-console-log
 system/etc/initramfs-tools
+system/etc/modprobe.d/sof-power.conf
 system/etc/modprobe.d/xe-unused.conf
 system/etc/modules-load.d
 system/etc/tlp.d
