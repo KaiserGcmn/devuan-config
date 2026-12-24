@@ -156,6 +156,7 @@
 ~/.local/src/desktop-patches/urxvt -> src/urxvt
 ~/.local/src/desktop-patches/xorg-exit-hang -> src/xorg-exit-hang
 ~/.local/src/desktop-patches/cursor-red-and-black -> src/cursor-red-and-black
+~/.local/src/desktop-patches/cursor-maplestory -> src/cursor-maplestory
 ~/.local/src/desktop-patches/upstream/xsecurelock_1.9.0.orig.tar.gz -> src/upstream/xsecurelock_1.9.0.orig.tar.gz
 /usr/src/expertbook-mute-led-* -> src/expertbook-mute-led
 /usr/src/expertbook-ucsi-* -> src/expertbook-ucsi
@@ -193,6 +194,7 @@
 !~/.local/src/desktop-patches/lock-plain/auth_x11_plain
 !~/.local/src/desktop-patches/polkit-agent/polkit-mate-authentication-agent-1
 !~/.local/src/desktop-patches/polkit-agent/previous
+!~/.local/src/desktop-patches/cursor-maplestory/art
 !~/.local/src/desktop-patches/xorg-exit-hang/devuan-bug-report.txt
 !~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix
 !~/.local/src/desktop-patches/xorg-exit-hang/end-user-sessions

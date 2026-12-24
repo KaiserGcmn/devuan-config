@@ -34,8 +34,8 @@ have no X name and are not installed.
 
 ## Live switch
 
-`DISPLAY=:0 python3 -I live-apply.py` swaps every named cursor that running programs
-(dwm included) already use for the red-and-black one (XFixesChangeCursorByName), so no
+`DISPLAY=:0 python3 -I live-apply.py [THEME]` swaps every named cursor that running programs
+(dwm included) already use for the one of the theme, red-and-black if none is given (XFixesChangeCursorByName), so no
 restart is needed. Programs started later from a session whose environment still names
 another theme (`XCURSOR_THEME`) pick it up only after the next login.
 

@@ -113,8 +113,20 @@ def edit(place, change):
 
 
 def original_look():
-    """Undo what the appearance command wrote into these two files: my colours are not the default."""
+    """Undo my own colours and pointer: they are not the default.
+
+    The colours are written by the appearance command. The pointer theme that I use is
+    drawn from a game: install.sh offers it and fetches the drawings.
+    """
     for place, pattern, original in (
+            ('home/.Xresources', r'(?<=^Xcursor\.theme: ).*', 'red-and-black'),
+            ('home/.Xresources', r'(?<=^URxvt\.pointerColor:       ).*', '#ff0000'),
+            ('home/.xprofile', r'(?<=^export XCURSOR_THEME=).*', 'red-and-black'),
+            ('home/.gtkrc-2.0', r'(?<=^gtk-cursor-theme-name=).*', '"red-and-black"'),
+            ('home/.config/gtk-3.0/settings.ini', r'(?<=^gtk-cursor-theme-name=).*', 'red-and-black'),
+            ('home/.config/gtk-4.0/settings.ini', r'(?<=^gtk-cursor-theme-name=).*', 'red-and-black'),
+            ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=^Gtk/CursorThemeName ).*', '"red-and-black"'),
+            ('home/.icons/default/index.theme', r'(?<=^Inherits=).*', 'red-and-black'),
             ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=")AMOLED-Black-\w+(?=")', 'AMOLED-Black'),
             ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=^Gtk/EnableAnimations )\d', '1'),
             ('home/.config/flameshot/flameshot.ini', r'(?<=^uiColor=).*', '#3760a3'),

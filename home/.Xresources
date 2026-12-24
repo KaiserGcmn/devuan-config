@@ -49,8 +49,8 @@ URxvt.foreground:         #d1d7dd
 URxvt.cursorColor:        #6baaee
 URxvt.cursorColor2:       #0e1015
 ! urxvt recolours its mouse pointer to these two colours (default: foreground and
-! background), which turned the red-and-black cursor theme black and white. They are the
-! two colours of the text cursor in the theme, so it shows unchanged.
+! background). They are the two colours of the text cursor in the theme, so it shows
+! unchanged.
 URxvt.pointerColor:       #ff0000
 URxvt.pointerColor2:      #000000
 URxvt.highlightColor:     #1d355a

@@ -24,7 +24,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
-| GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot` |
+| GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black or the glove of MapleStory, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot`, `src/cursor-maplestory` |
 | Font | [Maple Mono](https://github.com/subframe7536/maple-font) | `system/usr/local/share/fonts` |
 | Local history of these files | own | `home/.local/bin/file-history` |
 | Checks that the fixes of this laptop are still in place (badge in the bar, notices about updates that need a rebuild) | [system-check](https://github.com/KaiserGcmn/system-check), own | `system/usr/local/bin/system-check`, `system/etc/system-check` |
@@ -70,6 +70,7 @@ everything as it is.
 | Setting | What it does |
 |---|---|
 | `keyboard` | the keyboard layout of the login screen, the desktop and the text consoles; without questions: `keyboard=tr:f` |
+| `maple-pointer` | the glove of MapleStory as mouse pointer on the desktop; its drawings belong to the game and are fetched from where fans have put them; needs `desktop` |
 | `security-updates` | installs the security updates of Devuan every day |
 | `hide-menu` | starts without showing the GRUB menu; F4, Shift or Esc shows it |
 | `steady-wifi` | no power saving for Wi-Fi |
@@ -172,5 +173,6 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 - Icons: LGPL 3, recoloured from KDE's Breeze.
 - Mute LED, USB-C and VMD drivers, kernel config: GPL 2.
 - Maple Mono: SIL OFL 1.1.
-- Cursor: "Red and Black Cursor Set" by yeetboi, public domain.
+- Cursor: "Red and Black Cursor Set" by yeetboi, public domain. The drawings of the MapleStory glove belong to Nexon and
+  are not in this repository; `src/cursor-maplestory/README.md` says where they come from.
 - Fonts inside the GRUB theme: Maple Mono and GNU Unifont, SIL OFL 1.1.

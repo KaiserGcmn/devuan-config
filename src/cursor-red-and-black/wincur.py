@@ -111,7 +111,11 @@ def parse_ani(data):
 
 
 def load(path):
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        return parse(f.read())
+
+
+def parse(data):
     if data[:4] == b'RIFF':
         return parse_ani(data)
     img, xh, yh = max(parse_ico(data), key=lambda e: e[0].width)

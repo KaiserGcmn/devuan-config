@@ -25,6 +25,7 @@
 #
 # Optional settings, asked only where they make sense:
 #   keyboard          choose the keyboard layout
+#   maple-pointer     the glove of MapleStory as mouse pointer
 #   security-updates  install security updates of Devuan by themselves
 #   hide-menu         start without showing the GRUB menu
 #   steady-wifi       no power saving for Wi-Fi
@@ -51,12 +52,13 @@ export LC_ALL=C.UTF-8
 
 REPO=$(dirname "$(readlink -f "$0")")
 PARTS=(desktop camera wallpaper login shell apps power system firewall grub)
-OPTIONS=(keyboard security-updates hide-menu steady-wifi battery-limit camera-off history no-avahi no-nfs)
+OPTIONS=(keyboard maple-pointer security-updates hide-menu steady-wifi battery-limit camera-off history no-avahi no-nfs)
 ON_BY_DEFAULT=' desktop '
 MINE=$HOME/.local/state/devuan-config
 SYSTEM=/var/lib/devuan-config
 CAMERA=.local/state/quick-settings/camera # the last choice in the quick settings
 HOURLY='3 * * * * $HOME/.local/bin/file-history save'
+MAPLE=.icons/maplestory # libXcursor does not look into ~/.local/share/icons
 LIMIT=etc/tlp.d/95-charge-limit.conf # charge-limit writes it
 GONE=$(printf '0%.0s' {1..64}) # in place of a checksum: an update removed this file
 
@@ -139,6 +141,10 @@ limited_batteries() { # the folders of this computer's batteries that can stop c
 
 usb_camera() { # is there one, and on? 0e is the class of cameras
 	grep -qsx 0e /sys/bus/usb/devices/*/bInterfaceClass
+}
+
+maple() { # is the glove the pointer, now or since an earlier run?
+	has maple-pointer || grep -qsx 'export XCURSOR_THEME=maplestory' "$HOME/.xprofile"
 }
 
 has() { case " ${chosen[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -243,6 +249,7 @@ useful() { # useful OPTION: does this computer need the question?
 	local -a services
 	case $1 in
 		keyboard) [ -r "$LAYOUTS" ] ;;
+		maple-pointer) has desktop ;;
 		security-updates) ! apt-config dump APT::Periodic::Unattended-Upgrade | grep '"[1-9]' > /dev/null ;;
 		hide-menu) [ -f /etc/default/grub ] && ! grep -rqs '^GRUB_TIMEOUT_STYLE=hidden' /etc/default/grub /etc/default/grub.d ;;
 		steady-wifi)
@@ -276,6 +283,10 @@ explain() { # explain OPTION: what it is, for the question
 		keyboard)
 			echo "Now: $(layout_now). For the login screen, the desktop and the text consoles, so your password is"
 			echo 'typed with it as well.'
+			;;
+		maple-pointer)
+			echo 'In place of the red and black arrow on the desktop. The drawings belong to the game, so they are'
+			echo 'not in this repository but fetched from github.com and rw-designer.com.'
 			;;
 		security-updates)
 			echo 'Only security updates, once a day, with the package unattended-upgrades.'
@@ -1099,6 +1110,15 @@ build() { # build STAGE WORK PART...
 					printf 'XKBLAYOUT="%s"\nXKBVARIANT="%s"\n' "$layout" "$variant"
 				} > "$stage/system$KEYBOARD"
 				;;
+			maple-pointer)
+				step 'Fetching the drawings of the pointer'
+				if ! python3 -I "$REPO/src/cursor-maplestory/build.py" "$stage/home/$MAPLE"; then
+					[ -d "$HOME/$MAPLE" ] || die 'the pointer could not be made; try again later or leave out maple-pointer'
+					echo 'That did not work, so the pointer stays as it is.'
+					rm -rf "${stage:?}/home/$MAPLE"
+					cp -R "$HOME/$MAPLE" "$stage/home/$MAPLE"
+				fi
+				;;
 			camera-off)
 				[ -z "$updating" ] || continue
 				mkdir -p "$stage/home/${CAMERA%/*}"
@@ -1147,6 +1167,11 @@ finish_stage() { # the user name, the logins, the dunst settings, and the rights
 	# Devuan's own dunst does not know the countdown of src/dunst-countdown.
 	if [ -f "$1/home/.config/dunst/dunstrc" ] && [ ! -x "$HOME/.local/bin/dunst" ]; then
 		sed -i '/^ *countdown_bar/d' "$1/home/.config/dunst/dunstrc"
+	fi
+	if maple && [ -f "$1/home/.xprofile" ]; then
+		sed -i 's/red-and-black/maplestory/; s/^\(URxvt\.pointerColor: *\)#ff0000/\1#ffffff/' \
+			"$1"/home/{.Xresources,.xprofile,.gtkrc-2.0,.icons/default/index.theme} \
+			"$1"/home/.config/{gtk-3.0/settings.ini,gtk-4.0/settings.ini,xsettingsd/xsettingsd.conf}
 	fi
 	find "$1" -type f -perm /111 -exec chmod 755 {} +
 	find "$1" -type f ! -perm /111 -exec chmod 644 {} +
@@ -1255,6 +1280,10 @@ fi
 
 if has camera-off && ! has desktop && [ ! -x "$HOME/.local/bin/quick-tray" ]; then
 	die 'the quick settings of the desktop part switch the camera: choose desktop as well'
+fi
+
+if has maple-pointer && ! has desktop; then
+	die 'the settings of the desktop part name the pointer: choose desktop as well'
 fi
 
 work=$(mktemp -d)

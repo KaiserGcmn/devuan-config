@@ -57,6 +57,9 @@ grub2-common
 [keyboard]
 keyboard-configuration console-setup
 
+[maple-pointer]
+python3 python3-pil x11-apps
+
 [security-updates]
 # anacron does the daily work later if the computer was off at that hour.
 unattended-upgrades cron|cronie|bcron anacron
