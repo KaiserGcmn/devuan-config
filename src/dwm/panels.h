@@ -515,6 +515,40 @@ findpanel(const Monitor *m, int x)
 		}
 }
 
+/* Lets the process that quick-tray keeps ready open the window of the panel that was
+ * clicked (bar_panels/ready.py), which saves the start of bar-panel. Runs in the process
+ * that spawn() has made, so dwm never waits. Returns if none is ready: then spawn()
+ * starts bar-panel, which opens the window by itself. */
+static void
+askpanel(void)
+{
+	struct sockaddr_un place = { .sun_family = AF_UNIX };
+	struct timeval limit = { .tv_usec = 500000 };
+	struct timespec now;
+	const char *runtime = getenv("XDG_RUNTIME_DIR"), *display = getenv("DISPLAY");
+	char words[256], answer[3];
+	int fd, n;
+
+	if (!runtime || !display || (size_t)snprintf(place.sun_path, sizeof(place.sun_path),
+	    "%s/bar-panels", runtime) >= sizeof(place.sun_path))
+		return;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	/* its folder (not known here), the display, the time of the click, the command and its words */
+	n = snprintf(words, sizeof(words), "%c%s%c%lld.%09ld%cbar-panel%c%s%c%s", 0, display, 0,
+	             (long long)now.tv_sec, now.tv_nsec, 0, 0, panelname, 0, panelmiddle);
+	if (n < 0 || (size_t)n >= sizeof(words))
+		return;
+	if ((fd = socket(AF_UNIX, SOCK_SEQPACKET, 0)) < 0)
+		return;
+	if (!setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit))
+	    && !setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit))
+	    && !connect(fd, (struct sockaddr *)&place, sizeof(place))
+	    && send(fd, words, n, MSG_NOSIGNAL) == n
+	    && recv(fd, answer, sizeof(answer), 0) == 3 && !memcmp(answer, "yes", 3))
+		_exit(EXIT_SUCCESS);
+	close(fd);
+}
+
 static void
 notepanel(size_t i, const char *text, int x, int w)
 {

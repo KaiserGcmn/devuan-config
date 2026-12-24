@@ -11,7 +11,7 @@ from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
 from . import ui  # noqa: E402
 from .common import esc  # noqa: E402
-from .plans import MORNING, Plan, Unreadable, plans_of, read_plans, typed_plan, write_plans  # noqa: E402
+from .plans import MORNING, PLANS, Plan, Unreadable, plans_of, read_plans, typed_plan, write_plans  # noqa: E402
 
 ROWS_HEIGHT = 154       # of the list, then it scrolls; half a row shows that there is more
 REPEAT = (('once', 'Once'), ('daily', 'Daily'), ('weekly', 'Weekly'), ('monthly', 'Monthly'), ('yearly', 'Yearly'))
@@ -66,10 +66,7 @@ class Plans(Gtk.Box):
         self.day = datetime.date.today()
         self.edited = self.opened = None        # the plan in the form and the day it was opened on
         self.repeat, self.remind = 'once', {}
-        try:
-            self.plans, self.damaged = read_plans(), None
-        except Unreadable as e:
-            self.plans, self.damaged = [], str(e)
+        self.load()
 
         head = ui.margins(Gtk.Box(spacing=8), 10, 18, 2, 18)
         head.set_size_request(-1, 26)       # the same without the button
@@ -88,6 +85,23 @@ class Plans(Gtk.Box):
         self.pack_start(self.stack, False, False, 0)
         self.stack.show_all()
         self.show_day(self.day)
+
+    def load(self):
+        self.stamp = self.age()
+        try:
+            self.plans, self.damaged = read_plans(), None
+        except Unreadable as e:
+            self.plans, self.damaged = [], str(e)
+
+    @staticmethod
+    def age():
+        try:
+            return os.stat(PLANS).st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    def changed_since(self):
+        return self.age() != self.stamp
 
     # -------- layout
     def make_list(self):

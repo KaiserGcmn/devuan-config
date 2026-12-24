@@ -46,7 +46,9 @@ ends, or straight ones when Appearance is set to square corners.
 - cairo uses MIT-SHM, whose events have numbers above LASTEvent: run() must check the number before it looks up a handler.
 - When dwm ends it must not destroy the tray window, or the programs with an icon end with X errors.
 - /etc/dwm/autostart.sh runs once at start.
-- A left click on a status panel runs `bar-panel NAME X` (`panelcmd` in config.h): the first word of the panel's
+- A left click on a status panel asks the process that quick-tray keeps ready (`askpanel()` in panels.h, socket
+  `$XDG_RUNTIME_DIR/bar-panels`, see `bar_panels/ready.py`), in the process made by spawn(), so dwm never waits. If
+  none answers it runs `bar-panel NAME X` (`panelcmd` in config.h): the first word of the panel's
   text in small letters and the middle of the panel on the screen. A new panel needs a line in VIEWS of bar-panel.
 - The first line of `$XDG_RUNTIME_DIR/system-check` (else `~/.cache/system-check`) is shown as a red badge, the
   first status panel, while the file exists and is not empty (system-check writes it). A click runs `bar-panel check X`.

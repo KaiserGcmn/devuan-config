@@ -1,12 +1,10 @@
-"""Sound and microphone: PulseAudio through pactl."""
+"""Sound and microphone: their state from PulseAudio itself (pulse.py), the lists and changes with pactl."""
 import json
-import re
-import sys
 
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
 from .common import out
-
+from .pulse import SERVER, SINK, SOURCE, STREAM, Pulse
 
 EFFECTS = ('Volume', 'Notifications', 'Alerts', 'USB Sounds')      # clients of dwm-sound: over in a moment
 
@@ -18,59 +16,96 @@ def volume_icon(volume, muted):
 
 
 class Audio:
-    """PulseAudio through pactl. on_change runs after server events, debounced."""
+    """The volume and the microphone. read() asks for them, on_change() runs when the answer is there; from
+    listen() on also after every change, and on_streams() when a program starts or stops to play."""
 
     def __init__(self, on_change, on_streams=None):
         self.on_change, self.on_streams = on_change, on_streams
-        self.queued = False
-        self.proc = None
-        self.read()
-        self.subscribe()
+        self.queued = self.stopped = self.wanted = self.listening = False
+        self.asked = False          # the answer to read() is still to come
+        self.has_sink = self.has_mic = self.muted = self.mic_muted = False
+        self.volume = self.mic_volume = 0
+        self.news, self.before, self.pulse = False, None, None
+        self.connect()
+
+    def connect(self):
+        self.pulse = Pulse('Quick settings', self.connected, self.lost, self.changed)
+        return False
+
+    def connected(self):
+        if self.listening:
+            self.pulse.listen(SINK, SOURCE, SERVER, *([STREAM] if self.on_streams else []))
+        if self.listening or self.wanted:
+            self.read()
+
+    def lost(self):
+        """PulseAudio has ended, or it does not run. A window that is open tries again shortly, one that only
+        waits when it is needed."""
+        self.has_sink = self.has_mic = self.asked = False
+        GLib.idle_add(self.drop)        # not from inside its own call
+        if self.listening:
+            GLib.timeout_add_seconds(2, lambda: self.stopped or self.pulse or self.connect())
+        if self.listening or self.wanted:
+            self.on_change()
+
+    def drop(self):
+        if self.pulse and not self.pulse.ready:
+            self.pulse.close()
+            self.pulse = None
+        return False
+
+    def listen(self):
+        """For when the window stands still: what changed since read() is asked for once more."""
+        if not self.listening and not self.stopped:
+            self.listening = True
+            if self.pulse is None:
+                self.connect()
+            elif self.pulse.ready:
+                self.connected()
+        return False
 
     def read(self):
-        m = re.search(r'(\d+)%', out(['pactl', 'get-sink-volume', '@DEFAULT_SINK@']))
-        self.has_sink = m is not None
-        self.volume = int(m.group(1)) if m else 0
-        self.muted = 'yes' in out(['pactl', 'get-sink-mute', '@DEFAULT_SINK@'])
-        mic = out(['pactl', 'get-source-mute', '@DEFAULT_SOURCE@'])
-        self.has_mic = bool(mic)
-        self.mic_muted = 'yes' in mic
-        m = re.search(r'(\d+)%', out(['pactl', 'get-source-volume', '@DEFAULT_SOURCE@'])) if mic else None
-        self.mic_volume = int(m.group(1)) if m else 0
+        self.asked = True
+        if self.pulse is None:
+            self.connect()
+        self.wanted = not self.pulse.ready
+        if self.pulse.ready:
+            self.pulse.ask(SINK, self.sink)
+            self.pulse.ask(SOURCE, self.source)
 
-    def subscribe(self):
-        try:
-            self.proc = Gio.Subprocess.new(['pactl', 'subscribe'], Gio.SubprocessFlags.STDOUT_PIPE)
-        except GLib.Error as e:
-            print('quick-settings: pactl subscribe: %s' % e.message, file=sys.stderr)
-            return
-        stream = Gio.DataInputStream.new(self.proc.get_stdout_pipe())
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_line)
+    def sink(self, volume, muted):
+        self.before = self.state()
+        self.has_sink, self.volume, self.muted = volume is not None, volume or 0, bool(muted)
 
-    def on_line(self, stream, res):
-        try:
-            line = stream.read_line_finish_utf8(res)[0]
-        except GLib.Error:
-            line = None
-        if line is None:     # pactl ended (PulseAudio restarted): listen again shortly
-            GLib.timeout_add_seconds(2, lambda: (self.subscribe(), False)[1])
-            return
-        if self.on_streams and ' on sink-input ' in line:
+    def source(self, volume, muted):
+        self.has_mic, self.mic_volume, self.mic_muted = volume is not None, volume or 0, bool(muted)
+        self.asked = False
+        if self.news or self.state() != self.before:
+            self.news = False
+            self.on_change()
+
+    def state(self):
+        return self.has_sink, self.volume, self.muted, self.has_mic, self.mic_volume, self.mic_muted
+
+    def changed(self, what):
+        if what == STREAM:
             self.on_streams()
-        if (' on sink ' in line or ' on source ' in line or ' on server' in line) and not self.queued:
+        elif not self.queued:           # moving the slider brings many
             self.queued = True
-            GLib.timeout_add(80, self.changed)
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_line)
+            GLib.timeout_add(80, self.settled)
 
-    def changed(self):
+    def settled(self):
         self.queued = False
-        self.read()
-        self.on_change()
+        if not self.stopped:
+            self.news = True            # also another device, with the same volume
+            self.read()
         return False
 
     def stop(self):
-        if self.proc is not None:
-            self.proc.force_exit()
+        self.stopped = True
+        if self.pulse:
+            self.pulse.close()
+            self.pulse = None
 
     @staticmethod
     def streams():

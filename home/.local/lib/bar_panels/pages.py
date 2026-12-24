@@ -11,6 +11,7 @@ import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
+from . import common  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .bluetooth import Bluetooth  # noqa: E402
 from .common import DND_LEVEL, DWM_DND, STATE, dnd_level, esc, run_async, save_choice, spawn  # noqa: E402
@@ -28,7 +29,8 @@ from .ui import Tile, icon_button, icon_or, margins, text_label  # noqa: E402
 
 
 class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows):
-    """A window with these pages calls begin(), makes its layout with the parts below and calls run().
+    """A window with these pages calls begin(), makes its layout with the parts below and calls run() when
+    it is opened; that fills it.
     It has self.stack, whose pages have the names that go() knows, and:
 
       fit()            the content has another height now
@@ -36,9 +38,10 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
       shows(name)      this page can be seen
     """
     BIG = False                     # the window has room and stays open
+    alone = False                   # only one page can be seen, and not the main one
 
     def begin(self):
-        self.updating = False
+        self.updating = self.running = False
         self.touched = {'volume': 0.0, 'light': 0.0, 'mic': 0.0}
         self.pending = {}
         self.wifi_open = self.bt_open = None    # the expanded row of each list
@@ -56,21 +59,52 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.net = Network(self.net_changed)
         self.bt = Bluetooth(self.bt_changed)
+        self.bt.start()
+        self.updated = -common.FRESH
         self.audio = Audio(self.audio_changed, self.streams_changed if self.BIG else None)
-        self.dnd = 0
+        self.dnd, self.dnd_asked, self.night = 0, False, None
         self.appearance = None                  # its page is made when it is opened
 
     def run(self):
+        self.running = True
         self.connect('destroy', self.on_destroy)
         self.session.signal_subscribe('org.freedesktop.Notifications', 'org.freedesktop.DBus.Properties',
                                       'PropertiesChanged', '/org/freedesktop/Notifications', None,
                                       Gio.DBusSignalFlags.NONE, self.on_dunst_props)
-        dnd_level(self.session, self.set_dnd)
-        self.update_tiles()
-        self.update_audio()
+        if not self.is_fresh():
+            self.update_all()
+        self.wait_for_answers()
+        GLib.timeout_add_seconds(2, lambda: self.running and self.tick())
+
+    def wait_for_answers(self):
+        """The sound server and dunst answer within some thousandths of a second. Without this the window would
+        appear with old states and change right away. Whoever takes longer is not waited for."""
+        late = []
+        timer = GLib.timeout_add(100, lambda: late.append(True))
+        while (self.audio.asked or self.dnd_asked) and not late:
+            GLib.MainContext.default().iteration(True)
+        if not late:
+            GLib.source_remove(timer)
+
+    def is_fresh(self):
+        if self.bt.queued:          # its news waits a moment in case there is more
+            self.bt.read()
+            self.updated = -common.FRESH
+        return time.monotonic() - self.updated < common.FRESH
+
+    def update_all(self):
+        """Fill everything that is seen first with what is true now."""
+        if not self.alone:
+            self.audio.read()
+            self.dnd_asked = True
+            dnd_level(self.session, self.set_dnd)
+            self.update_tiles()
+            self.update_audio()
         self.stack.show_all()
         self.tick()
-        GLib.timeout_add_seconds(2, self.tick)
+        if not self.alone:
+            self.update_night()     # last: xrandr has had time to answer
+        self.updated = time.monotonic()
 
     def shows(self, name):
         return self.stack.get_visible_child_name() == name
@@ -102,7 +136,6 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.light_icon.set_can_focus(False)
         self.night_btn = icon_button(icon_or('weather-clear-night-symbolic', 'night-light-symbolic'))
         self.night_btn.connect('clicked', lambda *_: self.update_night(not self.night))
-        self.update_night()
         self.light_scale, self.light_value, light = self.slider_row(
             self.light_icon, self.on_light, self.night_btn if arrows else None)    # else the page has a switch for it
         self.mute_btn = icon_button('audio-volume-high-symbolic', tip='Mute')
@@ -250,17 +283,23 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.updating = False
 
     def net_changed(self):
+        if not self.running:        # nobody has asked for the window yet
+            self.updated = -common.FRESH
+            return
         self.update_tiles()
         if self.shows('wifi'):
             self.rebuild_wifi()
 
     def bt_changed(self):
+        if not self.running:
+            self.updated = -common.FRESH
+            return
         self.update_tiles()
         if self.shows('bluetooth') and self.bt_signature() != self.bt_sig:
             self.rebuild_bt()
 
     def set_dnd(self, level):
-        self.dnd = level
+        self.dnd, self.dnd_asked = level, False
         self.update_tiles()
 
     def on_dunst_props(self, conn, sender, path, iface, signal_name, params):
@@ -374,5 +413,6 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         return self.bt_pairing()
 
     def on_destroy(self, *_):
+        self.running = False        # the sliders are gone, but news may still be on its way
         self.save_touchpad()
         self.audio.stop()

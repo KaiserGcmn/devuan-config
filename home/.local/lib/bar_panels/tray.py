@@ -11,10 +11,10 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import colors  # noqa: E402
+from . import colors, ready  # noqa: E402
 from .clock import TimerAlarm  # noqa: E402
 from .plans import PlanAlarm  # noqa: E402
-from .common import DND_LEVEL, DWM_DND, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
+from .common import DND_LEVEL, DWM_DND, FRESH, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
 from .devices import restore_camera  # noqa: E402
 from .pairing import PairingAgent  # noqa: E402
 from .ui import CSS, PANEL_NAME, bar_geometry  # noqa: E402
@@ -104,7 +104,7 @@ def run_tray():
     GAP = 2                                    # dwm's spacing between tray icons
     W = 2 * H + GAP
     SLOTS = ('quick', 'notif')
-    st = {'hover': None, 'tries': 0, 'plug': None, 'home': None, 'redocked': 0.0,
+    st = {'hover': None, 'soon': 0.0, 'tries': 0, 'plug': None, 'home': None, 'redocked': 0.0,
           'open': dict.fromkeys(SLOTS, False), 'closed': dict.fromkeys(SLOTS, 0.0),
           'last': dict.fromkeys(SLOTS, 0.0), 'unseen': 0, 'dnd': False, 'queued': False,
           'fade': 0, 'then': 0.0}
@@ -248,7 +248,8 @@ def run_tray():
             if st['open'][slot] or now - st['closed'][slot] < 0.4 or now - st['last'][slot] < 0.5:
                 return True
             st['last'][slot] = now
-            spawn([PANEL_CMD] if slot == 'quick' else [NOTIF_CMD])
+            if not ready.ask('quick-settings' if slot == 'quick' else 'notif-center'):
+                spawn([PANEL_CMD] if slot == 'quick' else [NOTIF_CMD])
         elif ev.button == 3 and slot == 'notif':
             spawn([DWM_DND, 'toggle'])
         return True
@@ -257,6 +258,10 @@ def run_tray():
         if st['hover'] != slot:
             st['hover'] = slot
             redraw()
+        now = time.monotonic()
+        if slot == 'quick' and not st['open'][slot] and now - st['soon'] > 0.9 * FRESH:
+            st['soon'] = now
+            ready.soon()
         return False
 
     def panel(slot, open_now):
@@ -399,6 +404,8 @@ def run_tray():
     redock()
     restore_camera()
     alarms = TimerAlarm(), PlanAlarm()
+    keeper = []
+    GLib.idle_add(lambda: keeper.append(ready.Keeper([PANEL_CMD])), priority=GLib.PRIORITY_LOW)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
     del watches, state_mon, agent, alarms

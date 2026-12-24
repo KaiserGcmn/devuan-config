@@ -14,9 +14,9 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import computer, desktop, popups, ui  # noqa: E402
-from .common import DND_LEVEL, HERE, STATE, esc, run_async, spawn  # noqa: E402
-from .devices import camera_state, kbd_light  # noqa: E402
+from . import computer, desktop, popups, ready, ui  # noqa: E402
+from .common import DND_LEVEL, HERE, STATE, early, esc, run_async, spawn  # noqa: E402
+from .devices import XRANDR, camera_state, kbd_light  # noqa: E402
 from .page_display import DisplayPage  # noqa: E402
 from .page_keyboard import KeyboardPage  # noqa: E402
 from .page_programs import ProgramsPage  # noqa: E402
@@ -95,11 +95,11 @@ CSS = b"""
 .qs label.st-part { font-weight: bold; color: #dcdfe3; }
 .qs label.st-key { color: #8a959d; }
 .qs label.st-value { color: #dcdfe3; }
-.qs progressbar trough, .qs progressbar progress { min-height: 5px; border: none; border-radius: 2px; background-image: none;
+.st-window progressbar trough, .st-window progressbar progress { min-height: 5px; border: none; border-radius: 2px; background-image: none;
   box-shadow: none; }
-.qs progressbar trough { background-color: #262c32; }
-.qs progressbar progress { background-color: #6baaee; }
-.qs progressbar.full progress { background-color: #e5646e; }
+.st-window progressbar trough { background-color: #262c32; }
+.st-window progressbar progress { background-color: #6baaee; }
+.st-window progressbar.full progress { background-color: #e5646e; }
 """
 VERTICAL = Gtk.Orientation.VERTICAL
 
@@ -127,12 +127,12 @@ def programs_seen():
         return set()
 
 
-class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.ApplicationWindow):
+class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.Window):
     BIG = True
     STYLE = CSS                     # for the Appearance page, which gives the window other colours
 
-    def __init__(self, app, page='main'):
-        super().__init__(application=app, title='Settings')
+    def __init__(self, page='main'):
+        super().__init__(title='Settings')
         styled(self, 'qs', 'st-window')
         self.set_icon_name('applications-system-symbolic')
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
@@ -146,6 +146,7 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(120)
+        self.stack.set_homogeneous(False)       # else GTK measures all pages before the first picture
 
         wide = styled(Gtk.Box(), 'st-frame')
         wide.pack_start(self.side(), False, False, 0)
@@ -160,9 +161,11 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         wide.pack_start(over, True, True, 0)
         self.add(wide)
         self.make_pages()
+        wide.show_all()         # now: later it would bring back what a page has hidden
         self.connect('key-press-event', self.on_key)
         self.connect('size-allocate', self.on_size)
         self.run()
+        GLib.idle_add(self.audio.listen, priority=GLib.PRIORITY_LOW)     # after the first picture
         self.go(page)
 
     def monitor_area(self):
@@ -598,9 +601,10 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
             subprocess.run(['xrandr', *self.trial[0]], timeout=10)
 
 
-class App(Gtk.Application):
+class App(Gio.Application):
     """One window for all starts of the command. A later start shows its page there; without a page ('')
-    the window stays as it is."""
+    the window stays as it is. Gtk.Application would first look for the session managers of GNOME and Xfce,
+    the portal and gvfs, which takes 50 ms."""
 
     def __init__(self, page):
         super().__init__(application_id=APP)
@@ -619,9 +623,14 @@ class App(Gtk.Application):
             w.destroy()             # the last window: run() goes on
             return
         if w is None:
-            ui.prepare(ui.CSS + CSS)
-            w = self.window = Settings(self, page or 'main')
-            w.show_all()
+            early(XRANDR)           # answers while the window is made
+            ui.prepare(ui.CSS, CSS)
+            ready.taken()
+            w = self.window = Settings(page or 'main')
+            self.hold()             # until the window is closed
+            w.connect('destroy', lambda _w: self.release())
+            w.show()
+            GLib.idle_add(ready.settled, priority=GLib.PRIORITY_LOW)
         elif page:
             w.go(page)
 
@@ -640,3 +649,7 @@ def run(page):
     if app.again:                   # start again, then the window is on top, on the workspace that is seen
         os.execv(sys.executable, [sys.executable, sys.argv[0], app.again])
     return status
+
+
+def main(args):
+    run(args[0] if args else '')

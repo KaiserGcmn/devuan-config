@@ -14,7 +14,7 @@ breeze-icon-theme qt5ct fontconfig fonts-symbola fonts-noto-color-emoji
 pulseaudio pulseaudio-utils pulseaudio-module-bluetooth pavucontrol alsa-utils mpv ffmpeg
 bluez network-manager network-manager-applet nm-connection-editor brightnessctl rfkill
 # the panels
-python3 python3-gi python3-gi-cairo python3-cairo python3-dbus
+python3 python3-gi python3-gi-cairo python3-cairo python3-dbus libpulse-mainloop-glib0
 gir1.2-gtk-3.0 gir1.2-nm-1.0 gir1.2-pango-1.0 gir1.2-gdkpixbuf-2.0
 # building dwm, its bar and the lock screen
 gcc make patch dpkg-dev pkg-config libc6-dev libx11-dev libxft-dev libxinerama-dev libxrandr-dev libxss-dev

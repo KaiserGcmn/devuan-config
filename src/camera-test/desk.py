@@ -46,7 +46,7 @@ class Desk:
                         '-L', 'module-native-protocol-unix auth-anonymous=1 socket=%s/pulse.sock' % self.home], stderr=subprocess.DEVNULL)
         else:
             self.env.update(PULSE_SERVER='unix:/run/user/%d/pulse/native' % os.getuid(), PULSE_COOKIE=REAL + '/.config/pulse/cookie')
-        self.start(['/usr/local/bin/dwm'], stderr=subprocess.DEVNULL)
+        self.start([os.environ.get('DWM') or '/usr/local/bin/dwm'], stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.do('xdotool', 'mousemove', '960', '600')
         self.muted('no')

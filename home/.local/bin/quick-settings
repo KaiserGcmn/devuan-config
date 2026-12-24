@@ -15,6 +15,7 @@
 Both panels stay open while the pointer moves elsewhere; a click outside, Esc or the
 tray button closes them, as in Windows 11. That behaviour, the look and
 the pages are in the package bar_panels (~/.local/lib), which bar-panel and settings use too.
+quick-tray also keeps one process ready that opens any of these windows at once (ready.py).
 
 The panel sits on the bar next to the tray, like notif-center's panel. Each
 setting uses this backend:
@@ -43,39 +44,32 @@ nm-applet keeps running without a tray icon, because it still handles Wi-Fi
 password prompts (802.1X and the like).
 """
 import os
-import signal
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
-from gi.repository import GLib  # noqa: E402
+from bar_panels import ready  # noqa: E402
 
-GLib.set_prgname('quick-settings')          # the window class, also for quick-tray's dialogs
+PAGES = 'power', 'sound', 'input', 'wifi', 'bluetooth', 'touchpad', 'session', 'appearance'
 
 
 def main():
-    if os.path.basename(sys.argv[0]) == 'quick-tray' or '--tray' in sys.argv[1:]:
+    args = sys.argv[1:]
+    tray = os.path.basename(sys.argv[0]) == 'quick-tray' or '--tray' in args
+    if not tray and args != ['--ready']:
+        if len(args) > 1 or args and args[0] not in PAGES:
+            sys.exit('usage: quick-settings [%s]' % '|'.join(PAGES))
+        if ready.ask('quick-settings', args):
+            return
+    from gi.repository import GLib
+    GLib.set_prgname('quick-settings')          # the window class, also for quick-tray's dialogs
+    if tray:
         from bar_panels.tray import run_tray
         run_tray()
-        return
-    from bar_panels.panel import Panel
-    from bar_panels.ui import Gtk, PANEL_NAME, click_turn, panel_pid, run_window
-    if not Gtk.init_check(sys.argv)[0]:
-        sys.exit('quick-settings: cannot open display')
-    page = sys.argv[1] if len(sys.argv) > 1 else None
-    if page:
-        if page not in ('power', 'sound', 'input', 'wifi', 'bluetooth', 'touchpad', 'session', 'appearance'):
-            sys.exit('usage: quick-settings [power|sound|input|wifi|bluetooth|touchpad|session|appearance]')
-        if click_turn(PANEL_NAME, page):
-            run_window(PANEL_NAME, lambda: Panel(page))
-        return
-    pid = panel_pid()
-    if pid:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        return
-    run_window(PANEL_NAME, Panel)
+    elif args == ['--ready']:                   # quick-tray keeps this one waiting
+        ready.serve()
+    else:
+        from bar_panels.panel import main as open_panel
+        open_panel(args)
 
 
 if __name__ == '__main__':

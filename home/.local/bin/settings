@@ -16,6 +16,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..
 
 
 def main():
+    from bar_panels import ready
+    if len(sys.argv) < 3 and '-h' not in sys.argv and '--help' not in sys.argv and ready.ask('settings', sys.argv[1:]):
+        return 0
     from gi.repository import GLib
     GLib.set_prgname('settings')        # the window class
     from bar_panels.settings import OTHER_NAMES, PAGES, run

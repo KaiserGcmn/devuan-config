@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from . import desktop
-from .common import STATE, run_async
+from .common import STATE, run, run_async
 
 BACKLIGHT = '/sys/class/backlight'
 LEDS = '/sys/class/leds'
@@ -43,6 +43,9 @@ def kbd_light():
     return (name, level, top) if top > 0 else None
 
 
+XRANDR = ['xrandr', '--current', '--verbose']
+
+
 def white(kelvin):
     """Red, green and blue of white light of this warmth, 1 at most (fitted by Tanner Helland)."""
     t = kelvin / 100
@@ -52,8 +55,9 @@ def white(kelvin):
 def night_light(on=None):
     """True if night light is on, False if it is off, None if the driver has no colour matrix.
     With on it is switched first, on every output, so a screen plugged in later gets it too."""
-    text = subprocess.run(['xrandr', '--current', '--verbose'], stdout=subprocess.PIPE, text=True,
-                          timeout=5, check=True).stdout
+    done = run(XRANDR, timeout=5)
+    done.check_returncode()
+    text = done.stdout
     found = {}
     for name, block in re.findall(r'^(\S+) (?:dis)?connected(.*\n(?:\s.*\n)*)', text, re.M):
         matrix = re.search(r'\tCTM:((?:\s+-?[\d.]+){9})\s', block)

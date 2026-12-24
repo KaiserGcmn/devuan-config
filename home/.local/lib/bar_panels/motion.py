@@ -1,8 +1,9 @@
 """Motion of the panels on dwm's bar (2026-12-22): quick-settings, bar-panel and notif-center
 use SlideWindow.
 
-The panel slides out of the bar, follows the height of its content smoothly and slides back
-when it closes. No compositor is needed: the X window keeps one size, from the bar to the
+The panel is there in one picture, as soon as it is asked for, and gone at once when it closes
+(it slid out of the bar until 2026-12-24, which took 100 ms). While it is open it follows the height
+of its content smoothly. No compositor is needed: the X window keeps one size, from the bar to the
 other end of the screen, and the SHAPE extension shows only the part that holds the panel.
 Clicks beside the panel reach the windows below. So dwm never has to move or resize the
 window, which made it jump when a page had another height.
@@ -11,25 +12,31 @@ Without a compositor every picture goes straight to the screen, also while the s
 refreshed: then the upper and the lower part of a moving panel do not fit together for a moment.
 So each picture of a motion is prepared first and shown when the screen begins a new refresh.
 
+The first picture is drawn before the window is on the screen and given to the X server as the background
+of the window. So the server shows all of it in the moment dwm lets the window appear, and nobody waits
+for a frame of GTK.
+
 Nothing runs while the panel stands still. With gtk-enable-animations off there is no motion.
 """
 import ctypes
 import fcntl
+import functools
 import glob
 import math
 import os
 import struct
 import time
 
+import cairo
 import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('GdkX11', '3.0')
 from gi.repository import Gdk, GdkX11, GLib, Gtk    # GdkX11: for get_xid()
 
-from . import colors
+from . import colors, ready
 
-OPEN_MS, CLOSE_MS, FIT_MS = 200, 130, 160
+FIT_MS = 140        # to another height, while it is open
 RADIUS = 10         # of the two corners away from the bar; as border-radius in the CSS below
 BORDER = 1
 
@@ -39,15 +46,12 @@ CSS = b"""
 window.panel-window { background-color: #0f1216; border: none; }
 .panel-frame { background-color: #0f1216; border: 1px solid #3a4045; border-radius: 10px 10px 0 0; }
 .panel-frame.below { border-radius: 0 0 10px 10px; }
+.still, .still * { transition: none; }
 """
 
 
 def ease_out(t):
     return 1 - (1 - t) ** 2
-
-
-def ease_in(t):
-    return t * t
 
 
 def corner_insets(radius):
@@ -58,6 +62,13 @@ def corner_insets(radius):
         dy = radius - row - 0.5
         rows.append(max(0, math.ceil(radius - math.sqrt(radius * radius - dy * dy) - 0.65)))
     return rows
+
+
+@functools.cache
+def load_style(screen):
+    provider = Gtk.CssProvider()
+    provider.load_from_data(colors.LOOK.css(CSS))
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
 
 
 class Refresh:
@@ -93,6 +104,15 @@ class Refresh:
             self.source = None      # the screen went off: go on without
 
 
+def xdisplay(display):
+    """GTK's own connection to the X server, for ctypes."""
+    pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    pointer.restype, pointer.argtypes = ctypes.c_void_p, [ctypes.py_object, ctypes.c_char_p]
+    get = ctypes.CDLL('libgdk-3.so.0').gdk_x11_display_get_xdisplay
+    get.restype, get.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    return get(pointer(display.__gpointer__, None))
+
+
 class Cutter:
     """Sets which part of an X window shows. It uses GTK's own connection to the X server, so the
     order with GTK's drawing is kept, but not GDK's shape functions: they paint again."""
@@ -103,21 +123,26 @@ class Cutter:
 
     def __init__(self, window):
         C = ctypes
-        pointer = C.pythonapi.PyCapsule_GetPointer
-        pointer.restype, pointer.argtypes = C.c_void_p, [C.py_object, C.c_char_p]
-        gdk = C.CDLL('libgdk-3.so.0')
-        gdk.gdk_x11_display_get_xdisplay.restype = C.c_void_p
-        gdk.gdk_x11_display_get_xdisplay.argtypes = [C.c_void_p]
-        self.display = gdk.gdk_x11_display_get_xdisplay(pointer(window.get_display().__gpointer__, None))
+        self.display = xdisplay(window.get_display())
         self.xid = window.get_xid()
         self.combine = C.CDLL('libXext.so.6').XShapeCombineRectangles
         self.combine.restype = None
         self.combine.argtypes = [C.c_void_p, C.c_ulong, C.c_int, C.c_int, C.c_int, C.POINTER(self.Rectangle),
                                  C.c_int, C.c_int, C.c_int]
-        # No background: the X server must not paint a new part before its picture is there.
-        background = C.CDLL('libX11.so.6').XSetWindowBackgroundPixmap
-        background.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong]
+        self.no_background()
+
+    def no_background(self):
+        """The X server must not paint a new part before its picture is there."""
+        background = ctypes.CDLL('libX11.so.6').XSetWindowBackgroundPixmap
+        background.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
         background(self.display, self.xid, 0)
+
+    def set_class(self, name, title):
+        """The window class (WM_CLASS); GDK sets it only while it makes the window."""
+        hint = (ctypes.c_char_p * 2)(name.encode(), title.encode())
+        set_hint = ctypes.CDLL('libX11.so.6').XSetClassHint
+        set_hint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+        set_hint(self.display, self.xid, hint)
 
     def cut(self, rows, scale):
         rects = (self.Rectangle * max(1, len(rows)))(*[tuple(v * scale for v in row) for row in rows])
@@ -145,14 +170,18 @@ class Slider(Gtk.Bin):
     def do_get_preferred_height(self):
         return 0, 0
 
+    def natural(self, width, room):
+        """The height that the content wants in a window of this width, with its border."""
+        child = self.get_child()
+        child.get_preferred_width()         # GTK wants to be asked in this order
+        return min(child.get_preferred_height_for_width(width - 2 * BORDER)[1] + 2 * BORDER, room)
+
     def do_size_allocate(self, alloc):
         self.set_allocation(alloc)
         child = self.get_child()
         if child is None or not child.get_visible():
             return
-        width = alloc.width - 2 * BORDER
-        child.get_preferred_width()
-        natural = min(child.get_preferred_height_for_width(width)[1] + 2 * BORDER, alloc.height)
+        width, natural = alloc.width - 2 * BORDER, self.natural(alloc.width, alloc.height)
         self.win.content_height(natural)
         shown = round(self.win.slide_shown)
         height = natural if self.win.leaving else max(natural, shown)
@@ -195,23 +224,23 @@ class SlideWindow(Gtk.Window):
         self.set_skip_pager_hint(True)
         self.set_keep_above(True)
         self.set_resizable(False)
+        self.slide_room = 0, 0            # width and height of the window
         self.slide_shown = 0.0            # height of the part that shows
         self.slide_goal = 0               # height of the content
         self.below = False          # the bar is at the top and the panel below it
         self.leaving = self.opened_up = False
         self.follow = False         # the content moves by itself: keep to its height at every frame
-        self.slide_motion = None          # (from, to, start in µs, length in µs, easing, what to do then)
+        self.slide_motion = None          # (from, to, start in µs, length in µs)
         self.slide_ticker = 0
         self.slide_due = False      # the next picture has another height
         self.refresh, self.cutter = Refresh(), None
         self.insets = corner_insets(colors.LOOK.radius(RADIUS))
         self.get_style_context().add_class('panel-window')
+        # Until it is seen, what changes has its new colour at once and does not fade into it.
+        self.get_style_context().add_class('still')
         self.slider = Slider(self)
         super().add(self.slider)
-        provider = Gtk.CssProvider()
-        provider.load_from_data(colors.LOOK.css(CSS))
-        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), provider,
-                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        load_style(self.get_screen())
         self.connect('realize', self.slide_realized)
         self.connect('map-event', self.slide_mapped)
         self.connect('configure-event', self.slide_moved)
@@ -224,11 +253,19 @@ class SlideWindow(Gtk.Window):
         self.below = bar_y <= geo.y + geo.height // 2
         top = bar_y + bar_h if self.below else geo.y
         height = (geo.y + geo.height if self.below else bar_y) - top
-        if self.below:
-            self.slider.get_style_context().add_class('below')
+        context = self.slider.get_style_context()
+        (context.add_class if self.below else context.remove_class)('below')
+        self.slide_room = width, height
         self.set_size_request(width, height)
         self.set_default_size(width, height)
         self.move(left, top)
+
+    def make_ready(self):
+        """Do what takes long, for a window that is asked for later: styles, sizes, letters, icons."""
+        self.slider.show_all()
+        self.picture(self.WIDTH, self.get_screen().get_height())
+        self.slide_shown = 0.0
+        self.slider.unmap()         # what is mapped would move when it is changed
 
     def fit(self):
         """The content has changed: follow its height."""
@@ -255,11 +292,44 @@ class SlideWindow(Gtk.Window):
         self.cutter = Cutter(self.get_window())
         self.slide_cut()
 
+    def do_show(self):
+        if not self.opened_up:
+            self.first_picture()
+        Gtk.Window.do_show(self)
+
+    def picture(self, width, height):
+        """The panel in its final height, drawn beside the screen in a picture as large as the window."""
+        self.realize()
+        self.slider.map()           # GTK draws only what is mapped; the X window itself is not yet
+        room = Gdk.Rectangle()
+        room.width, room.height = width, height
+        self.slide_goal = self.slider.natural(width, height)
+        self.slide_shown = float(self.slide_goal)
+        self.slider.size_allocate(room)
+        picture = self.get_window().create_similar_surface(cairo.Content.COLOR, width, height)
+        self.slider.draw(cairo.Context(picture))
+        return picture
+
+    def first_picture(self):
+        """Give the X server what it shows as soon as the window appears."""
+        picture = self.picture(*self.slide_room)
+        self.get_window().set_background_pattern(cairo.SurfacePattern(picture))
+        self.slide_cut()
+
     def slide_mapped(self, *_):
         if not self.opened_up:
             self.opened_up = True
-            if not self.leaving:    # told to close before it was on the screen: opening would undo that
-                self.slide_to(self.slide_goal, OPEN_MS, ease_out)
+            GLib.idle_add(self.slide_there, priority=GLib.PRIORITY_LOW)
+        return False
+
+    def slide_there(self):
+        """The first picture is on the screen."""
+        if self.get_window():
+            self.cutter.no_background()
+            self.get_style_context().remove_class('still')
+            if self.slide_goal != self.slide_shown:
+                self.slide_to(self.slide_goal)
+            self.stands()
         return False
 
     def busy(self):
@@ -285,53 +355,48 @@ class SlideWindow(Gtk.Window):
             self.slide_due = True
             self.slider.queue_draw()
         else:
-            self.slide_to(height, FIT_MS, ease_out)
+            self.slide_to(height)
 
     def leave(self):
-        """Slide back into the bar, then close."""
-        if self.leaving:
-            return
-        self.leaving = True
-        self.slide_to(0, CLOSE_MS, ease_in, self.destroy)
+        if not self.leaving:
+            self.leaving = True
+            self.destroy()
 
-    def slide_to(self, height, ms, easing, then=None):
+    def slide_to(self, height):
         if not self.slide_moves():
             self.slide_motion, self.slide_shown = None, float(height)
             self.slide_due = True
             self.slider.queue_allocate()
             self.slider.queue_draw()
-            if then:
-                then()
             return
-        self.slide_motion = self.slide_shown, height, self.get_frame_clock().get_frame_time(), ms * 1000, easing, then
+        self.slide_motion = self.slide_shown, height, self.get_frame_clock().get_frame_time(), FIT_MS * 1000
         if not self.slide_ticker:
             self.slide_ticker = self.add_tick_callback(self.slide_frame)
-        if then:        # no frames come while the window is on a tag out of view
-            GLib.timeout_add(ms + 250, lambda: (then() if self.slide_motion else None, False)[1])
 
     def slide_frame(self, _w, clock):
         if self.slide_motion is None:       # follow took over
             self.slide_ticker = 0
             return GLib.SOURCE_REMOVE
-        start, end, began, length, easing, then = self.slide_motion
+        start, end, began, length = self.slide_motion
         t = min(1.0, max(0.0, (clock.get_frame_time() - began) / length))
-        self.slide_shown = start + (end - start) * easing(t)
+        self.slide_shown = start + (end - start) * ease_out(t)
         self.slide_due = True
         self.slider.queue_allocate()
         self.slider.queue_draw()
         if t < 1:
             return GLib.SOURCE_CONTINUE
         self.slide_motion, self.slide_ticker = None, 0
-        if then:
-            GLib.idle_add(lambda: (then(), False)[1])
         return GLib.SOURCE_REMOVE
+
+    def stands(self):
+        ready.fast_cores(False)     # also for the programs that are started from the window
+        GLib.idle_add(ready.settled, priority=GLib.PRIORITY_LOW)
 
     def slide_cut(self):
         """Let only the panel itself show, with round corners."""
         if self.cutter is None:
             return
-        win = self.get_window()
-        w, h = win.get_width(), win.get_height()
+        w, h = self.slide_room      # the X window may not have this size yet
         shown = min(round(self.slide_shown), h)
         rows = []
         for i, inset in enumerate(self.insets[:shown]):

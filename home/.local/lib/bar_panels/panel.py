@@ -6,20 +6,24 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gtk  # noqa: E402
 
-from .common import HERE, esc, spawn  # noqa: E402
+from .common import HERE, early, esc, spawn  # noqa: E402
+from .devices import XRANDR  # noqa: E402
 from .pages import Pages  # noqa: E402
 from .touchpad import Touchpads  # noqa: E402
-from .ui import BarWindow, icon_button, icon_or, margins, styled, text_label  # noqa: E402
+from .ui import (  # noqa: E402
+    PANEL_NAME, SPARE, BarWindow, click_turn, close_panel, icon_button, icon_or, margins, run_window, styled, text_label)
+
+
+EARLY = XRANDR,         # what the main page asks at the start
 
 
 class Panel(Pages, BarWindow):
     WIDTH = 420
 
-    def __init__(self, page='main', middle=None):
-        """With middle, the x of a panel of the bar, the window stands above that panel and has only
-        this page: no way back to the others."""
-        super().__init__('Quick settings' if middle is None else 'Battery', middle)
-        self.start_page, self.alone = page, middle is not None
+    def __init__(self):
+        super().__init__('Quick settings')
+        self.start_page, self.alone, self.heads = 'main', False, []
+        self.devices = None
         self.begin()
         self.stack = Gtk.Stack()
         self.pages(self.stack, Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
@@ -46,9 +50,46 @@ class Panel(Pages, BarWindow):
 
         self.connect('key-press-event', self.on_key)
         self.connect('destroy', Gtk.main_quit)
+
+    def start(self, page='main', middle=None):
+        """With middle, the x of a panel of the bar, the window stands above that panel and has only
+        this page: no way back to the others."""
+        self.start_page, self.alone = page, middle is not None
+        if self.alone:
+            self.set_title('Battery')
+            for head, back in self.heads:
+                head.set_margin_start(22)
+                back.set_no_show_all(True)
+                back.hide()
         self.run()
-        if self.start_page != 'main':
-            self.go(self.start_page)
+        if page != 'main':
+            self.go(page)
+        super().start(middle)
+
+    def make_ready(self):
+        # With what is true now: the first drawing loads the symbols, and most will be the same later.
+        self.update_tiles()
+        self.update_audio()
+        self.tick()
+        super().make_ready()
+
+    def soon(self):
+        """It may be asked for in a moment (ready.soon()): do now what takes long and has no effect outside."""
+        early(*EARLY)
+        self.update_all()
+        self.slider.natural(self.WIDTH, 0)
+
+    def update_all(self):
+        # GTK's own list follows the devices without asking; which of them is a touchpad has to be asked.
+        if self.alone:
+            return super().update_all()
+        devices = {d.get_name() for d in Gdk.Display.get_default().get_default_seat().get_slaves(Gdk.SeatCapabilities.ALL)}
+        if devices != self.devices:
+            self.devices = devices
+            with Touchpads() as pads:
+                self.pad_btn.set_no_show_all(not pads.ids)
+                self.pad_btn.set_visible(bool(pads.ids))
+        super().update_all()
 
     def main_page(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -80,11 +121,10 @@ class Panel(Pages, BarWindow):
         pad.connect('clicked', lambda *_: self.go('touchpad'))
         off = icon_button('system-shutdown-symbolic', tip='Lock, log out, restart or shut down')
         off.connect('clicked', lambda *_: self.go('session'))
-        with Touchpads() as pads:
-            has_pad = bool(pads.ids)
+        self.pad_btn = pad      # start() hides it without a touchpad
         gear = icon_button('applications-system-symbolic', tip='All settings, in a large window (Super+I)')
         gear.connect('clicked', lambda *_: (spawn([os.path.join(HERE, 'settings')]), self.leave()))
-        for b in ((pad,) if has_pad else ()) + (look, shot, gear, off):
+        for b in (pad, look, shot, gear, off):
             b.image.set_pixel_size(18)
             foot.pack_start(b, False, False, 0)
         page.pack_start(wrap, False, False, 0)
@@ -92,13 +132,13 @@ class Panel(Pages, BarWindow):
 
     def sub_page(self, title, on_switch, more_label, more_cmd):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        head = margins(Gtk.Box(spacing=10), 11, 18, 11, 22 if self.alone else 12)
+        head = margins(Gtk.Box(spacing=10), 11, 18, 11, 12)
         wrap = styled(Gtk.EventBox(), 'qs-head')
         wrap.add(head)
-        if not self.alone:
-            back = icon_button('go-previous-symbolic', tip='Back')
-            back.connect('clicked', lambda *_: self.go('main'))
-            head.pack_start(back, False, False, 0)
+        back = icon_button('go-previous-symbolic', tip='Back')
+        back.connect('clicked', lambda *_: self.go('main'))
+        head.pack_start(back, False, False, 0)
+        self.heads.append((head, back))
         head.pack_start(text_label("<span foreground='#dcdfe3' weight='bold' size='11264'>%s</span>" % esc(title)),
                         True, True, 0)
         switch = None
@@ -126,6 +166,12 @@ class Panel(Pages, BarWindow):
             page.pack_start(fwrap, False, False, 0)
         return page, box, switch
 
+    def stands(self):
+        super().stands()
+        if not self.alone:
+            self.audio.listen()
+        self.tick()             # what has changed since update_all()
+
     def go(self, name):
         self.open_page(name)
 
@@ -149,3 +195,16 @@ class Panel(Pages, BarWindow):
     def view(self):
         # The same page in the other window is not the same view: see click_turn.
         return 'battery' if self.alone else self.stack.get_visible_child_name()
+
+
+def to_ask():
+    """The commands to start before the panel is made: none if soon() was in time."""
+    window = SPARE.get(Panel)
+    return () if window and window.is_fresh() else EARLY
+
+
+def main(args):
+    """Opens the panel or closes the open one; False if it opened nothing."""
+    if args:
+        return click_turn(PANEL_NAME, args[0]) and run_window(PANEL_NAME, Panel, args[0], early=to_ask())
+    return not close_panel(PANEL_NAME) and run_window(PANEL_NAME, Panel, early=to_ask())

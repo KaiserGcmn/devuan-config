@@ -32,7 +32,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
-from bar_panels import desktop, touchpad  # noqa: E402
+from bar_panels import desktop, ready, touchpad  # noqa: E402
 
 BINDINGS = {
     'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
@@ -188,20 +188,6 @@ def screen_locked():
     return False
 
 
-def open_panel():
-    """The pid of quick settings, the notification centre or a window of the bar, if one is open."""
-    for path in glob.glob('/proc/[0-9]*/cmdline'):
-        try:
-            with open(path, 'rb') as f:
-                args = f.read().split(b'\0')
-            if (os.path.basename(args[0]).startswith(b'python3')
-                    and os.path.basename(b''.join(args[1:2])) in (b'quick-settings', b'notif-center', b'bar-panel')
-                    and not b''.join(args[2:3]).startswith(b'--') and os.stat(path).st_uid == os.getuid()):
-                return int(path.split('/')[2])
-        except OSError:         # the process has just ended
-            pass
-    return None
-
 
 class XInput:
     """The XInput2 extension: its library, the number of its events and its version."""
@@ -287,6 +273,10 @@ class SuperTap:
             if not self.used_with_others():
                 self.down = code, when
                 self.listen(buttons=True)
+                # Looked up now, while nobody waits for it: it goes through all processes.
+                self.locked = screen_locked()
+                if not self.locked and ready.open_panel() is None:
+                    ready.soon()
             return False
         if self.down is None or (kind == self.KEY_PRESS and code == self.down[0]):      # its auto-repeat
             return False
@@ -294,7 +284,7 @@ class SuperTap:
             return False
         first, self.down = self.down[1], None
         self.listen()
-        return kind == self.KEY_RELEASE and (when - first) % (1 << 32) <= TAP_MS and not screen_locked()
+        return kind == self.KEY_RELEASE and (when - first) % (1 << 32) <= TAP_MS and not self.locked
 
 
 class Swipe:
@@ -454,7 +444,7 @@ def swiped(way, fingers, workspaces):
     if across and not four:
         workspaces.go(step)
         return
-    pid = open_panel()          # it has the focus then, so it would be the window to take along
+    pid = ready.open_panel()    # it has the focus then, so it would be the window to take along
     if pid is None:
         action = wish['%s_%s' % ('four' if four else 'three', way)] if not across else None
         if across:
@@ -471,6 +461,8 @@ def swiped(way, fingers, workspaces):
 
 
 def run(cmd):
+    if cmd[0] in ready.NAMES and ready.ask(cmd[0], cmd[1:]):     # faster than starting the command
+        return
     try:
         subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, preexec_fn=child_setup)

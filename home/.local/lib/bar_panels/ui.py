@@ -1,5 +1,6 @@
 """The look of the panels and their window: it stands on dwm's bar, is the only one of its bus
 name and closes on a click outside it or when the keyboard takes the focus away."""
+import ctypes
 import os
 import re
 import signal
@@ -12,12 +13,14 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import colors  # noqa: E402
-from .common import esc, out  # noqa: E402
-from .motion import SlideWindow  # noqa: E402
+from . import ready  # noqa: E402
+from .common import early as start_early, esc, out  # noqa: E402
+from .motion import SlideWindow, xdisplay  # noqa: E402
 
 colors.paint_labels(Gtk)
 
-STARTED = time.monotonic()
+STARTED = time.monotonic()      # when the window was asked for
+WINDOWS = ['xwininfo', '-root', '-children']
 PANEL_NAME = 'local.quicksettings.Panel'
 CLOSED = os.path.join(GLib.get_user_runtime_dir(), 'bar-window-closed')    # see click_turn
 CSS = b"""
@@ -185,16 +188,42 @@ class Tile(Gtk.Box):
         self.main.set_tooltip_text(tip)
 
 
+BARS = []       # the windows of dwm's bar, one for each monitor
+
+
+def find_bars():
+    BARS[:] = [int(line.split()[0], 16) for line in out(WINDOWS, timeout=2).splitlines() if '("dwm" "dwm")' in line]
+
+
+class ClassHint(ctypes.Structure):
+    _fields_ = [('name', ctypes.c_void_p), ('kind', ctypes.c_void_p)]
+
+
+def place_of_bar(window):
+    """(y, height, x) of a window if it is there and is a bar of dwm, else None."""
+    C, display = ctypes, Gdk.Display.get_default()
+    d, xlib = C.c_void_p(xdisplay(display)), C.CDLL('libX11.so.6')
+    window, root, hint = C.c_ulong(window), C.c_ulong(), ClassHint()
+    x, y, width, height, border, depth = C.c_int(), C.c_int(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+    display.error_trap_push()           # it is gone when dwm was started again
+    found = xlib.XGetClassHint(d, window, C.byref(hint)) and xlib.XGetGeometry(
+        d, window, *map(C.byref, (root, x, y, width, height, border, depth)))
+    name = C.string_at(hint.name) if hint.name else b''
+    for text in (hint.name, hint.kind):
+        if text:
+            xlib.XFree(C.c_void_p(text))
+    if display.error_trap_pop() or not found or name != b'dwm':
+        return None
+    return y.value, height.value, x.value
+
+
 def bar_geometry(geo):
     """dwm's bar on this monitor as (y, height, x), read from the bar window itself. Since
     2026-12-21 dwm puts the pinned tray buttons (quick-tray) before the bar, so the bar
     starts right of the monitor's left end (x > geo.x) while they are at the left end."""
-    for line in out(['xwininfo', '-root', '-children'], timeout=2).splitlines():
-        if '("dwm" "dwm")' not in line:
-            continue
-        m = re.search(r'\b(\d+)x(\d+)\+(-?\d+)\+(-?\d+)', line.split('("dwm" "dwm")', 1)[1])
-        if m:
-            _, h, x, y = map(int, m.groups())
+    for look in (lambda: None, find_bars):      # those that are known, then all windows
+        look()
+        for y, h, x in filter(None, map(place_of_bar, BARS)):
             if geo.x <= x < geo.x + geo.width and geo.y <= y < geo.y + geo.height:
                 return y, h, x
     return geo.y, 28, geo.x   # bar hidden or not found: as if it were on top
@@ -210,14 +239,25 @@ def panel_pid(name=PANEL_NAME):
         return None
 
 
+def close_panel(name):
+    """Close the panel with this bus name; False if none is open."""
+    pid = panel_pid(name)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    return bool(pid)
+
+
 def click_turn(name, view):
     """Should a click on the bar open this view? The click also closes the window that was
     open (BarWindow.on_click_anywhere), so wait for that; if it showed the same view, the
     click was meant to close it."""
-    for _ in range(50):
+    for _ in range(250):
         if not panel_pid(name):
             break
-        time.sleep(0.02)
+        time.sleep(0.004)
     else:
         return False        # it stays open on purpose, such as while a device pairs
     try:
@@ -235,10 +275,15 @@ class BarWindow(SlideWindow):
     it smoothly."""
     WIDTH = 368
 
-    def __init__(self, title, middle=None):
+    def __init__(self, title):
         super().__init__(title)
         styled(self, 'qs')
-        self.had_focus = False
+        self.had_focus, self.clicks = False, None
+        self.connect('focus-in-event', self.on_focus_in)
+        self.connect('focus-out-event', self.on_focus_out)
+
+    def start(self, middle=None):
+        """It was asked for: fill it with what is true now (a subclass) and put it in its place."""
         disp = Gdk.Display.get_default()
         _, px, py = disp.get_default_seat().get_pointer().get_position()
         geo = disp.get_monitor_at_point(px, py).get_geometry()
@@ -251,13 +296,10 @@ class BarWindow(SlideWindow):
         else:   # the tray buttons are at the left end when the bar starts after them
             left = lo if bar_x > geo.x else hi
         self.hang(geo, bar_y, bar_h, left, self.WIDTH)
-        self.connect('focus-in-event', self.on_focus_in)
-        self.connect('focus-out-event', self.on_focus_out)
         try:
             self.clicks = OutsideClicks(self.on_click_anywhere)
         except OSError as e:
             print('%s: clicks outside the window are not seen: %s' % (GLib.get_prgname(), e), file=sys.stderr)
-            self.clicks = None
 
     def view(self):
         """What the window shows, for click_turn."""
@@ -313,10 +355,23 @@ class OutsideClicks:
 
     RAW_BUTTON_PRESS, GENERIC_EVENT, ALL_MASTER_DEVICES = 15, 35, 1
 
+    connection = None
+
     def __init__(self, callback):
-        import ctypes as C
-        from gi.repository import GLib
-        self.C, self.callback = C, callback
+        self.callback = callback
+        self.connect()
+        self.x, self.dpy, self.opcode, self.Cookie, self.Raw, listen = self.connection
+        self.event = (ctypes.c_long * 24)()   # XEvent
+        listen()
+        self.source = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.x.XConnectionNumber(self.dpy),
+                                            GLib.IOCondition.IN, self.on_ready)
+
+    @classmethod
+    def connect(cls):
+        """Opens the connection to the X server; the waiting process has done it before (ready.py)."""
+        if cls.connection:
+            return
+        C = ctypes
         x, xi = C.CDLL('libX11.so.6'), C.CDLL('libXi.so.6')
         intp = C.POINTER(C.c_int)
 
@@ -334,8 +389,6 @@ class OutsideClicks:
         class Mask(C.Structure):
             _fields_ = [('deviceid', C.c_int), ('mask_len', C.c_int), ('mask', C.POINTER(C.c_ubyte))]
 
-        self.Cookie, self.Raw = Cookie, Raw
-        self.event = (C.c_long * 24)()   # XEvent
         x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = C.c_void_p, [C.c_char_p]
         x.XQueryExtension.argtypes = [C.c_void_p, C.c_char_p, intp, intp, intp]
         x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = C.c_ulong, [C.c_void_p]
@@ -347,27 +400,26 @@ class OutsideClicks:
         x.XFreeEventData.argtypes = [C.c_void_p, C.c_void_p]
         xi.XIQueryVersion.argtypes = [C.c_void_p, intp, intp]
         xi.XISelectEvents.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(Mask), C.c_int]
-        self.x = x
-        self.dpy = x.XOpenDisplay(None)
-        if not self.dpy:
+        dpy = x.XOpenDisplay(None)
+        if not dpy:
             raise OSError('no X display')
         opcode, first_event, first_error = C.c_int(), C.c_int(), C.c_int()
         major, minor = C.c_int(2), C.c_int(2)    # 2.1 and later deliver raw events during grabs
-        if (not x.XQueryExtension(self.dpy, b'XInputExtension', C.byref(opcode), C.byref(first_event),
+        if (not x.XQueryExtension(dpy, b'XInputExtension', C.byref(opcode), C.byref(first_event),
                                   C.byref(first_error))
-                or xi.XIQueryVersion(self.dpy, C.byref(major), C.byref(minor)) != 0):
+                or xi.XIQueryVersion(dpy, C.byref(major), C.byref(minor)) != 0):
             raise OSError('no XInput 2.2')
-        self.opcode = opcode.value
         bits = (C.c_ubyte * 4)()
-        bits[self.RAW_BUTTON_PRESS >> 3] |= 1 << (self.RAW_BUTTON_PRESS & 7)
-        mask = Mask(self.ALL_MASTER_DEVICES, len(bits), bits)
-        xi.XISelectEvents(self.dpy, x.XDefaultRootWindow(self.dpy), C.byref(mask), 1)
-        x.XFlush(self.dpy)
-        self.source = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, x.XConnectionNumber(self.dpy),
-                                            GLib.IOCondition.IN, self.on_ready)
+        bits[cls.RAW_BUTTON_PRESS >> 3] |= 1 << (cls.RAW_BUTTON_PRESS & 7)
+        mask = Mask(cls.ALL_MASTER_DEVICES, len(bits), bits)
+
+        def listen():
+            xi.XISelectEvents(dpy, x.XDefaultRootWindow(dpy), C.byref(mask), 1)
+            x.XFlush(dpy)
+        cls.connection = x, dpy, opcode.value, Cookie, Raw, listen
 
     def on_ready(self, *_):
-        C, x = self.C, self.x
+        C, x = ctypes, self.x
         cookie = C.cast(self.event, C.POINTER(self.Cookie))
         while x.XPending(self.dpy):
             x.XNextEvent(self.dpy, self.event)
@@ -390,6 +442,7 @@ OWNED = []      # the bus name of the open window
 
 
 def release_name():
+    ready.closed()
     while OWNED:
         try:
             Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
@@ -399,21 +452,42 @@ def release_name():
             print('%s: %s' % (GLib.get_prgname(), e.message), file=sys.stderr)
 
 
-def prepare(css=CSS):
+LOOKS = {}      # the look in use: sheet -> provider
+
+
+def prepare(*sheets):
     """The icons and the look, before the first window of a program."""
+    screen = Gdk.Screen.get_default()
+    if LOOKS and set(sheets) <= set(LOOKS):
+        return
+    while LOOKS:                # made for other windows
+        Gtk.StyleContext.remove_provider_for_screen(screen, LOOKS.popitem()[1])
     # The desktop's icon theme lacks some of the symbols below and GTK fills the gaps from
     # Adwaita, so thin and thick lines stood side by side. Adwaita has all of them.
     Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')
     Gtk.IconTheme.get_default().append_search_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons'))
-    provider = Gtk.CssProvider()
-    provider.load_from_data(colors.LOOK.css(css))
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
-                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    for sheet in sheets:
+        provider = LOOKS[sheet] = Gtk.CssProvider()
+        provider.load_from_data(colors.LOOK.css(sheet))
+        Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def run_window(name, make, css=CSS):
-    """Open the window that make() returns, unless one with this bus name is open."""
-    prepare(css)
+SPARE = {}      # class -> a window of it that was made before it is needed (ready.py)
+
+
+def spare(make):
+    """Make a window for later."""
+    SPARE[make] = make()
+    SPARE[make].make_ready()
+
+
+def run_window(name, make, *start, sheets=(CSS,), early=()):
+    """Open a window of the class make and wait until it is closed; False if one with this bus name is open.
+    start is for its start(), early are commands whose results that needs."""
+    if not Gtk.init_check(sys.argv)[0]:
+        sys.exit('%s: cannot open display' % GLib.get_prgname())
+    start_early(*early)
+    prepare(*sheets)
     # Single instance: two toggles at the same moment must not open two panels.
     try:
         got = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
@@ -423,12 +497,28 @@ def run_window(name, make, css=CSS):
     except GLib.Error:
         got = 1
     if got != 1:
-        return
+        return False
     OWNED.append(name)
-    holder = {}
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM,
-                         lambda: (holder['win'].leave() if 'win' in holder else Gtk.main_quit(), True)[1])
-    win = holder['win'] = make()
+    ready.taken()
+    ready.opened()
+    holder = {}         # the window as soon as it can be closed; end: it was told to close before that
+
+    def end():
+        if 'win' in holder:
+            holder['win'].leave()
+        else:
+            holder['end'] = True
+        return True
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, end)
+    win = SPARE.pop(make, None) or make()
+    if win.cutter:              # made before, under the name of the waiting process
+        win.cutter.set_class(GLib.get_prgname(), Gdk.get_program_class())
+    win.start(*start)
+    holder['win'] = win
     win.show_all()
     win.present()
+    if 'end' in holder:
+        GLib.idle_add(win.leave)
     Gtk.main()
+    ready.closed()
+    return True

@@ -42,7 +42,7 @@ def bt_wanted():
 
 
 class Bluetooth:
-    """BlueZ over the system bus. The last on/off choice is kept in BT_STATE: bluetoothd
+    """BlueZ over the system bus, from start() on. The last on/off choice is kept in BT_STATE: bluetoothd
     switches the adapter on at every start, and quick-tray switches it off again."""
 
     KINDS = {'audio-headset': 'Headset', 'audio-headphones': 'Headphones', 'audio-card': 'Speaker',
@@ -60,6 +60,9 @@ class Bluetooth:
             self.sys = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         except GLib.Error:
             self.sys = None
+
+    def start(self):
+        if self.sys is None:
             return
         self.sub = self.sys.signal_subscribe('org.bluez', None, None, None, None, Gio.DBusSignalFlags.NONE,
                                              self.queue)

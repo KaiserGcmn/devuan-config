@@ -3,6 +3,7 @@ import html
 import os
 import subprocess
 import sys
+import time
 
 from gi.repository import Gio, GLib
 
@@ -14,9 +15,49 @@ DWM_DND = '/usr/local/bin/dwm-dnd'
 DND_LEVEL = 60
 
 
+EARLY = {}          # command -> (its process, when it was started)
+FRESH = 1.0         # seconds; an older answer is not used, the command is asked again
+
+
+def early(*commands):
+    """Start these now. run() takes their results later, so they run side by side while a window is built."""
+    forget()
+    for argv in map(tuple, commands):
+        if argv in EARLY:
+            continue
+        try:
+            EARLY[argv] = (subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True),
+                           time.monotonic())
+        except OSError:         # run() tries again and tells
+            pass
+
+
+def forget():
+    """Drop the answers that are too old."""
+    for argv, (process, began) in list(EARLY.items()):
+        if time.monotonic() - began >= FRESH:
+            del EARLY[argv]
+            process.kill()
+            process.communicate()
+
+
+def run(argv, timeout=3):
+    forget()
+    process = EARLY.pop(tuple(argv), (None,))[0]
+    if process is None:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    try:
+        answer = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, *answer)
+
+
 def out(argv, timeout=3):
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        result = run(argv, timeout)
     except (OSError, subprocess.SubprocessError) as e:
         print('quick-settings: %s' % e, file=sys.stderr)
         return ''
