@@ -1,6 +1,8 @@
 """The window of the `camera` command (2026-12-23).
 
-window.py    the window: preview and modes
+window.py    the window and its modes
+preview.py   the moving picture of the camera
+clean.py     one photo without grain out of several pictures
 gallery.py   what was taken: look, play, copy, delete
 recorder.py  one video
 codes.py     QR codes, also in picture files

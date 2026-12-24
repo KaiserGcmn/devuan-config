@@ -67,10 +67,10 @@ try:
     want = last()[0]
     desk.end(p)
     p = desk.camera()
-    desk.check('and is used at the next start', last() == [want, 50], last())
+    desk.check('and is used at the next start', last()[:2] == [want, 50], last())
     desk.key('p')
     desk.press('Back to normal')
-    desk.check('back to normal', last() == [{}, 50], last())
+    desk.check('back to normal', last()[:2] == [{}, 50], last())
     desk.end(p)
     cover = Image.new('RGB', (1920, 1080), (51, 51, 51))
     cover.paste((230, 230, 230), (900, 480, 1020, 600))

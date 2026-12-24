@@ -1,11 +1,13 @@
 """Made photos of pages, with the true corners."""
+import io
 import math
 import os
 import random
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.expanduser('~/.local/lib'))
+sys.path.insert(0, os.environ.get('CAMERA_LIB') or os.path.expanduser('~/.local/lib'))     # CAMERA_LIB: a copy to try
+sys.path.append(os.path.expanduser('~/.local/lib'))
 from camera_app.document import coefficients
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
@@ -43,3 +45,24 @@ def photo(page, corners, size=(1920, 1080), table=(92, 70, 52), shade=0.35, nois
 
 def far(found, corners, size):
     return max(math.dist((x * size[0], y * size[1]), c) for (x, y), c in zip(found, corners))
+
+
+def plain(light=1.0, ball=None):
+    """What a camera without any grain would see."""
+    im = Image.new('RGB', (1920, 1080))
+    d = ImageDraw.Draw(im)
+    for x in range(1920):
+        d.line((x, 0, x, 1080), fill=tuple(round(light * v) for v in (40 + x * 170 // 1920, 60 + x * 120 // 1920, 200 - x * 140 // 1920)))
+    for i in range(60):
+        d.rectangle((100 + i * 28, 700, 112 + i * 28, 900), fill=tuple(round(light * v) for v in ((230, 230, 225), (25, 25, 30))[i % 2]))
+    if ball is not None:
+        d.ellipse((ball, 200, ball + 220, 420), fill=(200, 40, 40))
+    return im
+
+
+def noisy(i, **how):
+    """Picture i of the camera, as a JPEG: the grain is different in each."""
+    grain = ImageChops.offset(Image.effect_noise((1920, 1080), 6), i * 131, i * 77)
+    out = io.BytesIO()
+    ImageChops.add(plain(**how), Image.merge('RGB', [grain] * 3), 1, -128).save(out, 'JPEG', quality=90, subsampling='4:2:2')
+    return out.getvalue()

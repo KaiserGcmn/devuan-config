@@ -89,6 +89,11 @@ class Gallery:
         self.load()
         return bool(self.files)
 
+    def renew(self, path):
+        """The file has changed."""
+        if self.files and self.files[self.at] == path and self.pixbuf:
+            self.load()
+
     def move(self, step):
         if 0 <= self.at + step < len(self.files):
             self.at += step

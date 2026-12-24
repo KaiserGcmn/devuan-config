@@ -7,7 +7,7 @@
 cd "$(dirname "$0")" || exit 2
 logs=$(mktemp -d) || exit 2
 export PYTHONDONTWRITEBYTECODE=1
-for t in unit photo edge qr doc share zoom stress; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
+for t in unit photo clean edge qr doc share zoom stress; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
 wait
 [ "${1:-}" = real ] && python3 t_real.py >"$logs/real" 2>&1      # alone, because it measures the load
 cat "$logs"/* | grep -v '^ok '

@@ -1,5 +1,6 @@
 """Zoom, mirror and size of the window changed very often. Intel's video driver crashed here on 2026-12-23,
-about once in five starts, until the sinks no longer kept their last picture. Takes 40 seconds."""
+about once in five starts, until the sinks no longer kept their last picture, and once in twelve until 2026-12-24, when
+preview.py replaced gtksink. Takes 40 seconds."""
 import random
 
 from desk import *

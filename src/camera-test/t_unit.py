@@ -8,7 +8,7 @@ import time
 
 from papers import far, photo, sheet
 from desk import held, qr
-from camera_app import document
+from camera_app import clean, controls, document
 from camera_app.codes import read_file, wifi_of
 from gi.repository import GLib
 from PIL import Image, ImageChops, ImageStat
@@ -108,3 +108,39 @@ for name in ('text.png', 'empty.webp', 'missing.jpg'):
     except GLib.Error:
         check('QR file %s: an error' % name, True)
 subprocess.run(['rm', '-r', D])
+
+# a clean photo out of several pictures
+from papers import noisy, plain
+FULL = 0, 0, 1920, 1080
+grain = lambda jpeg, truth, box=(0, 0, 1920, 650): ImageStat.Stat(ImageChops.subtract(
+    Image.open(io.BytesIO(jpeg)).convert('L').crop(box), truth.convert('L').crop(box), 1, 128)).stddev[0]
+mean = lambda jpeg: ImageStat.Stat(Image.open(io.BytesIO(jpeg)).convert('RGB')).mean
+truth, still = plain(), [noisy(i) for i in range(8)]
+start = time.monotonic()
+merged = clean.merge(still, FULL)
+took = time.monotonic() - start
+check('clean photo: less than half the grain', grain(merged, truth) < 0.5 * grain(still[0], truth), (grain(still[0], truth), grain(merged, truth)))
+check('clean photo: the same colours', max(abs(a - b) for a, b in zip(mean(still[0]), mean(merged))) < 1, (mean(still[0]), mean(merged)))
+check('clean photo: quick', took < 6, took)
+check('clean photo: the zoom', Image.open(io.BytesIO(clean.merge(still, (480, 270, 960, 540)))).size == (960, 540))
+flying = [noisy(i, ball=300 + 60 * i) for i in range(8)]
+best = max(range(3), key=lambda i: clean.sharpness(clean.planes(flying[i], FULL)))
+off = lambda jpeg: ImageChops.difference(Image.open(io.BytesIO(jpeg)).convert('RGB'), plain(ball=300 + 60 * best)).convert('L').filter(
+    clean.ImageFilter.BoxBlur(3)).crop((250, 150, 1100, 470)).getextrema()[1]
+check('clean photo: no shadow of what moved', off(clean.merge(flying, FULL)) < off(flying[best]) + 6, (off(clean.merge(flying, FULL)), off(flying[best])))
+dark = [noisy(i, light=0.25) for i in range(16)]
+check('more pictures in the dark', (clean.many(still[0]), clean.many(dark[0])) == (8, 16))
+lit, asis = clean.merge(dark, FULL), clean.merge(dark, FULL, False)
+check('dark: brighter', 1.5 * mean(dark[0])[1] < mean(lit)[1] <= 2.1 * mean(dark[0])[1], (mean(dark[0]), mean(lit)))
+check('dark: not if the user chose it', abs(mean(asis)[1] - mean(dark[0])[1]) < 1.5, (mean(dark[0]), mean(asis)))
+check('bright: stays as it is', clean.lift(Image.new('L', (100, 100), 120).histogram()) == 1)
+
+# what is written into the camera
+c = controls.Controls.__new__(controls.Controls)
+c.ranges = {'brightness': (-64, 64, 0), 'time': (10, 2500, 156), 'gain': (0, 100, 0), 'warmth': (2800, 6500, 4600)}
+c.alone = {'exposure': 3, 'white': 1}
+B, G, AE, T, AW, W = 0x980900, 0x980913, 0x9A0901, 0x9A0902, 0x98090C, 0x98091A
+check('camera: everything by itself', c.values({}, 50) == [(B, 0), (G, 0), (AE, 3), (AW, 1)], c.values({}, 50))
+hand = c.values({'time': 333, 'gain': 60, 'warmth': 9999}, 50)
+check('camera: by hand, first the switch', hand == [(B, 0), (AE, 1), (T, 300), (G, 60), (AW, 0), (W, 6500)], hand)
+check('camera: no stripes of lamps', [controls.steady(t, m) for t, m in ((333, 50), (333, 60), (149, 50), (40, 50), (100, 50))] == [300, 333, 100, 40, 100])

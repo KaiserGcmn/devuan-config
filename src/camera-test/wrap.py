@@ -6,8 +6,10 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, '/home/%s/.local/lib' % os.environ['REAL_USER'])
-from camera_app import recorder, window
-from gi.repository import GLib, Gst
+if os.environ.get('CAMERA_LIB'):       # a copy to try before it is installed
+    sys.path.insert(0, os.environ['CAMERA_LIB'])
+from camera_app import controls, recorder, window
+from gi.repository import Gdk, GLib, Gst
 import bar_panels.network
 import spy
 
@@ -16,18 +18,23 @@ if picture != 'camera':
     size = 'format=I420,width=1920,height=1080,framerate=30/1,colorimetry=(string)1:4:7:1'
     window.SOURCE = 'videotestsrc is-live=true pattern=smpte ! video/x-raw,%s ! timeoverlay font-desc="Sans 60" ! jpegenc' % size \
         if picture == 'bars' else \
+        'multifilesrc location=%s start-index=0 stop-index=7 loop=true caps="image/jpeg,framerate=30/1" ! identity sleep-time=33000 ' \
+        '! image/jpeg,width=1920,height=1080' % picture if '%' in picture else \
         'filesrc location=%s ! pngdec ! imagefreeze is-live=true ! videoconvert ! video/x-raw,%s ! jpegenc quality=92' % (picture, size)
     recorder.SOUND = 'audiotestsrc is-live=true freq=440'
     window.camera_state = lambda: os.environ.get('STATE', 'on')
     window.camera_node = lambda: '/dev/null'
 
-    class Controls:
-        def __init__(self, node):
-            self.ranges = {'brightness': (-64, 64, 0), 'contrast': (0, 64, 32), 'colour': (0, 128, 64)}
+    class Controls(controls.Controls):
+        def __init__(self, node):       # as the laptop's camera
+            self.ranges = {'brightness': (-64, 64, 0), 'contrast': (0, 64, 32), 'colour': (0, 128, 64), 'gamma': (72, 500, 100),
+                           'sharpness': (0, 6, 3), 'backlight': (0, 2, 1), 'time': (10, 2500, 156), 'gain': (0, 100, 0),
+                           'warmth': (2800, 6500, 4600)}
+            self.alone = {'exposure': 3, 'white': 1}
 
         def write(self, picture, mains):
             with open(HOME + '/controls', 'a') as f:
-                f.write(json.dumps([picture, mains]) + '\n')
+                f.write(json.dumps([picture, mains, self.values(picture, mains)]) + '\n')
     window.Controls = Controls
 
 
@@ -77,15 +84,31 @@ bar_panels.network.Network = Network
 
 def more(w, found):
     if isinstance(w, window.Window):
+        pinch(w)
         size = w.pipe and w.pipe.get_by_name('picture').get_static_pad('sink').get_current_caps()
         found.update(on=w.pipe is not None and w.pipe.get_state(0)[1] == Gst.State.PLAYING, page=w.pages.get_visible_child_name(),
                      zoom=w.zoom.box(), fast='memory:VAMemory' in (w.pipe and w.pipe.get_by_name('crop').get_static_pad('src').get_current_caps() or Gst.Caps()).to_string(),
-                     hidden=w.hidden, sheets=len(w.sheets), corners=w.editor and w.editor.corners,
+                     hidden=w.hidden, busy=w.taking or w.cleaning > 0, sheets=len(w.sheets), corners=w.editor and w.editor.corners,
                      preview=[size.get_structure(0).get_int(k)[1] for k in ('width', 'height')] if size else None)
         if w.editor and w.editor.image:
             left, top, scale = w.editor.place()
             x, y = w.editor.view.translate_coordinates(w, 0, 0)
             found['picture'] = x + left, y + top, scale * w.editor.image.width, scale * w.editor.image.height
+
+
+def pinch(w):
+    """Fingers on a touchpad, which a hidden display does not have: ~/pinch holds x, y and the scales."""
+    try:
+        with open(HOME + '/pinch') as f:
+            x, y, *scales = json.load(f)
+        os.remove(HOME + '/pinch')
+    except (FileNotFoundError, ValueError):
+        return
+    for i, scale in enumerate([1, *scales, scales[-1]]):
+        e = Gdk.Event.new(Gdk.EventType.TOUCHPAD_PINCH)
+        e.touchpad_pinch.phase = Gdk.TouchpadGesturePhase(0 if i == 0 else 2 if i > len(scales) else 1)
+        e.touchpad_pinch.scale, e.touchpad_pinch.x_root, e.touchpad_pinch.y_root = scale, x, y
+        w.pages.emit('event', e)
 
 
 run = window.run

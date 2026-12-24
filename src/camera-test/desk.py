@@ -31,7 +31,7 @@ class Desk:
         os.symlink(REAL + '/.themes', self.home + '/.themes')
         self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
                     'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config',
-                    'GSETTINGS_BACKEND': 'memory', 'REAL_USER': getpass.getuser()}
+                    'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'REAL_USER': getpass.getuser()}
         parent = self.start([sys.executable, '-I', '-c', PARENT], os.environ, stdout=subprocess.PIPE, text=True)
         self.start(['Xephyr', self.env['DISPLAY'], '-parent', parent.stdout.readline().strip(), '-screen', '1920x1200', '-dpi', '96',
                     '-ac', '-noreset', '-nolisten', 'tcp', '-br'], os.environ, stderr=subprocess.DEVNULL)
@@ -59,10 +59,16 @@ class Desk:
     def do(self, *command):
         return subprocess.run(command, env=self.env, capture_output=True, text=True)
 
-    def camera(self, wait=2.2, **env):
+    def camera(self, wait=None, **env):
+        """Returns when the window shows the camera or says why not, or after so many seconds."""
+        if os.path.exists(self.home + '/spots'):
+            os.remove(self.home + '/spots')         # of the window before
         with open(self.home + '/messages', 'a') as f:
             p = self.start(['/usr/bin/python3', HERE + '/wrap.py'], dict(self.env, **env), stderr=f)
-        time.sleep(wait)
+        if wait is None:
+            self.wait(lambda q: 'page' in q and (q['on'] and q['page'] == 'view' or q['page'] == 'note' and 'Starting the camera…' not in q['texts']), 15)
+        else:
+            time.sleep(wait)
         return p
 
     def end(self, p):
@@ -127,6 +133,12 @@ class Desk:
 
     def wheel(self, x, y, clicks):
         self.do('xdotool', 'mousemove', str(x), str(y), 'click', '--repeat', str(abs(clicks)), '--delay', '30', '4' if clicks > 0 else '5')
+        time.sleep(0.4)
+
+    def pinch(self, x, y, *scales):
+        with open(self.home + '/pinch.new', 'w') as f:
+            json.dump([x, y, *scales], f)
+        os.rename(self.home + '/pinch.new', self.home + '/pinch')
         time.sleep(0.4)
 
     def drag(self, x, y, to_x, to_y):

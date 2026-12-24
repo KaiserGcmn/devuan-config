@@ -1,43 +1,90 @@
 """The settings inside the camera (V4L2 controls). They stay in the camera until it loses power, so
-other programs get the same picture."""
+other programs get the same picture. Only the exposure becomes automatic again when the camera rests:
+what is right for one lamp would leave a call in the dark."""
 import fcntl
 import os
 import struct
 
 SETTINGS = (('brightness', 'Brightness', 0x980900), ('contrast', 'Contrast', 0x980901),
-            ('colour', 'Colour', 0x980902), ('sharpness', 'Sharpness', 0x98091b),
+            ('colour', 'Colour', 0x980902), ('gamma', 'Gamma', 0x980910), ('sharpness', 'Sharpness', 0x98091b),
             ('backlight', 'Against the light', 0x98091c))
+# What the camera does by itself or by hand: key, name, control, its value by hand, the sliders for it.
+BY_HAND = (('exposure', 'Exposure', 0x9A0901, 1, (('time', 'Time', 0x9A0902), ('gain', 'Gain', 0x980913))),
+           ('white', 'White balance', 0x98090C, 0, (('warmth', 'Warmth', 0x98091A),)))
+BEGIN = {'time': 333, 'gain': 100}      # near to what the camera does by itself in a room
+TIMES = 10, 2500                        # 1 ms to a quarter of a second, in steps of 0.1 ms
+SHARES = 'time', 'gamma'                # their sliders move by shares, else half of it would be in the first tenth
+FORGET = 'time', 'gain'                 # not remembered for the next start
 MAINS = 0x980918                    # lamps flicker with the mains: 1 is 50 Hz, 2 is 60 Hz
 QUERY, SET = 0xC0445624, 0xC008561C     # VIDIOC_QUERYCTRL, VIDIOC_S_CTRL
-UNUSABLE = 0x0001 | 0x0004 | 0x0010     # disabled, read only, inactive
+UNUSABLE, INACTIVE = 0x0001 | 0x0004, 0x0010        # disabled or read only; not while the camera does it by itself
+
+
+def steady(time, mains):
+    """The nearest time in which a lamp flickers a whole number of times: then there are no stripes."""
+    period = 10000 / (2 * mains)
+    return time if time < period else round(round(time / period) * period)
 
 
 class Controls:
     def __init__(self, node):
         self.node = node
         self.ranges = {}            # key: (lowest, highest, the camera's own value)
+        self.alone = {}             # key of BY_HAND: the value with which the camera does it by itself
         fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
         try:
             for key, _name, number in SETTINGS:
-                data = bytearray(68)
-                struct.pack_into('I', data, 0, number)
-                try:
-                    fcntl.ioctl(fd, QUERY, data)
-                except OSError:
-                    continue        # this camera does not have it
-                low, high, _step, own, flags = struct.unpack_from('iiiiI', data, 40)
-                if not flags & UNUSABLE and low < high:
-                    self.ranges[key] = low, high, own
+                self.ask(fd, key, number, UNUSABLE | INACTIVE)
+            for group, _name, switch, by_hand, sliders in BY_HAND:
+                own = self.query(fd, switch)
+                if own and not own[3] & UNUSABLE and own[2] != by_hand:
+                    for key, _name, number in sliders:
+                        self.ask(fd, key, number, UNUSABLE)
+                    if sliders[0][0] in self.ranges:
+                        self.alone[group] = own[2]
         finally:
             os.close(fd)
+        if 'time' in self.ranges:
+            low, high, own = self.ranges['time']
+            self.ranges['time'] = max(low, TIMES[0]), min(high, TIMES[1]), own
+
+    @staticmethod
+    def query(fd, number):
+        data = bytearray(68)
+        struct.pack_into('I', data, 0, number)
+        try:
+            fcntl.ioctl(fd, QUERY, data)
+        except OSError:
+            return None             # this camera does not have it
+        low, high, _step, own, flags = struct.unpack_from('iiiiI', data, 40)
+        return low, high, own, flags
+
+    def ask(self, fd, key, number, not_with):
+        found = self.query(fd, number)
+        if found and not found[3] & not_with and found[0] < found[1]:
+            self.ranges[key] = found[:3]
+
+    def values(self, picture, mains):
+        """What to write, in this order. picture: {key: value}; what is missing gets the camera's own value."""
+        def value(key):
+            low, high, own = self.ranges[key]
+            return max(low, min(high, picture.get(key, own)))
+        found = [(number, value(key)) for key, _name, number in SETTINGS if key in self.ranges]
+        for group, _name, switch, by_hand, sliders in BY_HAND:
+            if group in self.alone:
+                hand = is_by_hand(picture, group)
+                if not hand and 'gain' in self.ranges and group == 'exposure':
+                    found.append((0x980913, self.ranges['gain'][2]))
+                found.append((switch, by_hand if hand else self.alone[group]))
+                if hand:
+                    found += [(number, steady(value(key), mains) if key == 'time' else value(key))
+                              for key, _name, number in sliders if key in self.ranges]
+        return found
 
     def write(self, picture, mains):
-        """picture: {key: value}; what is missing gets the camera's own value."""
-        values = [(number, max(self.ranges[key][0], min(self.ranges[key][1], picture.get(key, self.ranges[key][2]))))
-                  for key, _name, number in SETTINGS if key in self.ranges]
         fd = os.open(self.node, os.O_RDWR | os.O_NONBLOCK)
         try:
-            for number, value in values:
+            for number, value in self.values(picture, mains):
                 fcntl.ioctl(fd, SET, struct.pack('Ii', number, value))
             try:
                 fcntl.ioctl(fd, SET, struct.pack('Ii', MAINS, 2 if mains == 60 else 1))
@@ -45,3 +92,11 @@ class Controls:
                 pass                # not every camera has it
         finally:
             os.close(fd)
+
+
+def is_by_hand(picture, group):
+    return any(key in picture for name, _n, _c, _v, sliders in BY_HAND if name == group for key, _name, _number in sliders)
+
+
+def remembered(picture):
+    return {key: value for key, value in picture.items() if key not in FORGET}

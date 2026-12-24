@@ -5,8 +5,9 @@
 
 If the Camera tile of quick settings is off, the camera is turned on for this window and off
 again when it closes, also after a crash. It also rests while nobody can see the window.
-Photos go to ~/Pictures/Camera exactly as the camera delivers them (with zoom: only the part that
-shows, not made larger), videos to ~/Videos/Camera (H.264 and AAC in MP4, coded by the graphics chip), documents as PDF to ~/Documents/Scans.
+Photos go to ~/Pictures/Camera (with zoom: only the part that shows, not made larger). A photo is put
+together from 8 pictures, which takes away up to half of the grain; in the dark from 16, and it is made brighter.
+With "Clean photos" off (P) it is one picture, exactly as the camera delivers it. Videos go to ~/Videos/Camera (H.264 and AAC in MP4, coded by the graphics chip), documents as PDF to ~/Documents/Scans.
 "Mirror" only changes what the window shows.
 
   Space, Enter   take a photo or a page, start or stop a video
@@ -18,6 +19,7 @@ shows, not made larger), videos to ~/Videos/Camera (H.264 and AAC in MP4, coded 
   W   with QR codes: show the Wi-Fi network in use as one, for a phone
   Esc stop the countdown, close what is open
   Wheel, + and -  zoom, up to 4 times; drag to move, 0 for the whole picture
+  Touchpad: two fingers apart or together zoom as on a phone, two fingers up or down too
 
   Gallery: Left and Right, Space plays, C copies, O opens, Delete moves to the trash.
   Page: drag the corners, R turns, W white paper, Space adds it, Esc takes it again.

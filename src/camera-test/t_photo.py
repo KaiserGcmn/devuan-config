@@ -25,9 +25,9 @@ try:
     off = bars(screen, photo, 600, 596)
     desk.check('video has the colours of the photo', max(off) < 8, off)
     desk.key('space')
-    time.sleep(1.4)
+    played = desk.wait(lambda q: '00:01 /' in str(q.get('texts')), 5)
     heard = desk.do('/usr/bin/pactl', 'list', 'sink-inputs').stdout
-    desk.check('it plays, with sound', '00:01 /' in desk.texts() and 'Corked: no' in heard)
+    desk.check('it plays, with sound', played and 'Corked: no' in heard, (desk.texts(), 'Corked: no' in heard))
     desk.check('at the end back to the start', desk.wait(lambda q: '00:00 /' in ' '.join(q['texts']) and 'Play (Space)' in q))
     desk.key('Left')
     time.sleep(0.4)
