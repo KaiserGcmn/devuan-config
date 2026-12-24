@@ -21,7 +21,11 @@ test -x $DAEMON || exit 0
 . /lib/lsb/init-functions
 
 SSD_START_ARGS="--background --exec $DAEMON --name $(basename $DAEMON) --startas $DAEMON"
-SSD_STOP_ARGS="--exec $DAEMON --name $(basename $DAEMON) --retry TERM/5/TERM/5"
+# --ppid 1: only greetd itself, not its session worker, which has the same program and name.
+# When X ends at a shutdown, greetd opens the login screen again. A worker that is killed in
+# that moment never answers, and greetd waits for it for ever without seeing the signal: 10 s
+# here and 10 s in sendsigs. By itself greetd finishes that step and ends its worker (2026-12-24).
+SSD_STOP_ARGS="--ppid 1 --exec $DAEMON --name $(basename $DAEMON) --retry TERM/5/TERM/5"
 
 case "$1" in
   start)
