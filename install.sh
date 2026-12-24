@@ -143,8 +143,10 @@ usb_camera() { # is there one, and on? 0e is the class of cameras
 	grep -qsx 0e /sys/bus/usb/devices/*/bInterfaceClass
 }
 
+no_drawings='' # 1 if the glove could not be fetched
 maple() { # is the glove the pointer, now or since an earlier run?
-	has maple-pointer || grep -qsx 'export XCURSOR_THEME=maplestory' "$HOME/.xprofile"
+	[ -z "$no_drawings" ] &&
+		{ has maple-pointer || grep -qsx 'export XCURSOR_THEME=maplestory' "$HOME/.xprofile"; }
 }
 
 has() { case " ${chosen[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -249,7 +251,7 @@ useful() { # useful OPTION: does this computer need the question?
 	local -a services
 	case $1 in
 		keyboard) [ -r "$LAYOUTS" ] ;;
-		maple-pointer) has desktop ;;
+		maple-pointer) has desktop && ! maple ;;
 		security-updates) ! apt-config dump APT::Periodic::Unattended-Upgrade | grep '"[1-9]' > /dev/null ;;
 		hide-menu) [ -f /etc/default/grub ] && ! grep -rqs '^GRUB_TIMEOUT_STYLE=hidden' /etc/default/grub /etc/default/grub.d ;;
 		steady-wifi)
@@ -1113,10 +1115,13 @@ build() { # build STAGE WORK PART...
 			maple-pointer)
 				step 'Fetching the drawings of the pointer'
 				if ! python3 -I "$REPO/src/cursor-maplestory/build.py" "$stage/home/$MAPLE"; then
-					[ -d "$HOME/$MAPLE" ] || die 'the pointer could not be made; try again later or leave out maple-pointer'
-					echo 'That did not work, so the pointer stays as it is.'
+					echo 'That did not work, the rest goes on.'
 					rm -rf "${stage:?}/home/$MAPLE"
-					cp -R "$HOME/$MAPLE" "$stage/home/$MAPLE"
+					if [ -d "$HOME/$MAPLE" ]; then
+						cp -R "$HOME/$MAPLE" "$stage/home/$MAPLE"
+					else
+						no_drawings=1
+					fi
 				fi
 				;;
 			camera-off)
@@ -1148,7 +1153,7 @@ other_logins() { # what a login on this computer goes through besides the passwo
 }
 
 finish_stage() { # the user name, the logins, the dunst settings, and the rights git does not keep
-	local user group others file
+	local user group others file names
 	user=$(id -un)
 	group=$(id -gn)
 	# not $USER, which scripts use
@@ -1168,9 +1173,11 @@ finish_stage() { # the user name, the logins, the dunst settings, and the rights
 	if [ -f "$1/home/.config/dunst/dunstrc" ] && [ ! -x "$HOME/.local/bin/dunst" ]; then
 		sed -i '/^ *countdown_bar/d' "$1/home/.config/dunst/dunstrc"
 	fi
-	if maple && [ -f "$1/home/.xprofile" ]; then
-		sed -i 's/red-and-black/maplestory/; s/^\(URxvt\.pointerColor: *\)#ff0000/\1#ffffff/' \
-			"$1"/home/{.Xresources,.xprofile,.gtkrc-2.0,.icons/default/index.theme} \
+	# This runs again after the building, when it is known whether there is a glove.
+	if [ -f "$1/home/.xprofile" ]; then
+		names='s/maplestory/red-and-black/; s/^\(URxvt\.pointerColor: *\)#ffffff/\1#ff0000/'
+		! maple || names='s/red-and-black/maplestory/; s/^\(URxvt\.pointerColor: *\)#ff0000/\1#ffffff/'
+		sed -i "$names" "$1"/home/{.Xresources,.xprofile,.gtkrc-2.0,.icons/default/index.theme} \
 			"$1"/home/.config/{gtk-3.0/settings.ini,gtk-4.0/settings.ini,xsettingsd/xsettingsd.conf}
 	fi
 	find "$1" -type f -perm /111 -exec chmod 755 {} +
@@ -1432,5 +1439,9 @@ else
 	if has wallpaper; then echo 'Then: dwm-wallpaper desktop FILE, and dwm-wallpaper --help for the rest.'; fi
 	if has steady-wifi; then echo 'The Wi-Fi setting takes effect after a restart.'; fi
 	if has keyboard; then echo 'The keyboard has the new layout after a restart.'; fi
+fi
+if [ -n "$no_drawings" ]; then
+	echo 'The pointer is the red and black one: the drawings of the glove could not be fetched. To try it again:'
+	echo "  $REPO/install.sh desktop maple-pointer"
 fi
 echo "To take it back: $REPO/install.sh undo"
