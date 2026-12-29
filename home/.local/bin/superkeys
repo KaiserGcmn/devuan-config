@@ -38,7 +38,7 @@ BINDINGS = {
     'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
     'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
     'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, turbo, saver)
-    'i': ['settings'],          # Super+I: the window with all settings (like Win+I)
+    'i': ['settings', 'toggle'],  # Super+I: the window with all settings (like Win+I), and again to close it
 }
 
 TAP = ['quick-settings']        # the Super key alone

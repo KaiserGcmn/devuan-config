@@ -143,7 +143,7 @@ From elsewhere, unchanged:
 | Alt+Ctrl+L | lock |
 | Alt+Shift+Q | log out |
 | Super alone or with A, Super+N, Super+P | quick settings, notifications, power mode |
-| Super+I | all settings in a large window |
+| Super+I | all settings in a large window; again to close it |
 | three fingers on the touchpad: right, left, up, down (can be changed in quick settings) | next workspace, previous one, quick settings, notifications |
 | four fingers on the touchpad: right, left, up, down | take the window along to the next workspace, the previous one, one window only, all windows again |
 | Print | screenshot |

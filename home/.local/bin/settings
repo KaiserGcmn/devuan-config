@@ -3,8 +3,9 @@
 
   settings [PAGE]   PAGE is main, wifi, bluetooth, sound, display, notifications, power, privacy, keyboard,
                     touchpad, appearance, programs, storage, about or session
+  settings toggle   close the window if it is on the screen, else open it or bring it here (Super+I)
 
-The gear in quick settings opens it too, and Super+I. The window stays open until Esc or its cross; a
+The gear in quick settings opens it too. The window stays open until Esc, its cross or Super+I; a
 second start brings the same window to the workspace that is seen, on PAGE if one is given. It is made in
 bar_panels/settings.py (~/.local/lib) and shares its pages with quick-settings, where each setting's
 backend is listed.
@@ -24,7 +25,7 @@ def main():
     from bar_panels.settings import OTHER_NAMES, PAGES, run
     from bar_panels.ui import Gtk
     page = sys.argv[1] if len(sys.argv) > 1 else ''
-    if len(sys.argv) > 2 or page and page not in [name for name, *_ in PAGES] + list(OTHER_NAMES):
+    if len(sys.argv) > 2 or page and page not in ['toggle', *(name for name, *_ in PAGES), *OTHER_NAMES]:
         print(__doc__.strip())
         return 0 if page in ('-h', '--help') else 2
     if not Gtk.init_check(sys.argv)[0]:

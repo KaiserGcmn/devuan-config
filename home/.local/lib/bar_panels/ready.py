@@ -1,31 +1,44 @@
-"""One process that has loaded everything and waits, so a panel opens at once (2026-12-24).
+"""Processes that have loaded everything and wait, so a panel opens at once (2026-12-24).
 
 Python, GTK, the fonts and the icons need about 0.3 seconds, which was felt at every click. So quick-tray
-keeps one process ready (Keeper runs 'quick-settings --ready', which is serve() below). A command such as
-quick-settings, notif-center, bar-panel or settings first asks it to open the window (ask()); superkeys and
+keeps processes ready (Keeper runs 'quick-settings --ready', which is serve() below). A command such as
+quick-settings, notif-center, bar-panel or settings first asks for the window (ask()); superkeys and
 quick-tray ask without starting a command. The process then is that window until it closes, and as soon as
 the window stands still quick-tray prepares the next one.
 
-It waits on a socket. The windows that are opened most are made already (ui.SPARE), but their start() fills
-them only when they are asked for, so they never show anything old. Without a waiting process, or when a
-file of the package or the chosen colours are newer than it, the command opens the window by itself, as before.
+That takes 0.4 seconds, so two of them wait (2026-12-29): with one, a key pressed again and again was late or
+lost. They stand in a row and only the first answers. quick-tray holds the socket, so what is asked while none
+is ready waits there for the next one. To close a panel none is needed.
+
+The windows that are opened most are made already (ui.SPARE), but their start() fills them only when they are
+asked for, so they never show anything old. Without a waiting process, or when a file of the package or the
+chosen colours are newer than it, the command opens the window by itself, as before.
 
 ask() is called by commands that have just started: import nothing big at the top."""
 import gc
 import os
+import signal
 import sys
 import time
 
 FOLDER = os.path.dirname(os.path.realpath(__file__))
 RUNTIME = os.environ.get('XDG_RUNTIME_DIR') or os.path.expanduser('~/.cache')
 SOCKET = os.path.join(RUNTIME, 'bar-panels')
-OPEN = os.path.join(RUNTIME, 'bar-panel-open')      # the pid of the panel that is open
+OPEN = os.path.join(RUNTIME, 'bar-panel-open')      # the pid of the panel that is open, and its command
 NAMES = ('quick-settings', 'notif-center', 'bar-panel', 'settings')
-ANSWER = 0.5            # seconds; it answers within some thousandths
+TOGGLES = 'quick-settings', 'notif-center'          # asked for again, without a page, these close
+ANSWER = 0.5            # seconds; it answers within some thousandths, or as soon as one is ready
 
 
 def ask(name, args=()):
     """Let the waiting process open this window, or close it if it is a panel that is open. False if it cannot."""
+    pid = open_panel(name) if name in TOGGLES and not args else None
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            return True
+        except ProcessLookupError:      # it has just closed
+            pass
     from _socket import AF_UNIX, SOCK_SEQPACKET, socket     # what the module socket wraps; that takes 10 ms to load
     s = socket(AF_UNIX, SOCK_SEQPACKET)
     try:
@@ -57,7 +70,7 @@ def soon():
 # ---------------------------------------------------------------- the panel that is open
 def opened():
     with open(OPEN, 'w') as f:
-        f.write(str(os.getpid()))
+        f.write('%d %s' % (os.getpid(), os.path.basename(sys.argv[0])))
 
 
 def closed():
@@ -65,21 +78,38 @@ def closed():
         os.remove(OPEN)
 
 
-def open_panel():
-    """The pid of quick settings, the notification list or a window of the bar, if one is open."""
+def open_panel(name=None):
+    """The pid of quick settings, the notification list or a window of the bar, if one is open (and is this one)."""
     try:
         with open(OPEN) as f:
-            pid = int(f.read())
+            pid, command = f.read().split()
+        pid = int(pid)
         with open('/proc/%d/cmdline' % pid, 'rb') as f:
             program = os.path.basename(b''.join(f.read().split(b'\0')[1:2])).decode()
     except (OSError, ValueError):       # none, or it ended without a word
         return None
-    return pid if program in NAMES else None
+    return pid if program in NAMES and name in (None, command) else None
 
 
 # ---------------------------------------------------------------- the waiting process
+def listener():
+    """The socket on which the windows are asked for."""
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    if os.path.exists(SOCKET):      # of a process that ended
+        os.remove(SOCKET)
+    old = os.umask(0o177)
+    s.bind(SOCKET)
+    os.umask(old)
+    s.listen()
+    return s
+
+
 class Server:
-    def __init__(self):
+    """fds: from quick-tray, the socket, the end of a pipe that closes when the process before this one is gone
+    from the row, and the end that this one closes for the next. Without them it is the only one."""
+
+    def __init__(self, fds=()):
         from .ui import GLib, Gtk
         self.GLib, self.Gtk = GLib, Gtk
         # The other ends are in quick-tray. Programs that a window starts must not get them.
@@ -88,25 +118,53 @@ class Server:
         os.dup2(null, 0)
         os.dup2(2, 1)
         os.close(null)
+        for fd in fds:
+            os.set_inheritable(fd, False)
+        self.socket, self.turn, self.place = fds or (None, None, None)
         self.age = age()
         self.request = None
         self.watches = [GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.keeper, GLib.IOCondition.HUP | GLib.IOCondition.IN,
                                               lambda *_: (os._exit(0), False)[1])]      # quick-tray has ended
 
+    def wait(self):
+        """Everything is loaded: stand in the row."""
+        if self.turn is None:
+            self.listen()           # and not a word: a quick-tray from before an update takes any for a window
+        else:
+            self.say(b'r')
+            self.watches.append(self.GLib.unix_fd_add_full(self.GLib.PRIORITY_DEFAULT, self.turn, self.GLib.IOCondition.HUP,
+                                                           self.first))
+
+    def first(self, *_):
+        self.watches.pop()          # this one
+        os.close(self.turn)
+        self.turn = None
+        if age() == self.age:
+            self.listen()
+        else:
+            self.close()
+            self.Gtk.main_quit()
+        return False
+
     def listen(self):
         import socket
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        if os.path.exists(SOCKET):      # of a process that ended
-            os.remove(SOCKET)
-        old = os.umask(0o177)
-        self.socket.bind(SOCKET)
-        os.umask(old)
-        self.socket.listen()
+        self.socket = listener() if self.socket is None else socket.socket(fileno=self.socket)
+        self.socket.setblocking(False)
         self.watches.append(self.GLib.unix_fd_add_full(self.GLib.PRIORITY_DEFAULT, self.socket.fileno(),
                                                        self.GLib.IOCondition.IN, self.asked))
 
+    def say(self, word):
+        """To quick-tray. b'r': it is ready. b'.': its window stands still."""
+        try:
+            os.write(self.words, word)
+        except OSError:         # a new quick-tray, with processes of its own
+            pass
+
     def asked(self, *_):
-        guest = self.socket.accept()[0]
+        try:
+            guest = self.socket.accept()[0]
+        except BlockingIOError:     # it did not wait
+            return True
         with guest:
             guest.settimeout(ANSWER)
             try:
@@ -114,7 +172,8 @@ class Server:
                 # dwm asks too (panels.h) and does not know the folder.
                 good = folder in (FOLDER, '') and display == os.environ.get('DISPLAY', '')
                 if good and name == 'soon':
-                    self.soon()
+                    if time.monotonic() - float(began) < ANSWER:    # else it lay there while none was ready
+                        self.soon()
                     return True
                 good = good and name in NAMES
                 old = age() != self.age
@@ -138,8 +197,14 @@ class Server:
         for watch in self.watches:
             self.GLib.source_remove(watch)
         self.watches = []
-        self.socket.close()     # who asks now does it alone, until the next process is ready
-        os.remove(SOCKET)
+        if self.place is None:
+            os.remove(SOCKET)       # who asks now does it alone
+        else:
+            os.close(self.place)    # the next one answers from now on
+        if isinstance(self.socket, int):
+            os.close(self.socket)
+        else:
+            self.socket.close()
 
 
 SERVER = None
@@ -178,10 +243,7 @@ def settled():
     """The window stands still: a good moment to prepare the next process."""
     fast_cores(False)
     if SERVER and SERVER.words is not None:
-        try:
-            os.write(SERVER.words, b'.')
-        except OSError:         # a new quick-tray, with a process of its own
-            pass
+        SERVER.say(b'.')
         os.close(SERVER.words)
         SERVER.words = None
 
@@ -219,14 +281,23 @@ def prepare():
     gc.freeze()         # else Python looks through all of this again while a window opens
 
 
-def serve():
+def later():
+    """The settings window too, but only when nothing else is left to do: it is asked for less often."""
+    from . import settings, ui
+    if SERVER.watches:          # else this process is a window already
+        ui.spare(settings.Settings)
+    return False
+
+
+def serve(fds):
     global SERVER
     from .ui import Gdk, GLib
-    SERVER = Server()
+    SERVER = Server(fds)
     from . import appearance, ui      # noqa: F401  (loaded now, for later)
     prepare()
     fast_cores(True)            # until the window stands still
-    SERVER.listen()
+    SERVER.wait()
+    GLib.idle_add(later, priority=GLib.PRIORITY_LOW)
     folder = os.path.dirname(os.path.abspath(sys.argv[0]))
     while True:
         ui.Gtk.main()
@@ -242,44 +313,69 @@ def serve():
 
 # ---------------------------------------------------------------- in quick-tray
 class Keeper:
-    """Keeps one process waiting."""
+    """Keeps processes waiting, one behind the other."""
+    WAITING = 2
     LONG = 10           # seconds; one that fails sooner is not started again at once
 
     def __init__(self, command):
         from gi.repository import Gio, GLib
         self.Gio, self.GLib, self.command = Gio, GLib, command
-        self.waiting, self.failed = None, 0
-        self.start()
+        self.waiting, self.failed = set(), 0
+        self.socket = listener()
+        self.turn, place = os.pipe()    # closes when the last one in the row is gone from it
+        os.close(place)
+        self.fill()
+
+    def fill(self):
+        """One more if there are too few. It says when it is ready, then the next one is started."""
+        if len(self.waiting) < self.WAITING:
+            self.start()
+        return False
 
     def start(self):
-        flags = self.Gio.SubprocessFlags.STDIN_PIPE | self.Gio.SubprocessFlags.STDOUT_PIPE
+        turn, place = os.pipe()
+        launcher = self.Gio.SubprocessLauncher.new(self.Gio.SubprocessFlags.STDIN_PIPE | self.Gio.SubprocessFlags.STDOUT_PIPE)
+        for number, fd in enumerate((os.dup(self.socket.fileno()), os.dup(self.turn), place), 3):
+            launcher.take_fd(fd, number)
         try:
-            process = self.waiting = self.Gio.Subprocess.new([*self.command, '--ready'], flags)
+            process = launcher.spawnv([*self.command, '--ready', '3', '4', '5'])
         except self.GLib.Error as e:
             print('quick-tray: no panel is kept ready: %s' % e.message, file=sys.stderr)
-            return False
-        began = time.monotonic()
-        # One byte: it has become a window that stands still now. None: it has ended.
+            os.close(turn)
+            return
+        finally:
+            launcher.close()
+        os.close(self.turn)
+        self.turn = turn
+        self.waiting.add(process)
+        process.wait_async(None, self.ended, time.monotonic())
+        self.listen(process)
+
+    def listen(self, process):
         process.get_stdout_pipe().read_bytes_async(1, self.GLib.PRIORITY_LOW, None, self.said, process)
-        process.wait_async(None, self.ended, began)
-        return False
 
     def said(self, pipe, result, process):
         try:
-            word = pipe.read_bytes_finish(result).get_size()
+            word = pipe.read_bytes_finish(result).get_data()
         except self.GLib.Error:
-            word = 0
-        if word and process is self.waiting:
-            self.failed = 0
-            self.start()
+            word = None
+        if not word:                    # it has ended
+            return
+        if word == b'.':                # it has become a window that stands still now
+            self.waiting.discard(process)
+        else:
+            self.listen(process)
+        self.failed = 0
+        self.fill()
 
     def ended(self, process, result, began):
         process.wait_finish(result)
-        if process is not self.waiting:
+        if process not in self.waiting:
             return
+        self.waiting.discard(process)
         if process.get_successful() or time.monotonic() - began > self.LONG:
             self.failed = 0
-            self.start()
+            self.fill()
         else:
             self.failed += 1
-            self.GLib.timeout_add_seconds(min(300, 2 ** self.failed), self.start)
+            self.GLib.timeout_add_seconds(min(300, 2 ** self.failed), self.fill)

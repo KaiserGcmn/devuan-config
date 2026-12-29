@@ -94,15 +94,61 @@ clock.slide_to = lambda height: (goals.append(height), slide_to(height))
 clock.start(1700); clock.show_all(); run(400)
 say(not goals and clock.slide_shown == clock.slide_goal > 100, 'a window has its height from the start: %d %s' % (clock.slide_goal, goals))
 '''
+SETTINGS = r'''
+import os, re, subprocess, sys
+LIB = sys.argv[1]
+sys.path.insert(0, LIB + '/lib'); sys.argv = [LIB + '/bin/settings']
+from bar_panels import ui, settings
+from gi.repository import GLib, Gtk
+def say(good, text): print('ok ' if good else 'BAD', text, flush=True)
+def run(ms):
+    GLib.timeout_add(ms, Gtk.main_quit); Gtk.main()
+def texts(w, found=None):
+    found = [] if found is None else found
+    if isinstance(w, Gtk.Label) and w.get_mapped(): found.append(w.get_text())
+    if hasattr(w, 'forall'): w.forall(lambda c: texts(c, found))
+    return found
+def volume(percent): subprocess.run(['pactl', 'set-sink-volume', '@DEFAULT_SINK@', percent], check=True)
+def pages(w):
+    found = {}
+    for name in w.rows:
+        w.go(name); run(350)
+        found[name] = sorted(re.sub('[0-9.]+', '#', text) for text in texts(w))     # memory in use and so on go on changing
+    return found
+ui.prepare(ui.CSS, settings.CSS)
+volume('80%')
+ui.spare(settings.Settings)
+early = ui.SPARE.pop(settings.Settings)
+say(not early.get_mapped() and early.aside and len(early.stack.get_children()) == 1, 'the settings wait unseen, with one page, %d aside' % len(early.aside))
+run(200); volume('33%'); early.updated -= 2
+early.start('main'); run(500)
+say(early.get_mapped() and not early.aside, 'the other pages are back when the window stands')
+got = pages(early)
+early.go('sound'); run(300)
+say('33 %' in texts(early), 'with the volume of now')
+early.destroy(); run(100)
+w = settings.Settings(); w.start('main'); run(500)
+now = pages(w); w.destroy(); run(100)
+say(len(now) > 12 and got == now, 'made in advance, all %d pages show the same as made later: %s'
+    % (len(now), {name: set(got[name]) ^ set(now[name]) for name in now if got[name] != now[name]}))
+for name in 'sound', 'appearance', 'nonsense':
+    w = settings.Settings(); w.start(name); run(500)
+    say(w.get_mapped() and not w.aside and w.stack.get_visible_child_name() == ('main' if name == 'nonsense' else name),
+        'it can start with the page %s: %s, %d aside' % (name, w.stack.get_visible_child_name(), len(w.aside)))
+    w.destroy(); run(100)
+w = settings.Settings(); w.start('main'); w.destroy(); run(200)
+say(True, 'it can be closed before it is seen')
+'''
 r = room.Room(269)
 try:
-    path = r.home + '/inside.py'
-    with open(path, 'w') as f:
-        f.write(INSIDE)
-    done = subprocess.run([sys.executable, path, room.LIB], env=dict(r.env, DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent'),
-                          capture_output=True, text=True, timeout=40)
-    print(done.stdout, end='')
-    strange = [line for line in done.stderr.splitlines() if line.strip() and 'Could not connect: No such file' not in line]
-    r.say(done.returncode == 0 and not strange, 'no other messages: %s' % '\n'.join(strange)[-1500:])
+    for name, code in ('inside', INSIDE), ('settings', SETTINGS):
+        path = '%s/%s.py' % (r.home, name)
+        with open(path, 'w') as f:
+            f.write(code)
+        done = subprocess.run([sys.executable, path, room.LIB], env=dict(r.env, DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent'),
+                              capture_output=True, text=True, timeout=40)
+        print(done.stdout, end='')
+        strange = [line for line in done.stderr.splitlines() if line.strip() and 'Could not connect: No such file' not in line]
+        r.say(done.returncode == 0 and not strange, 'no other messages: %s' % '\n'.join(strange)[-1500:])
 finally:
     r.close()

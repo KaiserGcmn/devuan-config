@@ -500,7 +500,6 @@ def run_window(name, make, *start, sheets=(CSS,), early=()):
         return False
     OWNED.append(name)
     ready.taken()
-    ready.opened()
     holder = {}         # the window as soon as it can be closed; end: it was told to close before that
 
     def end():
@@ -510,6 +509,7 @@ def run_window(name, make, *start, sheets=(CSS,), early=()):
             holder['end'] = True
         return True
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, end)
+    ready.opened()              # from now on it can be told to close
     win = SPARE.pop(make, None) or make()
     if win.cutter:              # made before, under the name of the waiting process
         win.cutter.set_class(GLib.get_prgname(), Gdk.get_program_class())

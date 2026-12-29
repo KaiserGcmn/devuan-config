@@ -56,8 +56,9 @@ while words:
     else:
         sys.exit('xrandr: unrecognized option ' + word)
 if changed:
-    with open(FILE, 'w') as f:
+    with open(FILE + '-new', 'w') as f:
         json.dump(state, f)
+    os.replace(FILE + '-new', FILE)     # at once: a test may be reading it
     sys.exit()
 print('Screen 0: minimum 320 x 200, current 1920 x 1200, maximum 16384 x 16384')
 for name, s in state.items():

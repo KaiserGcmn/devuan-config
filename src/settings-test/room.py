@@ -159,7 +159,10 @@ class Room(desk.Desk):
         return self.start(['/usr/bin/python3', self.home + '/start.py', '%s/bin/%s' % (LIB, name), *words], stderr=self.errors)
 
     def windows(self, name='settings'):
-        return self.do('xdotool', 'search', '--onlyvisible', '--class', '^%s$' % name).stdout.split()
+        while True:
+            found = self.do('xdotool', 'search', '--onlyvisible', '--class', '^%s$' % name)
+            if 'BadWindow' not in found.stderr:     # a window went away while it looked: it gives up then
+                return found.stdout.split()
 
     def until(self, test, seconds=8):
         end = time.monotonic() + seconds

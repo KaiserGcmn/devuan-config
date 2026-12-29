@@ -55,7 +55,7 @@ PAGES = 'power', 'sound', 'input', 'wifi', 'bluetooth', 'touchpad', 'session', '
 def main():
     args = sys.argv[1:]
     tray = os.path.basename(sys.argv[0]) == 'quick-tray' or '--tray' in args
-    if not tray and args != ['--ready']:
+    if not tray and args[:1] != ['--ready']:
         if len(args) > 1 or args and args[0] not in PAGES:
             sys.exit('usage: quick-settings [%s]' % '|'.join(PAGES))
         if ready.ask('quick-settings', args):
@@ -65,8 +65,8 @@ def main():
     if tray:
         from bar_panels.tray import run_tray
         run_tray()
-    elif args == ['--ready']:                   # quick-tray keeps this one waiting
-        ready.serve()
+    elif args[:1] == ['--ready']:               # quick-tray keeps this one waiting
+        ready.serve([int(fd) for fd in args[1:]])
     else:
         from bar_panels.panel import main as open_panel
         open_panel(args)

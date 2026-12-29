@@ -3,6 +3,7 @@ pages are the ones of quick settings (pages.py) with more room, and a few that o
 
 It is an ordinary window, unlike the panel: it stays open when something else is clicked. dwm lets it
 float, because it says that it is a dialog."""
+import cairo
 import json
 import os
 import signal
@@ -17,6 +18,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import computer, desktop, popups, ready, ui  # noqa: E402
 from .common import DND_LEVEL, HERE, STATE, early, esc, run_async, spawn  # noqa: E402
 from .devices import XRANDR, camera_state, kbd_light  # noqa: E402
+from .motion import Cutter  # noqa: E402
 from .page_display import DisplayPage  # noqa: E402
 from .page_keyboard import KeyboardPage  # noqa: E402
 from .page_programs import ProgramsPage  # noqa: E402
@@ -131,16 +133,17 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
     BIG = True
     STYLE = CSS                     # for the Appearance page, which gives the window other colours
 
-    def __init__(self, page='main'):
+    def __init__(self):
+        """Makes the window; the waiting process does it before it is asked for (ready.py). start() fills it."""
         super().__init__(title='Settings')
-        styled(self, 'qs', 'st-window')
+        self.set_wmclass('settings', 'Settings')
+        styled(self, 'qs', 'st-window', 'still')      # still: no colour fades until it is seen
         self.set_icon_name('applications-system-symbolic')
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
-        area = self.monitor_area()
-        self.set_default_size(min(SIZE[0], area.width - 80), min(SIZE[1], area.height - 80))
         self.set_position(Gtk.WindowPosition.CENTER)
         self.narrow = self.small_sig = self.kbd_wish = None
         self.going = False
+        self.aside = {}                 # pages that are not in the stack, see put_aside()
         self.begin()
         self.make_battery()
         self.stack = Gtk.Stack()
@@ -163,10 +166,88 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         self.make_pages()
         wide.show_all()         # now: later it would bring back what a page has hidden
         self.connect('key-press-event', self.on_key)
+
+    def make_ready(self):
+        """Do what takes long, for a window that is asked for later: styles, sizes, letters, icons."""
+        self.update_all()
+        self.go('main')
+        self.picture(*SIZE)
+        self.get_child().unmap()    # what is mapped would move when it is changed
+        self.put_aside()
+
+    def put_aside(self):
+        """Take the pages that are not seen out of the stack until the window is there. GTK works out the style
+        of all that is in a window before it shows it, also of what is hidden: 15 ms for these pages."""
+        for page in self.stack.get_children():
+            if page is not self.stack.get_visible_child():
+                self.aside[self.stack.child_get_property(page, 'name')] = page
+                self.stack.remove(page)
+
+    def bring_back(self, *names):
+        for name in names:
+            if name in self.aside:
+                self.stack.add_named(self.aside.pop(name), name)
+
+    def update_all(self):
+        for page in self.aside.values():
+            page.show_all()             # as Pages does it with the stack
+        super().update_all()
+
+    def picture(self, width, height):
+        """What the window will show, drawn beside the screen."""
+        self.realize()
+        wide = self.get_child()
+        wide.map()                  # GTK draws only what is mapped; the X window itself is not
+        room = Gdk.Rectangle()
+        room.width, room.height = width, height
+        wide.get_preferred_width(), wide.get_preferred_height_for_width(width)
+        wide.size_allocate(room)
+        picture = self.get_window().create_similar_surface(cairo.Content.COLOR, width, height)
+        to = cairo.Context(picture)
+        Gtk.render_background(self.get_style_context(), to, 0, 0, width, height)
+        wide.draw(to)
+        return picture
+
+    def is_right(self):
+        """Has it been made for the devices that are here now?"""
+        with Touchpads() as pads:
+            return bool(pads.ids) == ('touchpad' in self.rows)
+
+    def start(self, page):
+        """It was asked for: show what is true now."""
+        area = self.monitor_area()
+        size = min(SIZE[0], area.width - 80), min(SIZE[1], area.height - 80)
+        self.set_default_size(*size)
+        self.seen = self.connect('map-event', self.on_seen)
         self.connect('size-allocate', self.on_size)
         self.run()
         GLib.idle_add(self.audio.listen, priority=GLib.PRIORITY_LOW)     # after the first picture
         self.go(page)
+        self.put_aside()
+        # The X server shows this as soon as the window appears; GTK would first lay everything out again.
+        picture = self.picture(*size)
+        self.get_window().set_background_pattern(cairo.SurfacePattern(picture))
+        self.show()
+
+    def on_screen(self):
+        """Is it on the workspace that is seen? dwm keeps the windows of the others to the left of the screen."""
+        window = self.get_window()
+        return window is not None and window.get_origin()[1] + window.get_width() > 0
+
+    def on_seen(self, *_):
+        self.disconnect(self.seen)
+        GLib.idle_add(self.stands, priority=GLib.PRIORITY_LOW)
+        return False
+
+    def stands(self):
+        """The first picture is on the screen."""
+        if not self.get_window():   # closed already
+            return False
+        Cutter(self.get_window()).no_background()
+        self.bring_back(*list(self.aside))
+        self.get_style_context().remove_class('still')
+        ready.settled()
+        return False
 
     def monitor_area(self):
         display = Gdk.Display.get_default()
@@ -357,6 +438,7 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         if name not in self.rows:
             name = 'main'
         self.opened = self.sure = None
+        self.bring_back(name)
         self.going = True
         self.list.select_row(self.rows[name])
         self.going = False
@@ -603,7 +685,7 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
 
 class App(Gio.Application):
     """One window for all starts of the command. A later start shows its page there; without a page ('')
-    the window stays as it is. Gtk.Application would first look for the session managers of GNOME and Xfce,
+    the window stays as it is, and 'toggle' (Super+I) closes it if it is on the screen. Gtk.Application would first look for the session managers of GNOME and Xfce,
     the portal and gvfs, which takes 50 ms."""
 
     def __init__(self, page):
@@ -618,19 +700,26 @@ class App(Gio.Application):
 
     def open(self, page):
         w = self.window
+        if page == 'toggle':
+            if w is not None and w.on_screen():
+                w.close()
+                return
+            page = ''
         if w is not None and not w.is_active():     # on another workspace or below something: dwm would only mark it
-            self.again = page or w.stack.get_visible_child_name()
+            self.again = page or w.stack.get_visible_child_name() or 'main'
             w.destroy()             # the last window: run() goes on
             return
         if w is None:
             early(XRANDR)           # answers while the window is made
             ui.prepare(ui.CSS, CSS)
             ready.taken()
-            w = self.window = Settings(page or 'main')
+            w = ui.SPARE.pop(Settings, None)
+            if w is None or not w.is_right():
+                w = Settings()
+            self.window = w
+            w.start(page or 'main')
             self.hold()             # until the window is closed
             w.connect('destroy', lambda _w: self.release())
-            w.show()
-            GLib.idle_add(ready.settled, priority=GLib.PRIORITY_LOW)
         elif page:
             w.go(page)
 
