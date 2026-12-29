@@ -44,7 +44,7 @@ try:
     r.until(lambda: not r.windows('bar-panel'), 3)
 
     # all of a panel is there in one picture, with the states that other programs tell
-    for name, args, x in (('quick settings', ['quick-settings'], 1600), ('the calendar', ['bar-panel', 'date', '1500'], 1500),
+    for name, args, x in (('quick settings', ['quick-settings'], r.side(1600)), ('the calendar', ['bar-panel', 'date', '1500'], 1500),
                           ('the settings window', ['settings'], 960)):
         p = keep()
         time.sleep(0.3)

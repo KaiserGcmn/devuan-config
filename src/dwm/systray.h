@@ -11,12 +11,19 @@
  *
  * An icon is a Client that is in systray->icons and in no client list. Its tags
  * field says whether it is shown, its pinned field which of the two windows holds it.
+ *
+ * Since 2026-12-30 the place of the pinned icons is kept free from the start of dwm and
+ * while their program is started again, so that the tags do not jump when it docks. If
+ * it does not come within pinwait seconds the place is given up.
  */
 
 #define SYSTEM_TRAY_REQUEST_DOCK  0
 #define XEMBED_EMBEDDED_NOTIFY    0
 #define XEMBED_MAPPED             (1 << 0)
 #define PIN_FIRST                 0x51534231  /* also in quick-settings */
+
+static int pinroom;             /* the width that is kept, 0 for none */
+static struct timespec pinend;  /* until then */
 
 /* Width of the shown icons of one window with the spaces around them: pinned is 1 for
  * the window at the left end. 0 when it has none. */
@@ -41,11 +48,36 @@ getsystraywidth(void)
 	return systray && !w ? 1 : w;
 }
 
-/* Width the pinned icons take from the left end of the bar: 0 without them. */
+/* Width the pinned icons take from the left end of the bar, or the one kept for them. */
 int
 getpinwidth(void)
 {
-	return iconswidth(1);
+	int w = iconswidth(1);
+
+	return w ? w : pinroom;
+}
+
+static void
+keeppinroom(int w)
+{
+	pinroom = pinwait > 0 ? w : 0;
+	clock_gettime(CLOCK_MONOTONIC, &pinend);
+	pinend.tv_sec += pinwait;
+}
+
+/* Called with every status text, once a second. */
+void
+checkpinroom(void)
+{
+	struct timespec now;
+
+	if (!pinroom || !systray)
+		return;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (now.tv_sec < pinend.tv_sec)
+		return;
+	pinroom = 0;
+	updatesystray(); /* the bar is drawn right after this */
 }
 
 Client *
@@ -123,6 +155,8 @@ removesystrayicon(Client *i)
 {
 	Client **ii;
 
+	if (i->pinned && i->tags)
+		keeppinroom(iconswidth(1));
 	for (ii = &systray->icons; *ii && *ii != i; ii = &(*ii)->next);
 	*ii = i->next;
 	free(i);
@@ -150,7 +184,8 @@ addsystrayicon(Window w, long pin)
 	i->mon = selmon;
 	i->isfloating = 1; /* applysizehints: use the size hints */
 	i->tags = 1;
-	i->pinned = pin == PIN_FIRST;
+	if ((i->pinned = pin == PIN_FIRST))
+		pinroom = 0;
 	for (ii = &systray->icons; *ii && !i->pinned; ii = &(*ii)->next);
 	i->next = *ii;
 	*ii = i;
@@ -258,6 +293,7 @@ setupsystray(void)
 	                              0, DefaultDepth(dpy, screen), CopyFromParent,
 	                              DefaultVisual(dpy, screen), CWOverrideRedirect|CWBackPixel, &wa);
 	XMapWindow(dpy, systray->win);
+	keeppinroom(2 * bh + 3 * systrayspacing); /* the two buttons of quick-tray */
 	updatesystray();
 	sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime,
 	          netatom[NetSystemTray], systray->win, 0, 0);

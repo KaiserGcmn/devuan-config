@@ -10,6 +10,7 @@ static const int barpadding         = 6;        /* bar height: font height plus 
 static const int statuspadding      = 6;        /* left and right of every panel */
 static const int statusgap          = 3;        /* between two panels */
 static const int systrayspacing     = 2;        /* around the tray icons */
+static const int pinwait            = 10;       /* seconds the place of the pinned icons stays free for them */
 static const char *fonts[]          = { "Maple Mono:style=SemiBold:size=12" };
 static const char dmenufont[]       = "Maple Mono:style=Medium:size=13";
 

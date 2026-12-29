@@ -39,6 +39,8 @@ ends, or straight ones when Appearance is set to square corners.
 
 - The bar window has the class ("dwm", "dwm"); notif-center and quick-settings look for it.
 - A tray icon that docks with `0x51534231` in `data.l[3]` is pinned (quick-tray); all others are added on the right of the tray.
+- Since 2026-12-30 its place is kept free from the start of dwm and while quick-tray is started again
+  (`pinroom` in systray.h), so the tags do not jump; after `pinwait` seconds (config.h) without it the place is given up.
 - Since 2026-12-21 that pinned icon sits at the left end of the bar, before the tags, in a window of its own;
   the other icons stay in the tray on the right. The bar window then starts right of it (x > the monitor's x):
   quick-settings and notif-center open their panels at the left end when they see that.

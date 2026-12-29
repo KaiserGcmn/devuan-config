@@ -12,7 +12,7 @@ import time
 import room
 from watch import Watch
 
-# what is asked for, and an x in it, beside the running clock (without tray buttons the first ones are at the right end)
+# what is asked for, and an x in it, beside the running clock (r.side() turns the first ones round when they are at the left end)
 WINDOWS = ((['quick-settings', '(Super)'], 1600),      # told of it when the key went down, 90 ms before
            (['quick-settings'], 1600), (['notif-center'], 1720), (['bar-panel', 'time', '1700'], 1560),
            (['bar-panel', 'date', '1500'], 1500), (['bar-panel', 'cpu', '1000'], 1000), (['bar-panel', 'bat', '1500'], 1500),
@@ -31,7 +31,7 @@ def measure(args, middle):
                               stdout=subprocess.PIPE, stderr=r.errors)
     r.until(lambda: os.path.exists(SOCKET))
     time.sleep(0.4)
-    watch = Watch(r.env['DISPLAY'], middle)
+    watch = Watch(r.env['DISPLAY'], middle if args[0] in ('bar-panel', 'settings') else r.side(middle))
     subprocess.Popen([sys.executable, '-c', ASK % (room.LIB + '/lib', args)], env=r.env)
     seen = watch.run(1.2)
     with open(r.home + '/began') as f:

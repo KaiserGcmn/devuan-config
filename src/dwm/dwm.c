@@ -280,6 +280,7 @@ static void addsystrayicon(Window w, long pin);
 static void cleanupsystray(void);
 static int getsystraywidth(void);
 static int getpinwidth(void);
+static void checkpinroom(void);
 static void removesystrayicon(Client *i);
 static void resizerequest(XEvent *e);
 static void resizesystrayicon(Client *i, int w, int h);
@@ -2266,6 +2267,7 @@ updatestatus(void)
 			checktext[strcspn(checktext, "\n")] = '\0';
 		fclose(f);
 	}
+	checkpinroom();
 	drawbar(selmon);
 	if (systray && systray->stale)
 		updatesystray();

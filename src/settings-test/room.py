@@ -164,6 +164,18 @@ class Room(desk.Desk):
             if 'BadWindow' not in found.stderr:     # a window went away while it looked: it gives up then
                 return found.stdout.split()
 
+    def bar(self):
+        """Where dwm's bar with the tags starts: right of 0 when the two buttons, or the place kept for them, are before it."""
+        for w in self.do('xdotool', 'search', '--onlyvisible', '--class', '^dwm$').stdout.split():
+            about = dict(line.split('=') for line in self.do('xdotool', 'getwindowgeometry', '--shell', w).stdout.split() if '=' in line)
+            if int(about.get('HEIGHT', 0)) < 60:
+                return int(about['X'])
+        return None
+
+    def side(self, x):
+        """A place in a panel that opens over the two buttons, given as if it opened at the right end of the bar."""
+        return 1920 - x if self.bar() else x
+
     def until(self, test, seconds=8):
         end = time.monotonic() + seconds
         while time.monotonic() < end:

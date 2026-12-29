@@ -23,7 +23,8 @@ try:
 
     # opened by itself, without the waiting process
     p = r.program('notif-center')
-    seen = lambda: (r.screen('notifications').convert('L').crop((1200, 0, 1920, 1168)).point(lambda v: 255 * (v > 25)).getbbox() or (0, 1168))[1]
+    left = min(r.side(1200), r.side(1920))
+    seen = lambda: (r.screen('notifications').convert('L').crop((left, 0, left + 720, 1168)).point(lambda v: 255 * (v > 25)).getbbox() or (0, 1168))[1]
     r.say(r.until(lambda: r.windows('notif-center')) and r.until(lambda: 700 < seen() < 1000), 'the notifications have room for their list: from %d' % seen())
     p.terminate()
     r.until(lambda: p.poll() is not None)
