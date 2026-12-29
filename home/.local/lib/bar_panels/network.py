@@ -212,6 +212,12 @@ class Network:
             s_con = NM.SettingConnection.new()
             s_con.set_property(NM.SETTING_CONNECTION_INTERFACE_NAME, dev.get_iface())
             partial.add_setting(s_con)
+            # Without this NetworkManager 1.52 stays "connected" without an address when the router names
+            # another one at a renewal ("error -99 dispatching events"); so it connects again by itself.
+            s_ip4 = NM.SettingIP4Config.new()
+            s_ip4.set_property(NM.SETTING_IP_CONFIG_METHOD, 'auto')
+            s_ip4.set_property(NM.SETTING_IP_CONFIG_MAY_FAIL, False)
+            partial.add_setting(s_ip4)
             if psk:
                 sec = NM.SettingWirelessSecurity.new()
                 sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, 'sae' if n['sae'] else 'wpa-psk')
