@@ -41,6 +41,8 @@ def main():
         sys.exit(0 if sys.argv[1] in ('-h', '--help') else 2)
     child = os.fork()
     if child == 0:
+        from camera_app import early
+        early.begin(MARK % os.getpid())     # the camera needs longer than the window
         from camera_app.window import run
         os._exit(run(MARK % os.getpid()))
     # The camera goes off again even if the window crashes.

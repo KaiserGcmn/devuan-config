@@ -1,5 +1,6 @@
 """QR codes: the text of what zbar found, and the search in a picture file."""
 import re
+from urllib.parse import urlsplit
 
 import gi
 
@@ -100,6 +101,21 @@ def read_file(path):
             if found:
                 return found
     return []
+
+
+def link_of(text):
+    """(link, host) of a link to a web page, else (None, None). The host is where a browser really goes: it reads \\
+    as /, so https://evil.example\\@good.example leads to evil.example, and it leaves out line ends and tabs.
+    Letters of other alphabets that look like Latin ones show as xn--…"""
+    link = re.sub(r'[\t\r\n]', '', text.strip()).replace('\\', '/')
+    try:
+        parts = urlsplit(link)
+        host = parts.hostname if parts.scheme in ('http', 'https') else None
+        if host and not host.isascii():
+            host = host.encode('idna').decode()
+    except ValueError:              # also UnicodeError: no browser could go there
+        return None, None
+    return (link, host) if host and re.fullmatch(r'[a-z0-9._:-]+', host) else (None, None)
 
 
 def wifi_of(text):

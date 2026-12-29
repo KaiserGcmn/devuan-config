@@ -1,7 +1,8 @@
 """The window of the `camera` command (2026-12-23).
 
+early.py     starts the camera before the window is there
 window.py    the window and its modes
-preview.py   the moving picture of the camera
+preview.py   the moving picture of the camera; direct.py lets the graphics chip draw it
 clean.py     one photo without grain out of several pictures
 gallery.py   what was taken: look, play, copy, delete
 recorder.py  one video

@@ -9,7 +9,7 @@ import time
 from papers import far, photo, sheet
 from desk import held, qr
 from camera_app import clean, controls, document
-from camera_app.codes import read_file, wifi_of
+from camera_app.codes import link_of, read_file, wifi_of
 from gi.repository import GLib
 from PIL import Image, ImageChops, ImageStat
 
@@ -144,3 +144,10 @@ check('camera: everything by itself', c.values({}, 50) == [(B, 0), (G, 0), (AE, 
 hand = c.values({'time': 333, 'gain': 60, 'warmth': 9999}, 50)
 check('camera: by hand, first the switch', hand == [(B, 0), (AE, 1), (T, 300), (G, 60), (AW, 0), (W, 6500)], hand)
 check('camera: no stripes of lamps', [controls.steady(t, m) for t, m in ((333, 50), (333, 60), (149, 50), (40, 50), (100, 50))] == [300, 333, 100, 40, 100])
+# The button with the link names the host where a browser really goes.
+for text, host in (('https://www.neu.edu.tr/a?b=c#d', 'www.neu.edu.tr'), ('https://good.example@evil.example/', 'evil.example'),
+                   ('https://evil.example\\@good.example/', 'evil.example'), ('https://good.example\t.evil.example/', 'good.example.evil.example'),
+                   ('https://\u0430pple.com/', 'xn--pple-43d.com'), ('http://192.168.1.1:8080/', '192.168.1.1'), ('javascript:alert(1)', None),
+                   ('http://a b.example/', None), ('d\u00fcz metin', None), ('http://[', None)):
+    link, found = link_of(text)
+    check('link %r: %s' % (text, host), found == host and (link is None or '\\' not in link and '\t' not in link), (link, found))

@@ -16,8 +16,15 @@ TIMES = 10, 2500                        # 1 ms to a quarter of a second, in step
 SHARES = 'time', 'gamma'                # their sliders move by shares, else half of it would be in the first tenth
 FORGET = 'time', 'gain'                 # not remembered for the next start
 MAINS = 0x980918                    # lamps flicker with the mains: 1 is 50 Hz, 2 is 60 Hz
-QUERY, SET = 0xC0445624, 0xC008561C     # VIDIOC_QUERYCTRL, VIDIOC_S_CTRL
+SLOWER = 0x9A0903                   # 1: in the dark the camera may expose longer and send fewer pictures (20 a second, not 30)
+QUERY, GET, SET = 0xC0445624, 0xC008561B, 0xC008561C    # VIDIOC_QUERYCTRL, VIDIOC_G_CTRL, VIDIOC_S_CTRL
 UNUSABLE, INACTIVE = 0x0001 | 0x0004, 0x0010        # disabled or read only; not while the camera does it by itself
+
+
+def crisp(low, high, own):
+    """The camera is soft by itself. A third of the way to the sharpest shows twice the fine detail for hardly any
+    grain; half way and more draws lines around things (measured on 2026-12-25, 4 of 6 instead of 3)."""
+    return low, high, own + round((high - own) / 3)
 
 
 def steady(time, mains):
@@ -29,8 +36,9 @@ def steady(time, mains):
 class Controls:
     def __init__(self, node):
         self.node = node
-        self.ranges = {}            # key: (lowest, highest, the camera's own value)
+        self.ranges = {}            # key: (lowest, highest, what it is if the user chooses nothing)
         self.alone = {}             # key of BY_HAND: the value with which the camera does it by itself
+        self.slower = None          # what SLOWER was before, for the next program
         fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
         try:
             for key, _name, number in SETTINGS:
@@ -42,8 +50,14 @@ class Controls:
                         self.ask(fd, key, number, UNUSABLE)
                     if sliders[0][0] in self.ranges:
                         self.alone[group] = own[2]
+            if self.query(fd, SLOWER):
+                now = bytearray(struct.pack('Ii', SLOWER, 0))
+                fcntl.ioctl(fd, GET, now)
+                self.slower = struct.unpack('Ii', now)[1]
         finally:
             os.close(fd)
+        if 'sharpness' in self.ranges:
+            self.ranges['sharpness'] = crisp(*self.ranges['sharpness'])
         if 'time' in self.ranges:
             low, high, own = self.ranges['time']
             self.ranges['time'] = max(low, TIMES[0]), min(high, TIMES[1]), own
@@ -81,7 +95,8 @@ class Controls:
                               for key, _name, number in sliders if key in self.ranges]
         return found
 
-    def write(self, picture, mains):
+    def write(self, picture, mains, slower=None):
+        """slower: may the camera send fewer pictures in the dark? None: as it was before this program."""
         fd = os.open(self.node, os.O_RDWR | os.O_NONBLOCK)
         try:
             for number, value in self.values(picture, mains):
@@ -90,6 +105,8 @@ class Controls:
                 fcntl.ioctl(fd, SET, struct.pack('Ii', MAINS, 2 if mains == 60 else 1))
             except OSError:
                 pass                # not every camera has it
+            if self.slower is not None:
+                fcntl.ioctl(fd, SET, struct.pack('Ii', SLOWER, self.slower if slower is None else slower))
         finally:
             os.close(fd)
 

@@ -34,6 +34,7 @@ try:
     desk.check('it starts', desk.wait(lambda q: q.get('on') and q['page'] == 'view', 8) and not off())
     pid = desk.child(p)
     desk.check('50 Hz in the camera', value(0x980918) == 1)
+    desk.check('sharper than by itself', value(0x98091B) == 4, value(0x98091B))
     time.sleep(1)
     print('    load of one core: preview %.0f %%' % load(pid), flush=True)
     desk.wheel(900, 500, 5)

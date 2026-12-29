@@ -8,18 +8,18 @@ import sys
 import threading
 import time
 import traceback
-from urllib.parse import urlsplit
 
 from gi.repository import Gdk, GdkPixbuf, GLib, Gst, Gtk
 
 from bar_panels import colors, ui
 from bar_panels.common import STATE, out, run_async, spawn
 from bar_panels.devices import CAMERA_SWITCH, camera_state
-from .codes import BY_GSTREAMER, load, read_file, text_of, wifi_of
+from . import early
+from .codes import BY_GSTREAMER, link_of, load, read_file, text_of, wifi_of
 from .controls import BEGIN, BY_HAND, SETTINGS, SHARES, Controls, is_by_hand, remembered
 from .gallery import Gallery, folder, taken
 from .preview import Preview
-from .recorder import HARDWARE, Recorder
+from .recorder import HARDWARE, Recorder, prepare
 from .zoom import Zoom
 try:
     from . import clean, document
@@ -28,10 +28,6 @@ except ImportError as e:            # no Pillow: no documents, and a photo is on
     print('camera: %s' % e, file=sys.stderr)
     clean = document = None
 
-SOURCE = 'v4l2src name=source device=%s ! image/jpeg,width=1920,height=1080,framerate=30/1'
-# The driver says 16 to 235 for black to white, but the pictures use 0 to 255: they would get too dark.
-RANGE = ' ! capssetter caps=image/jpeg,colorimetry=1:4:7:1'
-NODES = '/sys/class/video4linux'
 CHOICES = os.path.join(STATE, 'camera-window.json')
 MODES = (('photo', 'Photo'), ('video', 'Video'), ('qr', 'QR code')) + ((('doc', 'Document'),) if document else ())
 TIMERS = (0, 3, 5, 10)
@@ -74,18 +70,6 @@ button.cam-last { padding: 0; border: 1px solid #2b3238; }
 button.cam-last:hover { border-color: #6baaee; }
 .camera label.cam-value { font-size: 9pt; color: #6baaee; }
 """
-
-
-def camera_node():
-    """/dev/videoN of the first camera; its other nodes carry only data about the picture."""
-    try:
-        for name in sorted(os.listdir(NODES)):
-            with open(os.path.join(NODES, name, 'index')) as f:
-                if f.read().strip() == '0' and os.access('/dev/' + name, os.R_OK | os.W_OK):
-                    return '/dev/' + name
-    except OSError:
-        pass
-    return None
 
 
 def new_file(where, end):
@@ -153,12 +137,13 @@ class Window(Gtk.ApplicationWindow):
         self.set_default_size(960, 620)
         self.set_icon_name('camera-photo')
         ui.styled(self, 'camera')
-        self.choice = {'mode': 'photo', 'mirror': True, 'sound': True, 'timer': 0, 'picture': {}, 'mains': 50, 'clean': True}
+        self.choice = {'mode': 'photo', 'mirror': False, 'sound': True, 'timer': 0, 'picture': {}, 'mains': 50, 'clean': True, 'smooth': True}
         self.read_choices()
         self.pipe = self.recorder = self.caps = self.controls = None
         self.wanted = []                # each gets the next picture of the camera
         self.count = self.counting = self.clock = self.waiting = self.hint_source = self.looking = self.writing = 0
         self.codes, self.at, self.from_file = [], 0, False      # the QR codes on the card
+        self.link = None                # the one that Open opens
         self.chooser = None
         self.last_folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~')
         self.wifi = self.joiner = None  # the network of the QR code that is shown
@@ -182,7 +167,7 @@ class Window(Gtk.ApplicationWindow):
 
     # -------- layout
     def build(self):
-        self.view = self.preview = Preview()    # the picture of the camera
+        self.view = self.preview = Preview(self.open_camera)    # the picture of the camera
         self.note = ui.text_label('', 0.5, 'cam-note')
         self.note.set_line_wrap(True)
         self.note.set_justify(Gtk.Justification.CENTER)
@@ -255,7 +240,7 @@ class Window(Gtk.ApplicationWindow):
         self.code_text.set_lines(5)
         self.code_text.set_max_width_chars(56)
         self.code_copy = button('Copy', self.copy_code, 'qs-btn')
-        self.code_open = button('Open', lambda: spawn(['xdg-open', self.codes[self.at]]), 'qs-btn', 'primary')
+        self.code_open = button('Open', lambda: spawn(['xdg-open', self.link]), 'qs-btn', 'primary')
         self.code_join = button('Connect', self.join_wifi, 'qs-btn', 'primary')
         self.code_note = ui.text_label('', 0.0, 'cam-name')
         self.code_next = button('', lambda: self.show_code((self.at + 1) % len(self.codes)), 'qs-btn')
@@ -296,8 +281,11 @@ class Window(Gtk.ApplicationWindow):
         photos, self.cleans = self.choice_row('Clean photos', 'A photo is put together from 8 pictures, in the dark from 16 and '
                                               'made brighter: up to half of the grain goes. Off: one picture, as the camera made it',
                                               ((False, 'Off'), (True, 'On')), lambda on: self.choose(clean=on))
+        dark, self.smooths = self.choice_row('In the dark', 'Smooth: always 30 pictures a second. Bright: the camera takes its time, '
+                                             'about 20 pictures a second, and what moves is blurred',
+                                             ((True, 'Smooth'), (False, 'Bright')), lambda on: self.choose(smooth=on))
         lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        for w in (ui.text_label('Picture', 0.0, 'cam-title'), self.sliders, mains, *((photos,) if clean else ()),
+        for w in (ui.text_label('Picture', 0.0, 'cam-title'), self.sliders, mains, dark, *((photos,) if clean else ()),
                   button('Back to normal', lambda: self.choose(picture={}), 'qs-btn')):
             lines.pack_start(w, False, False, 0)
         page = Gtk.ScrolledWindow()         # in a small window it is higher than the picture
@@ -429,14 +417,16 @@ class Window(Gtk.ApplicationWindow):
 
     def choose(self, **values):
         if self.recorder or self.counting:      # not in the middle of it, except how it looks
-            values = {k: v for k, v in values.items() if k in ('mirror', 'picture', 'mains', 'clean')}
+            values = {k: v for k, v in values.items() if k in ('mirror', 'picture', 'mains', 'clean', 'smooth')}
         if not values:
             return
         self.choice.update(values)
         if not self.writing:                    # a slider that is moved asks for this very often
             self.writing = GLib.timeout_add(400, self.write_choices)
-        if self.controls and ('picture' in values or 'mains' in values):
+        if self.controls and values.keys() & {'picture', 'mains', 'smooth'}:
             self.write_controls()
+        if values.get('mode') == 'video':
+            prepare()
         self.show_choices()
 
     def next_timer(self):
@@ -461,7 +451,7 @@ class Window(Gtk.ApplicationWindow):
         self.sound.set_sensitive(idle)
         self.timer.set_sensitive(idle)
         self.timer.set_visible(c['mode'] != 'qr')
-        for buttons, value in ((self.mains, c['mains']), (self.cleans, c['clean'])):
+        for buttons, value in ((self.mains, c['mains']), (self.cleans, c['clean']), (self.smooths, c['smooth'])):
             for name, b in buttons.items():
                 ui.set_class(b, 'on', name == value)
         for group, (buttons, sliders) in self.by_hand.items():
@@ -472,7 +462,7 @@ class Window(Gtk.ApplicationWindow):
         self.settings.set_sensitive(live)
         ui.set_class(self.settings, 'on', self.settings_card.get_visible())
         if live:
-            self.flip.set_property('video-direction', 'horiz' if c['mirror'] else 'identity')
+            self.show_zoom()
             self.scan.set_property('drop', c['mode'] != 'qr')
         if c['mode'] != 'qr':
             self.close_code()
@@ -564,7 +554,7 @@ class Window(Gtk.ApplicationWindow):
     def write_controls(self):
         picture = self.choice['picture']
         try:
-            self.controls.write(picture, self.choice['mains'])
+            self.controls.write(picture, self.choice['mains'], not self.choice['smooth'])
         except OSError as e:
             self.show_error('The camera did not take the setting: %s' % e.strerror)
         for key, scale in self.scales.items():      # after "Back to normal"
@@ -572,8 +562,8 @@ class Window(Gtk.ApplicationWindow):
                 scale.set_value(self.shown_value(key, self.controls.ranges[key][2]))
 
     def let_go(self):
-        """The exposure is automatic again for the next program."""
-        if self.controls and is_by_hand(self.choice['picture'], 'exposure'):
+        """For the next program the exposure is automatic again, and as slow in the dark as it was."""
+        if self.controls:
             try:
                 self.controls.write(remembered(self.choice['picture']), self.choice['mains'])
             except OSError as e:
@@ -605,16 +595,18 @@ class Window(Gtk.ApplicationWindow):
             with open(self.get_application().mark, 'w'):    # the command turns it off again
                 pass
             run_async(['sudo', '-n', CAMERA_SWITCH, 'on'], done)
+            if HARDWARE:
+                self.preview.is_direct()        # takes 70 ms the first time, and the camera is not there yet
 
     def wait_for_node(self, end):
         self.waiting = 0
-        node = camera_node()
+        node = early.camera_node()
         if node:
             self.start(node)
         elif time.monotonic() > end:
             self.say('The camera did not answer.')
         else:
-            self.waiting = GLib.timeout_add(100, self.wait_for_node, end)
+            self.waiting = GLib.timeout_add(20, self.wait_for_node, end)
         return False
 
     def start(self, node):
@@ -626,29 +618,33 @@ class Window(Gtk.ApplicationWindow):
         self.fill_settings()
         if self.controls:
             self.write_controls()
-        # The graphics chip does everything at once: decode, mirror, scale to the window, RGB. Only with
-        # this label of the input and the one in fit() the colours are right.
-        decode = 'capssetter caps=image/jpeg,colorimetry=1:4:16:4 ! jpegparse ! vajpegdec ! videocrop name=crop ' \
-            '! vapostproc name=flip' if HARDWARE else \
-            'jpegdec ! videocrop name=crop ! videoscale ! videoflip name=flip ! videoconvert'
+        # At best the graphics chip only decodes, and preview.py does the rest. Else it does everything at once
+        # here: decode, mirror, scale to the window, RGB. Only with this label of the input and the one in
+        # fit() the colours are right then.
+        decode = 'jpegparse ! vajpegdec ! video/x-raw(memory:DMABuf)' if HARDWARE and self.preview.is_direct() else \
+            'capssetter caps=image/jpeg,colorimetry=1:4:16:4 ! jpegparse ! vajpegdec ! videocrop name=crop ' \
+            '! vapostproc name=flip ! capsfilter name=size' if HARDWARE else \
+            'jpegdec ! videocrop name=crop ! videoscale ! videoflip name=flip ! videoconvert ! capsfilter name=size'
         # Without enable-last-sample=false the sink copies its last picture when the zoom, the mirror or the
         # size changes, and Intel's video driver (iHD) crashes in that copy from time to time.
-        self.pipe = Gst.parse_launch(
-            (SOURCE % node if '%s' in SOURCE else SOURCE) + RANGE + ' ! tee name=t '
-            't. ! queue max-size-buffers=2 leaky=downstream ! valve name=show ! ' + decode +
-            ' ! capsfilter name=size ! appsink name=picture emit-signals=true sync=false async=false max-buffers=1 drop=true '
-            'enable-last-sample=false '
-            't. ! queue max-size-buffers=4 leaky=downstream ! appsink name=frames emit-signals=true sync=false '
-            'max-buffers=4 drop=true '
-            't. ! queue max-size-buffers=1 leaky=downstream ! valve name=scan drop=true ! videorate drop-only=true '
+        pipe = self.pipe = early.take(node) or early.new_pipeline(node)
+        branches = [Gst.parse_bin_from_description(text, True) for text in (
+            'queue max-size-buffers=2 leaky=downstream ! valve name=show ! ' + decode +
+            ' ! appsink name=picture emit-signals=true sync=false async=false max-buffers=1 drop=true '
+            'enable-last-sample=false',
+            'queue max-size-buffers=4 leaky=downstream ! appsink name=frames emit-signals=true sync=false '
+            'max-buffers=4 drop=true',
+            'queue max-size-buffers=1 leaky=downstream ! valve name=scan drop=true ! videorate drop-only=true '
             '! image/jpeg,framerate=%d/1 ! jpegdec ! videocrop name=search ! videoscale ! video/x-raw,width=1280,height=720 '
-            '! videoconvert ! zbar binary=true ! fakesink sync=false async=false enable-last-sample=false' % SCANS)
+            '! videoconvert ! zbar binary=true ! fakesink sync=false async=false enable-last-sample=false' % SCANS)]
+        for branch in branches:
+            pipe.add(branch)
         self.flip, self.scan, self.shown = (self.pipe.get_by_name(name) for name in ('flip', 'scan', 'show'))
         self.shown.set_property('drop', self.hidden)
         self.fit()
         self.show_zoom()
         self.pipe.get_by_name('frames').connect('new-sample', self.on_frame)
-        self.pipe.get_by_name('picture').connect('new-sample', self.preview.on_picture)
+        self.preview.attach(self.pipe.get_by_name('picture'))
         bus = self.pipe.get_bus()
         bus.add_signal_watch()
         bus.connect('message::error', self.on_error)
@@ -656,7 +652,12 @@ class Window(Gtk.ApplicationWindow):
         self.wanted = [lambda _jpeg: self.pages.set_visible_child_name('view')]     # show it once there is a picture
         self.looking = GLib.timeout_add(1000, self.look_for_cover)
         self.show_choices()
-        self.pipe.set_state(Gst.State.PLAYING)
+        for branch in branches:         # the pictures may come already, so it has to be ready before it is linked
+            branch.sync_state_with_parent()
+            pipe.get_by_name('t').link(branch)
+        pipe.set_state(Gst.State.PLAYING)
+        if self.choice['mode'] == 'video':
+            prepare()
 
     def on_room(self, _w, space):
         if (space.width, space.height) != self.room:
@@ -668,7 +669,7 @@ class Window(Gtk.ApplicationWindow):
         """Let the graphics chip make the preview as small as it is shown: scaling it down later costs three
         times as much. Above 1280 it is the other way round, there a smaller picture is cheaper to draw."""
         self.fitting = 0
-        if self.pipe:
+        if self.pipe and self.pipe.get_by_name('size'):
             width, height = max(160, min(1280, self.room[0])), max(90, min(720, self.room[1]))
             if width * 9 > height * 16:
                 width = round(height * 16 / 9)
@@ -677,7 +678,7 @@ class Window(Gtk.ApplicationWindow):
             caps = Gst.Caps.from_string('video/x-raw,format=BGRx,width=%d,height=%d' % (width, height) +
                                         (',colorimetry=(string)2:1:7:1' if HARDWARE else ''))
             size = self.pipe.get_by_name('size')
-            if self.pipe.get_state(0)[1] == Gst.State.NULL:
+            if size.get_state(0)[1] == Gst.State.NULL:
                 size.set_property('caps', caps)
             else:       # between two pictures, as in Zoom.apply(): a picture on its way would have the old size
                 self.flip.get_static_pad('sink').add_probe(
@@ -691,6 +692,9 @@ class Window(Gtk.ApplicationWindow):
 
     def show_zoom(self):
         if self.pipe:
+            self.preview.look(self.zoom.part(), self.choice['mirror'])
+            if self.flip:
+                self.flip.set_property('video-direction', 'horiz' if self.choice['mirror'] else 'identity')
             for crop in (self.pipe.get_by_name('crop'), self.pipe.get_by_name('search'), self.recorder and self.recorder.crop):
                 if crop:
                     self.zoom.apply(crop)
@@ -804,6 +808,9 @@ class Window(Gtk.ApplicationWindow):
     def on_error(self, _bus, message):
         error, detail = message.parse_error()
         print('camera: %s (%s)' % (error.message, detail), file=sys.stderr)
+        if not error.matches(Gst.ResourceError.quark(), error.code) and self.preview.give_up():
+            self.open_camera()
+            return
         self.close_camera()
         self.close_code()
         if error.matches(Gst.ResourceError.quark(), Gst.ResourceError.BUSY) or 'busy' in (detail or '').lower():
@@ -858,11 +865,7 @@ class Window(Gtk.ApplicationWindow):
         self.code_note.hide()
         self.code_next.set_label('Next (%d of %d)' % (at + 1, len(self.codes)))
         self.code_next.set_visible(len(self.codes) > 1)
-        try:
-            link = urlsplit(text)
-            host = link.hostname if link.scheme in ('http', 'https') else None
-        except ValueError:
-            host = None
+        self.link, host = link_of(text)
         self.code_open.set_visible(bool(host))
         if host:                    # say where it really leads
             self.code_open.set_label('Open %s' % (host if len(host) < 40 else host[:4] + '…' + host[-34:]))
@@ -1164,13 +1167,17 @@ class Window(Gtk.ApplicationWindow):
             self.show_error('No video: %s' % (getattr(e, 'strerror', None) or getattr(e, 'message', e)))
             return
         self.first = None
-        if self.choice['sound'] and 'yes' in out(['pactl', 'get-source-mute', '@DEFAULT_SOURCE@']):
-            self.show_hint('The microphone is muted: this video has no sound.')
+        if self.choice['sound']:
+            self.work(lambda: out(['pactl', 'get-source-mute', '@DEFAULT_SOURCE@']), self.tell_muted)
         self.wanted.append(lambda jpeg: setattr(self, 'first', self.zoom.cut(jpeg)))
         self.show_time()
         self.time.show()
         self.clock = GLib.timeout_add(250, self.show_time)
         self.show_choices()
+
+    def tell_muted(self, answer, _error):
+        if self.recorder and 'yes' in (answer or ''):
+            self.show_hint('The microphone is muted: this video has no sound.')
 
     def show_time(self):
         if self.recorder and not self.recorder.stopping:

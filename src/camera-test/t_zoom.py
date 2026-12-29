@@ -14,15 +14,14 @@ at = lambda image, x, y: image.getpixel((x, y))[:2]
 apart = lambda a, b: max(abs(p - q) for p, q in zip(a, b))
 try:
     p = desk.camera(PICTURE=desk.home + '/where.png')
-    desk.key('m')
-    if at(desk.screen('a'), 200, 500)[0] > at(desk.screen('a'), 1700, 500)[0]:      # the mirror was off
-        desk.key('m')
+    left, right = (at(desk.screen('a'), x, 500)[0] for x in (200, 1700))
+    desk.check('not mirrored unless it is asked for', left < right - 40, (left, right))
     whole = desk.screen('whole')
     desk.check('no sign without zoom', '×' not in desk.texts())
     desk.wheel(500, 300, 5)
     now, near = desk.see(), desk.screen('near')
     desk.check('5 clicks: 2 times', now['zoom'][2] == 960 and '2.0×' in now['texts'], (now['zoom'], now['texts']))
-    desk.check('the graphics chip cuts, the preview keeps its size', now['fast'] and now['preview'] == [1280, 720], now)
+    desk.check('the graphics chip cuts, the preview keeps its size', now['fast'] and now['preview'] == ([1920, 1080] if now['direct'] else [1280, 720]), now)
     desk.check('what is under the pointer stays', apart(at(whole, 500, 300), at(near, 500, 300)) < 4, (at(whole, 500, 300), at(near, 500, 300)))
     desk.check('the rest is larger', at(near, 1700, 300)[0] < at(whole, 1700, 300)[0] - 40)
     desk.key('space')

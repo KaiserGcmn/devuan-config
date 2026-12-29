@@ -8,22 +8,24 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, '/home/%s/.local/lib' % os.environ['REAL_USER'])
 if os.environ.get('CAMERA_LIB'):       # a copy to try before it is installed
     sys.path.insert(0, os.environ['CAMERA_LIB'])
-from camera_app import controls, recorder, window
+from camera_app import controls, early, recorder, window
 from gi.repository import Gdk, GLib, Gst
 import bar_panels.network
 import spy
+if os.environ.get('CHIP'):
+    import shared       # noqa: F401
 
 HOME, picture = os.environ['HOME'], os.environ.get('PICTURE', 'bars')
 if picture != 'camera':
     size = 'format=I420,width=1920,height=1080,framerate=30/1,colorimetry=(string)1:4:7:1'
-    window.SOURCE = 'videotestsrc is-live=true pattern=smpte ! video/x-raw,%s ! timeoverlay font-desc="Sans 60" ! jpegenc' % size \
+    early.SOURCE = 'videotestsrc is-live=true pattern=smpte ! video/x-raw,%s ! timeoverlay font-desc="Sans 60" ! jpegenc' % size \
         if picture == 'bars' else \
         'multifilesrc location=%s start-index=0 stop-index=7 loop=true caps="image/jpeg,framerate=30/1" ! identity sleep-time=33000 ' \
         '! image/jpeg,width=1920,height=1080' % picture if '%' in picture else \
         'filesrc location=%s ! pngdec ! imagefreeze is-live=true ! videoconvert ! video/x-raw,%s ! jpegenc quality=92' % (picture, size)
     recorder.SOUND = 'audiotestsrc is-live=true freq=440'
-    window.camera_state = lambda: os.environ.get('STATE', 'on')
-    window.camera_node = lambda: '/dev/null'
+    early.camera_state = window.camera_state = lambda: os.environ.get('STATE', 'on')
+    early.camera_node = lambda: '/dev/null' if window.camera_state() == 'on' else None
 
     class Controls(controls.Controls):
         def __init__(self, node):       # as the laptop's camera
@@ -32,9 +34,9 @@ if picture != 'camera':
                            'warmth': (2800, 6500, 4600)}
             self.alone = {'exposure': 3, 'white': 1}
 
-        def write(self, picture, mains):
+        def write(self, picture, mains, slower=None):
             with open(HOME + '/controls', 'a') as f:
-                f.write(json.dumps([picture, mains, self.values(picture, mains)]) + '\n')
+                f.write(json.dumps([picture, mains, self.values(picture, mains), slower]) + '\n')
     window.Controls = Controls
 
 
@@ -86,10 +88,11 @@ def more(w, found):
     if isinstance(w, window.Window):
         pinch(w)
         size = w.pipe and w.pipe.get_by_name('picture').get_static_pad('sink').get_current_caps()
+        direct, crop = w.pipe and w.preview.direct, w.pipe and w.pipe.get_by_name('crop')
         found.update(on=w.pipe is not None and w.pipe.get_state(0)[1] == Gst.State.PLAYING, page=w.pages.get_visible_child_name(),
-                     zoom=w.zoom.box(), fast='memory:VAMemory' in (w.pipe and w.pipe.get_by_name('crop').get_static_pad('src').get_current_caps() or Gst.Caps()).to_string(),
+                     zoom=w.zoom.box(), fast=bool(direct) or 'memory:VAMemory' in (crop and crop.get_static_pad('src').get_current_caps() or Gst.Caps()).to_string(), direct=bool(direct),
                      hidden=w.hidden, busy=w.taking or w.cleaning > 0, sheets=len(w.sheets), corners=w.editor and w.editor.corners,
-                     preview=[size.get_structure(0).get_int(k)[1] for k in ('width', 'height')] if size else None)
+                     preview=list(direct.size) if direct else [size.get_structure(0).get_int(k)[1] for k in ('width', 'height')] if size else None)
         if w.editor and w.editor.image:
             left, top, scale = w.editor.place()
             x, y = w.editor.view.translate_coordinates(w, 0, 0)
@@ -113,6 +116,7 @@ def pinch(w):
 
 run = window.run
 window.run = lambda mark: (GLib.timeout_add(60, spy.write, more), run(mark))[1]
-command = '/home/%s/.local/bin/camera' % os.environ['REAL_USER']
+command = '%s/bin/camera' % os.path.dirname(os.environ['CAMERA_LIB']) if os.environ.get('CAMERA_LIB') else \
+    '/home/%s/.local/bin/camera' % os.environ['REAL_USER']
 with open(command) as f:
     exec(compile(f.read(), command, 'exec'), {'__name__': '__main__', '__file__': command})

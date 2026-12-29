@@ -23,6 +23,11 @@ class Zoom:
         """Left, top, width and height of the part, in pixels of the camera."""
         return (int(self.left) & ~1, int(self.top) & ~1, *self.size())
 
+    def part(self):
+        """The same as shares of the camera's picture."""
+        left, top, width, height = self.box()
+        return left / WIDTH, top / HEIGHT, width / WIDTH, height / HEIGHT
+
     def place(self, left, top):
         width, height = self.size()
         self.left, self.top = max(0, min(WIDTH - width, left)), max(0, min(HEIGHT - height, top))

@@ -15,6 +15,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REAL = os.path.expanduser('~')
+CHIP = os.environ.get('CHIP', '')      # 1: a hidden X server where the graphics chip draws by itself
 KEEP = os.environ.get('SHOTS')          # a folder for the pictures of the screen, if they are wanted
 PARENT = """import ctypes, time
 x = ctypes.CDLL('libX11.so.6'); x.XOpenDisplay.restype = ctypes.c_void_p
@@ -24,19 +25,28 @@ x.XSync(d, 0); print(w, flush=True); time.sleep(100000)"""
 
 class Desk:
     def __init__(self, number, sound='null'):
-        self.name, self.bad, self.running = os.path.basename(sys.argv[0])[:-3], 0, []
+        self.name, self.bad, self.running = os.path.basename(sys.argv[0])[:-3] + (' chip' if CHIP else ''), 0, []
+        number += 100 if CHIP else 0
         self.home = tempfile.mkdtemp(prefix='camera-test-')
         for d in ('run', 'bin', 'Pictures'):
             os.makedirs(os.path.join(self.home, d), 0o700)
         os.symlink(REAL + '/.themes', self.home + '/.themes')
         self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
                     'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config',
-                    'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'REAL_USER': getpass.getuser()}
-        parent = self.start([sys.executable, '-I', '-c', PARENT], os.environ, stdout=subprocess.PIPE, text=True)
-        self.start(['Xephyr', self.env['DISPLAY'], '-parent', parent.stdout.readline().strip(), '-screen', '1920x1200', '-dpi', '96',
-                    '-ac', '-noreset', '-nolisten', 'tcp', '-br'], os.environ, stderr=subprocess.DEVNULL)
+                    'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'CHIP': CHIP, 'GDK_BACKEND': 'x11', 'REAL_USER': getpass.getuser()}
+        if CHIP:                # Xephyr has no DRI3, so the graphics chip could not draw by itself there
+            env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
+            self.start(['cage', '--', 'Xwayland', self.env['DISPLAY'], '-dpi', '96', '-ac', '-noreset', '-nolisten', 'tcp', '-br'],
+                       dict(env, XDG_RUNTIME_DIR=self.home + '/run', WLR_BACKENDS='headless', WLR_LIBINPUT_NO_DEVICES='1', WLR_RENDERER='gles2'),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            parent = self.start([sys.executable, '-I', '-c', PARENT], os.environ, stdout=subprocess.PIPE, text=True)
+            self.start(['Xephyr', self.env['DISPLAY'], '-parent', parent.stdout.readline().strip(), '-screen', '1920x1200', '-dpi', '96',
+                        '-ac', '-noreset', '-nolisten', 'tcp', '-br'], os.environ, stderr=subprocess.DEVNULL)
         while self.do('xdpyinfo').returncode:
             time.sleep(0.1)
+        if CHIP:
+            self.do('xrandr', '--output', 'XWAYLAND0', '--mode', '1920x1200')
         bus = self.start(['dbus-daemon', '--session', '--nofork', '--print-address=1'], stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True)
         self.env['DBUS_SESSION_BUS_ADDRESS'] = bus.stdout.readline().strip()
