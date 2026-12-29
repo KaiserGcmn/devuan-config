@@ -23,7 +23,7 @@ import time
 COMMAND = [
     '/usr/local/bin/spoofdpi', '--listen-addr', '127.0.0.1:9080',
     '--dns-mode', 'https', '--dns-https-url', 'https://1.1.1.1/dns-query',
-    '--dns-qtype', 'ipv4', '--dns-cache', '--https-split-mode', 'first-byte',
+    '--ipv6=false', '--desync-tls-split-mode', 'first-byte',
     '--no-tui', '--log-level', 'error',
 ]
 IP = '/usr/bin/ip'

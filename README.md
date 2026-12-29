@@ -29,7 +29,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Local history of these files | own | `home/.local/bin/file-history` |
 | Checks that the fixes of this laptop are still in place (badge in the bar, notices about updates that need a rebuild) | [system-check](https://github.com/KaiserGcmn/system-check), own | `system/usr/local/bin/system-check`, `system/etc/system-check` |
 | Kernel 7.3 built by hand: config, steps, small initramfs | | `src/kernel`, `system/etc/initramfs-tools` |
-| Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.5.5, install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
+| Settings for SpoofDPI: starts at login, used by Floorp, VS Code and Discord | [SpoofDPI](https://github.com/xvzc/SpoofDPI) 1.7.0 or newer (1.8.2 here), install it yourself | `system/usr/local/bin/spoofdpi-launch`, `home/.config/floorp`, `home/.local/bin/discord` |
 | Firewall | nftables | `system/etc/nftables.conf`, `system/etc/init.d/host-firewall` |
 | Quicker start of this laptop: GRUB loads the kernel before its menu, the start scripts wait for the display instead of every USB device | own | `system/etc/grub.d`, `system/etc/init.d/eudev` |
 | Drivers: mute LED, USB-C ports missing at boot (ASUS B3405CCA, Linux 7.3), NVMe behind Intel VMD (Linux 6.12 only) | | `src/expertbook-mute-led`, `src/expertbook-ucsi`, `src/vmd-mtl016` |
