@@ -1,0 +1,17 @@
+#!/bin/sh
+# bottom in the colours of the Appearance page. The appearance command writes them from
+# ~/.config/bottom/bottom.toml; without a choice that file is used as it is.
+colours=${XDG_CONFIG_HOME:-$HOME/.config}/appearance/bottom.toml
+real=
+for folder in /usr/local/bin /usr/bin "$HOME/.cargo/bin"; do
+    [ -n "$real" ] || [ ! -x "$folder/btm" ] || real=$folder/btm
+done
+if [ -z "$real" ]; then
+    echo "bottom is not installed: https://github.com/ClementTsang/bottom" >&2
+    exit 127
+fi
+case " $* " in
+    *" -C"*|*" --config"*) ;;
+    *) [ ! -r "$colours" ] || set -- --config_location "$colours" "$@" ;;
+esac
+exec "$real" "$@"

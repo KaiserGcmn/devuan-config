@@ -14,14 +14,15 @@
   appearance wallpaper WHERE      choose a picture or video; WHERE is desktop, login or lock
 
 The page "Appearance" of quick-settings does the same with the mouse. How the colours are made
-is described in bar_panels/colors.py. The original files are never changed, except one line each
-in xsettingsd.conf (the theme's name, animations) and two in flameshot.ini. Everything else that
+is described in bar_panels/colors.py. The original files are never changed, except single lines:
+two in xsettingsd.conf (the theme's name, animations), two in flameshot.ini and one in qt5ct.conf
+(the file with VLC's colours). Everything else that
 is written lies in ~/.config/appearance, ~/.config/dunst/dunstrc.d/90-appearance.conf,
 ~/.themes/AMOLED-Black-* and /usr/local/share/login-screen/colors, and "default" removes it
 (own themes stay).
 
 What follows at once: the bar, the tray buttons, notifications, GTK programs and open terminals.
-Panels, the program menu, the lock and the login screen follow the next time they open.
+Panels, the program menu, the lock, the login screen, btm and VLC follow the next time they open.
 """
 import fcntl
 import glob
@@ -46,6 +47,10 @@ LOGIN_TABLE = '/usr/local/share/login-screen/colors'        # for the login scre
 TERMINAL = os.path.join(FOLDER, 'Xresources')
 PROMPT = os.path.join(FOLDER, 'prompt.sh')                  # read by ~/.bashrc
 FASTFETCH = os.path.join(FOLDER, 'fastfetch.jsonc')
+BOTTOM = os.path.join(FOLDER, 'bottom.toml')                # read by ~/.local/bin/btm
+QT = os.path.join(FOLDER, 'qt.conf')                        # for programs with qt5ct: ~/.local/bin/vlc
+QT_ORIGINAL = '/usr/share/qt5ct/colors/amoled-black.conf'
+QT5CT = os.path.join(CONFIG, 'qt5ct', 'qt5ct.conf')
 ICONS = os.path.join(FOLDER, 'icons')
 DUNSTRC = os.path.join(CONFIG, 'dunst', 'dunstrc')
 DUNST = os.path.join(CONFIG, 'dunst', 'dunstrc.d', '90-appearance.conf')
@@ -153,6 +158,24 @@ def fastfetch(look):
                    for k in (1, 3, 5))
         return '38;2;%d;%d;%d' % (r, g, b)
     new = re.sub(r'38;2;(\d{1,3});(\d{1,3});(\d{1,3})', one, text)
+    return new if new != text else None
+
+
+def bottom(look):
+    text = load(os.path.join(CONFIG, 'bottom', 'bottom.toml'))
+    if text is None:
+        return None
+    green = colors.TERMINAL['term_green'][1]        # a meaning, but pale enough to pass for a text colour
+    new = colors.shown(look.settings, 'term_green').join(look.text(part) for part in text.split(green))
+    return new if new != text else None
+
+
+def qt(look):
+    """The palette for Qt; its colours are written as #aarrggbb."""
+    text = load(QT_ORIGINAL)
+    if look.plain or text is None:
+        return None
+    new = re.sub('#([0-9a-f]{2})([0-9a-f]{6})', lambda m: '#' + m[1] + look.colour('#' + m[2])[1:], text)
     return new if new != text else None
 
 
@@ -334,6 +357,12 @@ def apply(settings, resume=False):
     terminal_changed = store(TERMINAL, terminal(term))
     store(PROMPT, prompt(term))
     store(FASTFETCH, fastfetch(term))
+    store(BOTTOM, bottom(term))
+    palette = qt(apps)
+    store(QT, palette)
+    # Only if it is ours: another palette chosen in qt5ct stays.
+    edit(QT5CT, [('color_scheme_path=(?=(?:%s|%s)$)' % (re.escape(QT_ORIGINAL), re.escape(QT)),
+                  QT if palette else QT_ORIGINAL)])
     rules, icons = dunst(notify)
     write_icons(icons)
     dunst_changed = store(DUNST, rules)

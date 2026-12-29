@@ -1,0 +1,87 @@
+"""The appearance command: the files it writes for btm and Qt programs, and the corners of claude-askpass."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+LIB = os.environ.get('LIB') or os.path.expanduser('~/.local')
+REAL, home = os.path.expanduser('~'), tempfile.mkdtemp(prefix='look-test-')
+os.environ.update(HOME=home, XDG_CONFIG_HOME=home + '/.config')
+os.environ.pop('DISPLAY', None)             # nothing of the running desktop is told
+
+
+def say(good, text):
+    print('ok ' if good else 'BAD', text)
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), '%s/bin/%s' % (LIB, name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def read(path):
+    try:
+        with open(home + '/.config/' + path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+try:
+    for part in ('bottom/bottom.toml', 'qt5ct/qt5ct.conf'):
+        os.makedirs(os.path.dirname(home + '/.config/' + part))
+        shutil.copy(REAL + '/.config/' + part, home + '/.config/' + part)
+    sys.path.insert(0, LIB + '/lib')
+    ap = load('appearance')
+    ap.LOGIN_TABLE = home + '/login'        # not the one of this computer
+    palette = home + '/.config/appearance/qt.conf'
+    qt5ct = re.sub('(?m)^color_scheme_path=.*', 'color_scheme_path=' + ap.QT_ORIGINAL, read('qt5ct/qt5ct.conf'))
+    ap.store(ap.QT5CT, qt5ct)
+    bottom = read('bottom/bottom.toml')
+    blues = lambda text: re.findall('(?i)6baaee|508fec|5aa9ff|3d8bff', text or '')
+    choose = lambda **s: ap.choose(ap.colors.clean({**ap.colors.DEFAULT, **s}))
+
+    choose(accent='#e0483e', background='#020305', text='#dedede', corners='square')
+    new = read('appearance/bottom.toml')
+    say(new and '"#e0483e"' in new and not blues(new) and blues(bottom), 'btm: the accent instead of the blues')
+    say(new and len(new.splitlines()) == len(bottom.splitlines()) and '#8ac5a5' in new, 'btm: the rest stays')
+    new = read('appearance/qt.conf')
+    lists = lambda text: [len(line.split(',')) for line in text.splitlines() if '=' in line]
+    with open(ap.QT_ORIGINAL) as f:
+        old = f.read()
+    say(new and not blues(new) and lists(new) == lists(old) and len(re.findall('#ff[0-9a-f]{6}', new)) == sum(lists(old)),
+        'Qt: a whole palette without the blues')
+    say('color_scheme_path=%s\n' % palette in read('qt5ct/qt5ct.conf'), 'Qt: qt5ct.conf names it')
+    ask = load('claude-askpass')
+    css = ask.chosen_colours(ask.CSS).decode()
+    say(set(re.findall(r'border-radius: (\d+)px', css)) == {'0'} and '#e0483e' in css, 'askpass: square corners, accent')
+    choose(corners='round')
+    css = ask.chosen_colours(ask.CSS).decode()
+    say(set(re.findall(r'border-radius: (\d+)px', css)) == {'13', '10'}, 'askpass: round corners')
+    choose()
+    say(read('appearance/bottom.toml') is None and read('appearance/qt.conf') is None, 'default: both files go')
+    say(read('qt5ct/qt5ct.conf') == qt5ct and read('bottom/bottom.toml') == bottom, 'default: the originals are as before')
+    say(ask.chosen_colours(ask.CSS) == ask.CSS, 'default: askpass has its original look')
+    other = qt5ct.replace(ap.QT_ORIGINAL, '/usr/share/qt5ct/colors/darker.conf')
+    ap.store(ap.QT5CT, other)
+    choose(accent='#e0483e')
+    say(read('qt5ct/qt5ct.conf') == other, 'another palette chosen in qt5ct stays')
+
+    # which file btm gets
+    script = open(LIB + '/bin/btm').read().replace('exec "$real"', 'printf "%s|"')
+    called = lambda *a: subprocess.run(['sh', '-c', script, 'btm', *a], capture_output=True, text=True).stdout
+    mine = home + '/.config/appearance/bottom.toml'
+    say(called('-b') == '--config_location|%s|-b|' % mine, 'btm gets the chosen colours')
+    say(called('-C', '/x') == '-C|/x|', 'btm: a file given by hand wins')
+    os.unlink(mine)
+    say(called('-b') == '-b|', 'btm without a choice')
+finally:
+    shutil.rmtree(home)

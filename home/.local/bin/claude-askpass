@@ -66,18 +66,23 @@ def sudo_argv():
 
 
 def chosen_colours(css):
-    """CSS in the colours of the Appearance page. They are read as data, a list of colour pairs
-    (see the appearance command): this program loads no code from the home folder."""
-    pairs = {}
+    """CSS in the colours and with the corners of the Appearance page. They are read as data, a list
+    of colour pairs and "radius N", what 10 pixels become (see the appearance command): this program
+    loads no code from the home folder."""
+    pairs, ten = {}, 10
     try:
         with open(os.path.expanduser('~/.config/appearance/colors')) as f:
             for line in f.read(16384).splitlines():
                 m = re.fullmatch('#([0-9a-f]{6}) #([0-9a-f]{6})', line)
                 if m:
                     pairs[m[1]] = m[2]
+                elif re.fullmatch('radius (1?[0-9]|20)', line):
+                    ten = int(line[7:])
     except (OSError, ValueError):       # no choice made: the original colours
         pass
-    return re.sub('#([0-9a-f]{6})', lambda m: '#' + pairs.get(m[1], m[1]), css.decode()).encode()
+    text = re.sub('#([0-9a-f]{6})', lambda m: '#' + pairs.get(m[1], m[1]), css.decode())
+    return re.sub(r'border-radius: (\d+)px',
+                  lambda m: 'border-radius: %dpx' % round(int(m[1]) * ten / 10), text).encode()
 
 
 def describe(args):

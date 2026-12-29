@@ -31,7 +31,6 @@ import json
 import math
 import os
 import re
-import shutil
 import sys
 import time
 
@@ -276,7 +275,7 @@ button.bp-tab, .qs button.bp-tab label, .qs button.bp-sort label, .qs button.bp-
 @functools.cache
 def make_windows():
     from . import clock, colors, plan_page, ui
-    from .common import esc, spawn
+    from .common import HERE, esc, spawn
     from gi.repository import Gdk, Gio, GLib, Gtk, Pango
     vertical = Gtk.Orientation.VERTICAL
 
@@ -870,7 +869,8 @@ def make_windows():
                     grid.attach(cell, k, 1 + i, 1, 1)
                 self.rows.append(cells)
             self.page.pack_start(grid, False, False, 0)
-            if shutil.which('btm'):
+            # In the folder of these programs it is only the wrapper with the colours.
+            if any(os.access(f + '/btm', os.X_OK) for f in os.get_exec_path() if f != HERE):
                 link = ui.styled(Gtk.Button(label='Open btm'), 'qs-link')
                 link.connect('clicked', lambda *_: (spawn(['urxvt', '-e', 'btm']), self.destroy()))
                 foot = ui.margins(Gtk.Box(), 8, 14, 8, 14)
