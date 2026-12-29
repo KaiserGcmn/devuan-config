@@ -7,8 +7,8 @@ case "${DUNST_APP_NAME:-${1:-}}" in
     clock-timer) exit 0 ;;
 esac
 case "${DUNST_STACK_TAG:-}" in
-    # usb-sounds already plays the charger sounds.
-    dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac) exit 0 ;;
+    # usb-sounds already plays the charger sounds; the USB-C watcher asks for silence.
+    dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac|expertbook-usbc-watch) exit 0 ;;
 esac
 
 sound="${DWM_NOTIFICATION_SOUND:-$HOME/customsounds/Notificationrecieved.mp3}"
