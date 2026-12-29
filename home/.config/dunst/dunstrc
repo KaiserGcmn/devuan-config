@@ -6,12 +6,14 @@
     height = (0, 240)
     notification_limit = 6
     indicate_hidden = yes
+    show_indicators = no
     enable_posix_regex = true
     always_run_script = false
 
     font = Maple Mono 10
     # App name (small), summary, body.
     format = "<span foreground='#8796a0' font_desc='Maple Mono 9'>%a</span>\n<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    ellipsize = end
     padding = 14
     horizontal_padding = 16
     text_icon_padding = 12
@@ -25,20 +27,21 @@
     enable_recursive_icon_lookup = false
     icon_theme = "breeze-dark-white, hicolor"
     # Explicit paths of the recoloured Breeze Dark theme for the packaged Dunst icon loader.
-    icon_path = ~/.local/share/icons/breeze-dark-white/status/24:~/.local/share/icons/breeze-dark-white/status/22:~/.local/share/icons/breeze-dark-white/status/32:~/.local/share/icons/breeze-dark-white/actions/24:~/.local/share/icons/breeze-dark-white/actions/22:~/.local/share/icons/breeze-dark-white/devices/32:~/.local/share/icons/breeze-dark-white/devices/64:~/.local/share/icons/breeze-dark-white/apps/48:~/.local/share/icons/breeze-dark-white/places/32:~/.local/share/icons/breeze-dark-white/emblems/16:/usr/share/icons/hicolor/scalable/status:/usr/share/icons/hicolor/scalable/apps:/usr/share/pixmaps
+    icon_path = ~/.local/share/icons/breeze-dark-white/status/24:~/.local/share/icons/breeze-dark-white/status/22:~/.local/share/icons/breeze-dark-white/status/32:~/.local/share/icons/breeze-dark-white/actions/24:~/.local/share/icons/breeze-dark-white/actions/22:~/.local/share/icons/breeze-dark-white/devices/32:~/.local/share/icons/breeze-dark-white/devices/64:~/.local/share/icons/breeze-dark-white/apps/48:~/.local/share/icons/breeze-dark-white/places/32:~/.local/share/icons/breeze-dark-white/emblems/16:/usr/share/icons/hicolor/scalable/status:/usr/share/icons/hicolor/scalable/apps:/usr/share/icons/hicolor/128x128/apps:/usr/share/icons/hicolor/64x64/apps:/usr/share/icons/hicolor/48x48/apps:/usr/share/icons/hicolor/32x32/apps:/usr/share/pixmaps
     icon_position = left
     vertical_alignment = center
     min_icon_size = 32
     max_icon_size = 32
+    icon_corner_radius = 6
 
     progress_bar = true
-    progress_bar_height = 5
+    progress_bar_height = 4
     progress_bar_frame_width = 0
-    progress_bar_min_width = 318
-    progress_bar_max_width = 318
+    progress_bar_min_width = 300
+    progress_bar_max_width = 400
     progress_bar_corner_radius = 2
     # Countdown bar (local dunst build): fills along the bottom edge until the timeout.
-    countdown_bar_height = 3
+    countdown_bar_height = 2
 
     mouse_left_click = close_current
     mouse_right_click = close_all
@@ -63,6 +66,11 @@
     highlight = "#41494e, #dee1e4"
     timeout = 0
 
+[no-body]
+    # Without a text below the title there is no empty line for it.
+    body = "^$"
+    format = "<span foreground='#8796a0' font_desc='Maple Mono 9'>%a</span>\n<b>%s</b>"
+
 # Volume, microphone and brightness keys.
 [osd]
     appname = "^dwm-(volume|brightness)$"
@@ -83,12 +91,14 @@
 [volume]
     appname = "^dwm-volume$"
     stack_tag = "^dwm-volume$"
+    format = "<b>Volume</b>&#9;<span foreground='#a9bbc5'>%n%%</span>"
     new_icon = ~/.config/dunst/icons/audio.svg
 
 [volume-muted]
     appname = "^dwm-volume$"
     stack_tag = "^dwm-volume$"
     summary = "^Volume muted$"
+    format = "<b>%s</b>"
     new_icon = ~/.config/dunst/icons/audio-muted.svg
 
 [microphone]
@@ -105,6 +115,7 @@
 [brightness]
     appname = "^dwm-brightness$"
     stack_tag = "^dwm-brightness$"
+    format = "<b>Brightness</b>&#9;<span foreground='#a9bbc5'>%n%%</span>"
     new_icon = ~/.config/dunst/icons/brightness.svg
 
 # Battery and charger alerts still show in do-not-disturb. The icon and the
@@ -115,7 +126,7 @@
     foreground = "#dcdfe3"
     frame_color = "#3c4247"
     highlight = "#41494e, #d8dbde"
-    format = "<b>%s</b>  <span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
 
 [power-low]
     appname = "^battery-alerts$"
@@ -149,7 +160,7 @@
     foreground = "#fff1f2"
     frame_color = "#ff4050"
     highlight = "#7a1422, #ff4050"
-    format = "<span foreground='#ff4050'><b>%s</b></span>  <span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<span foreground='#ff4050'><b>%s</b></span>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
 
 # Do-not-disturb (dwm-dnd, Alt+N) sets pause level 60: anything below waits.
 [dnd-critical]

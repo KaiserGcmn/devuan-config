@@ -3,7 +3,8 @@
 # Usage: sh build.sh [version]   (default: the installed Debian dunst version)
 # Downloads the Debian source from deb.debian.org, checks it against the .dsc
 # SHA-256 list, applies Debian's patches and then dunst-countdown.patch and
-# dunst-gaps.patch (no black bars between notifications), builds
+# dunst-gaps.patch (no black bars between notifications) and
+# dunst-details.patch (small things of the look), builds
 # with Debian's hardening flags, runs the upstream test suite, then installs and
 # records the Debian version in built-from. Nothing system-wide changes.
 set -eu
@@ -34,6 +35,7 @@ if [ -f debian/patches/series ]; then
 fi
 patch -p1 --forward < "$KIT/dunst-countdown.patch"
 patch -p1 --forward < "$KIT/dunst-gaps.patch"
+patch -p1 --forward < "$KIT/dunst-details.patch"
 
 eval "$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --export=sh)"
 make -j"$(nproc)" SYSCONFDIR=/etc/xdg PREFIX=/usr dunst

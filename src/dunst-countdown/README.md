@@ -40,3 +40,14 @@ The packaged dunst does not recognise the new keys and only gives a warning; if 
 ## Gaps between notifications (2026-12-22)
 
 `dunst-gaps.patch`, applied by build.sh after the countdown patch. dunst draws all notifications in one window. Without a compositor the gaps (`gap_size`) were black bars. draw() now records where every notification is, and the X11 window is shaped to one rounded rectangle for each, so the gaps show what is below and clicks there go through.
+
+## Details of the look (2026-12-29)
+
+`dunst-details.patch`, applied by build.sh after the gaps patch:
+
+- The gaps are see-through with square corners too (`corner_radius = 0`, as a theme can choose). Before, the window was only cut out when the corners were round, so black bars came back.
+- The rest of a progress bar is a faint track in the text colour (14 %), so 55 % can be seen as 55 %.
+- A tab in `format` moves what follows to the right end of the line. dunst knows only `\n`, so dunstrc writes the tab as `&#9;`.
+- Beside a long text the icon stays at the first three lines instead of the middle of the card.
+
+`xwd` shows the gaps black even when they are see-through (it reads windows with another visual as whole rectangles). Take test pictures of the root window with GDK.

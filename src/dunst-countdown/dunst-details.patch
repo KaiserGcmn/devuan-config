@@ -1,0 +1,67 @@
+--- a/src/draw.c
++++ b/src/draw.c
+@@ -264,6 +264,12 @@
+         pango_layout_set_ellipsize(layout, ellipsize_mode);
+ 
+         pango_layout_set_alignment(layout, alignment);
++
++        // A tab in the format moves what follows to the right end of the line.
++        PangoTabArray *tabs = pango_tab_array_new_with_positions(1, FALSE, PANGO_TAB_RIGHT,
++                                                                 (int)round(width * scale * PANGO_SCALE));
++        pango_layout_set_tabs(layout, tabs);
++        pango_tab_array_free(tabs);
+ }
+ 
+ // Set up the layout of a single notification
+@@ -777,6 +783,18 @@
+                                                   round(width * scale), round(height * scale));
+ }
+ 
++/** The height of the first lines of a text, without scaling. */
++static int get_first_lines_height(PangoLayout *l, int lines, double scale)
++{
++        PangoLayoutIter *iter = pango_layout_get_iter(l);
++        int end = 0;
++        do {
++                pango_layout_iter_get_line_yrange(iter, NULL, &end);
++        } while (--lines > 0 && pango_layout_iter_next_line(iter));
++        pango_layout_iter_free(iter);
++        return end / PANGO_SCALE / scale;
++}
++
+ static void render_content(cairo_t *c, struct colored_layout *cl, int width, int height, double scale)
+ {
+         // Redo layout setup, while knowing the width. This is to make
+@@ -827,7 +845,9 @@
+                                         image_y -= (image_height + v_padding) / 2;
+                                         text_y += (image_height + v_padding) / 2;
+                                 } else {
+-                                        image_y += text_h / 2 - image_height / 2;
++                                        // beside a long text the icon stays at the first three lines
++                                        image_y += MIN(text_h, get_first_lines_height(cl->l, 3, scale)) / 2 - image_height / 2;
++                                        image_y = MAX(image_y, settings.padding);
+                                 }
+                                 break;
+                         case VERTICAL_BOTTOM:
+@@ -899,6 +919,9 @@
+                 cairo_set_source_rgba(c, COLOR(cl, bg.r), COLOR(cl, bg.g), COLOR(cl, bg.b), COLOR(cl, bg.a));
+                 draw_rounded_rect(c, x_bar_2, frame_y, progress_width_2, progress_height,
+                         settings.progress_bar_corner_radius, scale, settings.progress_bar_corners);
++                cairo_fill_preserve(c);
++                // the track: the text colour, faint, so that the rest of the bar can be seen
++                cairo_set_source_rgba(c, COLOR(cl, fg.r), COLOR(cl, fg.g), COLOR(cl, fg.b), 0.14 * COLOR(cl, fg.a));
+                 cairo_fill(c);
+ 
+                 // top layer (fill)
+--- a/src/x11/x.c
++++ b/src/x11/x.c
+@@ -197,7 +197,8 @@
+         cairo_paint(win->c_ctx);
+         cairo_show_page(win->c_ctx);
+ 
+-        if (settings.corner_radius != 0 && ! x_win_composited(win))
++        // Square corners have gaps between the notifications too.
++        if ((settings.corner_radius != 0 || settings.gap_size != 0) && ! x_win_composited(win))
+                 x_win_corners_shape(win, round(dim->corner_radius * scale));
+         else
+                 x_win_corners_unshape(win);

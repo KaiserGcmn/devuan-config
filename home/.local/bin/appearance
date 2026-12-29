@@ -58,7 +58,6 @@ XSETTINGS = os.path.join(CONFIG, 'xsettingsd', 'xsettingsd.conf')
 FLAMESHOT = os.path.join(CONFIG, 'flameshot', 'flameshot.ini')
 THEMES = os.path.join(HOME, '.themes')
 THEME = 'AMOLED-Black'
-DUNST_RADIUS = 10
 
 # The colours in the sources of dwm and dmenu (config.h), the lock (lock_common.h), login-ui and
 # claude-askpass. The C programs read at most 128.
@@ -193,8 +192,8 @@ def dunst(look):
             continue
         key, value = (part.strip() for part in text.split('=', 1))
         new = look.text(value)
-        if section == '[global]' and key == 'corner_radius':
-            new = str(look.radius(DUNST_RADIUS))
+        if section == '[global]' and key in ('corner_radius', 'icon_corner_radius', 'progress_bar_corner_radius'):
+            new = str(look.radius(int(value)))
         elif key == 'new_icon' and value.endswith('.svg'):
             picture = load(os.path.expanduser(value))
             if picture is not None and look.text(picture) != picture:
