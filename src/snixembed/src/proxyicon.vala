@@ -166,6 +166,11 @@ class ProxyIcon : Object {
         }
         pending_menu_event = null;
         if (menu != null) {
+            // A call without an answer keeps the library's client alive for a second. It would tell the
+            // freed menu that the program is gone, and look for the freed parents of the clicked entry.
+            unowned DbusmenuGtk.Client client = menu.get_client();
+            SignalHandler.disconnect_matched(client, SignalMatchType.DATA, 0, 0, null, null, menu);
+            SignalHandler.disconnect_matched(client, SignalMatchType.ID, Signal.lookup("event-result", typeof(Dbusmenu.Client)), 0, null, null, null);
             menu.destroy();
             menu = null;
         }

@@ -1,1 +1,1 @@
-const string VERSION = "0.3.3-local2";
+const string VERSION = "0.3.3-local3";
