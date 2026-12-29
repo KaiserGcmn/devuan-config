@@ -9,7 +9,7 @@ import time
 
 from gi.repository import Gio, GLib
 
-from . import plans
+from . import choices, desktop, plans
 
 FOLDER = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), 'lock-screen')
 FILE = os.path.join(FOLDER, 'info')
@@ -17,9 +17,10 @@ DAYS = 7                # a plan is shown at most this many days before
 NM = 'org.freedesktop.NetworkManager'
 
 
-def next_plan(items, now):
+def next_plan(items, now, title=True):
     """(text, when it is over or reads differently) of the first plan that has not begun; text '' without one.
-    A plan without a time counts for its whole day, after those of that day that have one."""
+    A plan without a time counts for its whole day, after those of that day that have one. Without title it
+    only says when it is."""
     today = now.date()
     for n in range(DAYS):
         day = today + datetime.timedelta(n)
@@ -29,7 +30,8 @@ def next_plan(items, now):
         plan = min(coming, key=lambda p: (p.time is None, p.time or datetime.time.min))
         name = ('Today', 'Tomorrow')[n] if n < 2 else day.strftime('%a %-d %b')
         midnight = datetime.datetime.combine(today + datetime.timedelta(1), datetime.time.min)
-        text = '%s%s, %s' % (name, plan.time.strftime(' %H:%M') if plan.time else '', ' '.join(plan.title.split()))
+        text = '%s%s, %s' % (name, plan.time.strftime(' %H:%M') if plan.time else '',
+                             ' '.join(plan.title.split()) if title else 'a plan')
         return text, midnight if n or not plan.time else datetime.datetime.combine(day, plan.time)
     return '', datetime.datetime.combine(today + datetime.timedelta(1), datetime.time.min)
 
@@ -37,6 +39,10 @@ def next_plan(items, now):
 class LockInfo:
     def __init__(self):
         self.lines, self.source, self.writing, self.path = {}, 0, 0, None
+        self.choice = self.chosen()
+        os.makedirs(choices.CONFIG, exist_ok=True)
+        self.settings = Gio.File.new_for_path(desktop.FILE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        self.settings.connect('changed', self.on_choice)
         os.makedirs(FOLDER, mode=0o700, exist_ok=True)
         os.makedirs(plans.FOLDER, mode=0o700, exist_ok=True)
         self.monitor = Gio.File.new_for_path(plans.FOLDER).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
@@ -52,11 +58,31 @@ class LockInfo:
         if not self.writing:                    # several changes at once are written once
             self.writing = GLib.idle_add(self.write)
 
+    @staticmethod
+    def chosen():
+        now = desktop.load()
+        return now['lock_plan'], now['lock_hide']
+
+    def on_choice(self, *_):
+        """The settings were written, perhaps those of the lock screen."""
+        now = self.chosen()
+        if now != self.choice:
+            self.choice = now
+            self.look()
+            if not self.writing:
+                self.writing = GLib.idle_add(self.write)
+
+    def shown(self):
+        """The lines without what the lock screen shall not show. It finds the month and the battery by itself."""
+        plan, hidden = self.choice
+        kept = [line for key, line in self.lines.items() if line and key not in hidden and (key != 'plan' or plan != 'off')]
+        return kept + ['hide %s' % name for name in ('month', 'battery') if name in hidden]
+
     def write(self):
         self.writing = 0
         try:
             with open(FILE + '.new', 'w', opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
-                f.writelines(line + '\n' for line in self.lines.values() if line)
+                f.writelines(line + '\n' for line in self.shown())
             os.replace(FILE + '.new', FILE)
         except OSError as e:
             print('quick-tray: %s: %s' % (FILE, e.strerror))
@@ -82,7 +108,7 @@ class LockInfo:
             GLib.source_remove(self.source)
             self.source = 0
         try:
-            text, until = next_plan(plans.read_plans(), datetime.datetime.now())
+            text, until = next_plan(plans.read_plans(), datetime.datetime.now(), self.choice[0] == 'all')
         except plans.Unreadable:                # it has said so
             self.set('plan', '')
             return

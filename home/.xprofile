@@ -1,3 +1,5 @@
 # User cursor theme for the DWM session and its applications.
 export XCURSOR_THEME=red-and-black
 export XCURSOR_SIZE=24
+# Another size chosen in the Settings window (Display page).
+if [ -r "$HOME/.config/pointer-size" ]; then . "$HOME/.config/pointer-size"; fi

@@ -15,10 +15,11 @@ struct arg {
 	const char *(*func)(const char *);
 	const char *fmt;
 	const char *args;
+	const char *name;
 };
 
 char buf[1024];
-static volatile sig_atomic_t done;
+static volatile sig_atomic_t done, changed;
 static Display *dpy;
 
 #include "config.h"
@@ -28,6 +29,8 @@ terminate(const int signo)
 {
 	if (signo != SIGUSR1)
 		done = 1;
+	else
+		changed = 1;    /* and nanosleep() ends early */
 }
 
 static void
@@ -82,13 +85,21 @@ main(int argc, char *argv[])
 	if (!sflag && !(dpy = XOpenDisplay(NULL)))
 		die("XOpenDisplay: Failed to open display");
 
+	choice_read();
 	do {
+		if (changed) {
+			changed = 0;
+			choice_read();
+		}
 		if (clock_gettime(CLOCK_MONOTONIC, &start) < 0)
 			die("clock_gettime:");
 
 		status[0] = '\0';
 		for (i = len = 0; i < LEN(args); i++) {
-			if (!(res = args[i].func(args[i].args)))
+			if (choice_hidden(args[i].name))
+				continue;
+			if (!(res = args[i].func(args[i].func == datetime ?
+			                         choice_format(args[i].name, args[i].args) : args[i].args)))
 				res = unknown_str;
 
 			if ((ret = esnprintf(status + len, sizeof(status) - len,

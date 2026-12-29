@@ -6,6 +6,7 @@ include config.mk
 
 REQ = util
 COM =\
+	choice\
 	components/battery\
 	components/cat\
 	components/cpu\

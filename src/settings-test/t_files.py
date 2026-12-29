@@ -51,7 +51,7 @@ try:
     r.press('button', 'Start again')
     r.say(r.until(lambda: 'dwm-services restart dunst' in r.read('calls')), 'and can be started again')
 
-    r.press('row', 'Wi-Fi')
+    r.press('row', 'Wi-Fi, cable')
     r.say(r.shows('Saved networks'), 'the saved networks')
     r.key('Escape')
     r.say(r.until(lambda: p.poll() == 0), 'Esc closes the window')

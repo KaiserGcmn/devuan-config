@@ -235,4 +235,9 @@ class Room(desk.Desk):
             p.terminate()
         for p in self.running:
             p.wait(10)
+        for _ in range(20):         # what the bus had started (gvfsd-metadata) ends a moment later, and still writes
+            shutil.rmtree(self.home, ignore_errors=True)
+            if not os.path.exists(self.home):
+                return
+            time.sleep(0.05)
         shutil.rmtree(self.home)

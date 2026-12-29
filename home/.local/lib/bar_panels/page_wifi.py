@@ -7,10 +7,11 @@ from gi.repository import Gtk, NM  # noqa: E402
 
 from .common import esc, spawn  # noqa: E402
 from .network import signal_icon  # noqa: E402
+from .page_address import AddressPage  # noqa: E402
 from .ui import margins, styled, text_label  # noqa: E402
 
 
-class WifiPage:
+class WifiPage(AddressPage):
     """Part of Panel (panel.py)."""
 
     def toggle_wifi(self):
@@ -75,6 +76,8 @@ class WifiPage:
                                  entry, self.wifi_error.get(key))
             if self.BIG:
                 self.wifi_more(box, dev)
+        if self.BIG:
+            self.cable(box)
         box.show_all()
         if focus is not None:
             focus.grab_focus()
@@ -96,17 +99,22 @@ class WifiPage:
             iface, opened = about.get_interface_name(), self.opened == key
             words = [adapters.get(iface, iface)] if iface else []
             words.append('connects by itself' if about.get_autoconnect() else 'only when you choose it')
+            if any(self.net.addresses(con)[name] for name in ('own', 'dns')):
+                words.append(self.net.address_words(con))
             outer = self.row(box, 'network-wireless-symbolic', con.get_id(), ', '.join(words), opened, lambda k=key: self.open_saved(k))
-            if opened:
+            if opened and self.form and self.form['key'] == key:
+                self.address_form(outer, con, key)
+            elif opened:
                 auto = not about.get_autoconnect()
                 self.actions(outer, [
                     self.asked(key, 'Forget', 'Forget it and its password', lambda c=con, k=key: self.net.forget(c, self.saved_done(k)),
                                self.rebuild_wifi),
                     ('Connect by itself' if auto else 'Only when I choose it', False,
-                     lambda c=con, k=key, a=auto: self.net.set_auto(c, a, self.saved_done(k)))], error=self.wifi_error.get(key))
+                     lambda c=con, k=key, a=auto: self.net.set_auto(c, a, self.saved_done(k))),
+                    self.address_button(con, key)], error=self.wifi_error.get(key))
 
     def open_saved(self, key):
-        self.opened, self.sure = None if self.opened == key else key, None
+        self.opened, self.sure, self.form = None if self.opened == key else key, None, None
         self.wifi_error.pop(key, None)
         self.rebuild_wifi()
 

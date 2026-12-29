@@ -424,7 +424,7 @@ hand(cairo_t *cr, double turn, double length, double width)
 	cairo_stroke(cr);
 }
 
-/* Dial with the real time; only the empty dial if text is not HH:MM:SS. */
+/* Dial with the real time; only the empty dial if text is not HH:MM:SS or HH:MM. */
 static void
 clockicon(int x, const char *text)
 {
@@ -434,8 +434,8 @@ clockicon(int x, const char *text)
 	ink(cr, &scheme[SchemePanelDim][ColFg]);
 	cairo_arc(cr, 8, 8, 8 - LINEW / 2, 0, FULLTURN);
 	cairo_stroke(cr);
-	if (matches(text, "00:00:00")) {
-		minutes = atoi(text + 3) + atoi(text + 6) / 60.0;
+	if (matches(text, "00:00:00") || matches(text, "00:00")) {
+		minutes = atoi(text + 3) + (text[5] ? atoi(text + 6) / 60.0 : 0);
 		ink(cr, &scheme[SchemePanelBright][ColFg]);
 		hand(cr, minutes / 60, 5, 1.3);
 		ink(cr, &scheme[SchemePanelAccent][ColFg]);
@@ -444,9 +444,26 @@ clockicon(int x, const char *text)
 	penup(cr);
 }
 
-/* "DATE DD.MM.YYYY" and "TIME HH:MM:SS": the first two numbers are bright, the
- * year and the seconds quieter, the marks between them in the accent colour.
- * Any other text is drawn as it is. */
+/* Scheme of the character at i in a date or a time: the marks between the numbers are in the
+ * accent colour, the seconds and the year (four digits) quieter than the rest. */
+static int
+datetimescheme(const char *value, int i, int clock)
+{
+	int from = i, to = i;
+
+	if (strchr(".:-", value[i]))
+		return SchemePanelAccent;
+	if (clock)
+		return i > 5 ? SchemePanelDim : SchemePanelBright;
+	while (from > 0 && isdigit((unsigned char)value[from - 1]))
+		from--;
+	while (isdigit((unsigned char)value[to]))
+		to++;
+	return to - from == 4 ? SchemePanelDim : SchemePanel;
+}
+
+/* "DATE 29.12.2026" or another form of the date, "TIME 14:19:55" or "TIME 14:19" (the user
+ * chooses it, see choice.c of slstatus). A text without a digit is drawn as it is. */
 static int
 datetimepanel(int x, const char *text, int render)
 {
@@ -462,12 +479,10 @@ datetimepanel(int x, const char *text, int render)
 		return w;
 	drw_setscheme(drw, scheme[clock ? SchemePanelBright : SchemePanelDim]);
 	drw_rect(drw, x, 0, w, bh, 1, 1);
-	if (matches(value, clock ? "00:00:00" : "00.00.0000")) {
+	if (strpbrk(value, "0123456789")) {
 		for (i = 0; value[i]; i++) {
 			glyph[0] = value[i];
-			drw_setscheme(drw, scheme[i == 2 || i == 5 ? SchemePanelAccent :
-			                          i > 5 ? SchemePanelDim :
-			                          clock ? SchemePanelBright : SchemePanel]);
+			drw_setscheme(drw, scheme[datetimescheme(value, i, clock)]);
 			valuex = drw_text(drw, valuex, 0, drw_fontset_getwidth(drw, glyph),
 			                  bh, 0, glyph, 0);
 		}

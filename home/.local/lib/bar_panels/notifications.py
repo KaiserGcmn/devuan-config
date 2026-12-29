@@ -390,8 +390,8 @@ def make_panel():
             # crosses a tiled window, dwm moves focus there and the panel closes first.
             bar_y, bar_h, bar_x = bar_geometry(geo)
             self.max_h = max(240, geo.height - bar_h - 16)
-            left = geo.x + 16 if bar_x > geo.x else geo.x + geo.width - self.WIDTH - 16
-            self.hang(geo, bar_y, bar_h, left, self.WIDTH)
+            left = geo.x + 16 if bar_x > geo.x else geo.x + geo.width - self.wide() - 16
+            self.hang(geo, bar_y, bar_h, left, self.wide())
             mark_seen()
             self.max_list = self.max_h - self.head.get_preferred_height()[1] - 2     # 2: the window's border
             self.scroll.set_max_content_height(self.max_list)   # fit() sets the height
@@ -456,6 +456,7 @@ def make_panel():
             self.empty.set_no_show_all(True)
             self.listbox.pack_start(self.empty, False, False, 0)
             self.show_items(self.load())
+            self.listbox.show()               # fit() measures it before the window is shown
 
         # -------- data
         def load(self):
@@ -592,7 +593,7 @@ def make_panel():
         def fit(self):
             # Height for the real width: the natural height GTK propagates by itself is
             # measured at the narrowest width, where every wrapped label is taller.
-            _, nat = self.listbox.get_preferred_height_for_width(self.WIDTH - 2)
+            _, nat = self.listbox.get_preferred_height_for_width(self.wide() - 2)
             self.scroll.set_min_content_height(min(nat, self.max_list))
             super().fit()
 

@@ -1030,7 +1030,7 @@ def make_windows():
             # the screen: the list gets what the head and the foot leave and scrolls if that is not enough.
             # (The scrolled window cannot work out the height of wrapped lines by itself.)
             bars = sum(w.get_preferred_height()[1] for w in (self.head_box.get_parent(), self.foot))
-            need = self.body.get_preferred_height_for_width(self.WIDTH - 2)[1]
+            need = self.body.get_preferred_height_for_width(self.wide() - 2)[1]
             self.scroll.set_min_content_height(min(need, max(120, self.limit - bars - 2)))
             self.scroll.get_vadjustment().set_value(0)
             self.fit()

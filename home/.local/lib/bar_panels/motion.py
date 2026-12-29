@@ -54,6 +54,11 @@ def ease_out(t):
     return 1 - (1 - t) ** 2
 
 
+def bigger():
+    """How much bigger than usual the letters are (Display page of the settings); 1 for smaller ones."""
+    return max(1, Gtk.Settings.get_default().get_property('gtk-xft-dpi') / 98304)
+
+
 def corner_insets(radius):
     """Pixels to leave out at each end of the first rows of a rounded corner. Pixels that the
     curve covers by less than about a third are left out too."""
@@ -248,6 +253,10 @@ class SlideWindow(Gtk.Window):
     def add(self, widget):
         self.slider.add(widget)
 
+    def wide(self):
+        """Its width: more than WIDTH when bigger letters were chosen."""
+        return round(self.WIDTH * bigger())
+
     def hang(self, geo, bar_y, bar_h, left, width):
         """Put the window between the bar and the other end of the monitor geo."""
         self.below = bar_y <= geo.y + geo.height // 2
@@ -263,7 +272,7 @@ class SlideWindow(Gtk.Window):
     def make_ready(self):
         """Do what takes long, for a window that is asked for later: styles, sizes, letters, icons."""
         self.slider.show_all()
-        self.picture(self.WIDTH, self.get_screen().get_height())
+        self.picture(self.wide(), self.get_screen().get_height())
         self.slide_shown = 0.0
         self.slider.unmap()         # what is mapped would move when it is changed
 

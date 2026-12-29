@@ -12,7 +12,7 @@ import tempfile
 sys.dont_write_bytecode = True
 LIB = os.environ.get('LIB') or os.path.expanduser('~/.local')
 REAL, home = os.path.expanduser('~'), tempfile.mkdtemp(prefix='look-test-')
-os.environ.update(HOME=home, XDG_CONFIG_HOME=home + '/.config')
+os.environ.update(HOME=home, XDG_CONFIG_HOME=home + '/.config', LOGIN_SCREEN_FOLDER=home)
 os.environ.pop('DISPLAY', None)             # nothing of the running desktop is told
 
 

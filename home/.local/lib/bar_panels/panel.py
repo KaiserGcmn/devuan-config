@@ -77,7 +77,7 @@ class Panel(Pages, BarWindow):
         """It may be asked for in a moment (ready.soon()): do now what takes long and has no effect outside."""
         early(*EARLY)
         self.update_all()
-        self.slider.natural(self.WIDTH, 0)
+        self.slider.natural(self.wide(), 0)
 
     def update_all(self):
         # GTK's own list follows the devices without asking; which of them is a touchpad has to be asked.

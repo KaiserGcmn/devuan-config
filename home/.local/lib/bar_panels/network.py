@@ -1,5 +1,7 @@
 """Wi-Fi and wired connections: NetworkManager through libnm."""
+import ipaddress
 import os
+import socket
 import sys
 
 import gi
@@ -17,6 +19,10 @@ def signal_icon(strength):
     level = ('excellent' if strength >= 80 else 'good' if strength >= 55 else 'ok' if strength >= 30
              else 'weak' if strength >= 5 else 'none')
     return 'network-wireless-signal-%s-symbolic' % level
+
+
+class AddressError(ValueError):
+    """What was typed is no address; the text says so to the user."""
 
 
 class Network:
@@ -39,6 +45,10 @@ class Network:
         self.watch()
 
     def watch(self):
+        for dev in self.wired_devices():
+            if NM.Object.get_path(dev) not in self.watched:
+                self.watched.add(NM.Object.get_path(dev))
+                dev.connect('state-changed', self.queue)
         for dev in self.wifi_devices():
             # NM.Device.get_path() is the udev ID_PATH (often None); the D-Bus path is unique.
             if NM.Object.get_path(dev) not in self.watched:
@@ -62,6 +72,11 @@ class Network:
         if self.client is None:
             return []
         return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.WIFI]
+
+    def wired_devices(self):
+        if self.client is None:
+            return []
+        return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.ETHERNET and d.get_managed()]
 
     def wifi_enabled(self):
         return self.client is not None and self.client.wireless_get_enabled()
@@ -249,12 +264,14 @@ class Network:
     @staticmethod
     def details(dev):
         """[(name, value)] of the connection of this adapter."""
-        found, ap, ip = [], dev.get_active_access_point(), dev.get_ip4_config()
+        wifi = isinstance(dev, NM.DeviceWifi)
+        found, ap, ip = [], dev.get_active_access_point() if wifi else None, dev.get_ip4_config()
         if ap is not None:
             mhz = ap.get_frequency()
             found.append(('Signal', '%d %%, %.1f GHz, channel %d' % (ap.get_strength(), mhz / 1000, NM.utils_wifi_freq_to_channel(mhz))))
-        if dev.get_bitrate():
-            found.append(('Speed', '%d Mbit/s' % (dev.get_bitrate() // 1000)))
+        speed = dev.get_bitrate() // 1000 if wifi else dev.get_speed()
+        if speed:
+            found.append(('Speed', '%d Mbit/s' % speed))
         if ip is not None:
             found.append(('Address', ', '.join(a.get_address() for a in ip.get_addresses())))
             found.append(('Router', ip.get_gateway()))
@@ -262,9 +279,10 @@ class Network:
         found.append(('Adapter address', dev.get_hw_address()))
         return [(name, value) for name, value in found if value]
 
-    def saved_networks(self):
-        """The saved Wi-Fi profiles, the one used last first."""
-        found = [c for c in (self.client.get_connections() if self.client else []) if c.get_setting_wireless() is not None]
+    def saved_networks(self, wired=False):
+        """The saved profiles for Wi-Fi or for the cable, the one used last first."""
+        kind = '802-3-ethernet' if wired else '802-11-wireless'
+        found = [c for c in (self.client.get_connections() if self.client else []) if c.get_connection_type() == kind]
         return sorted(found, key=lambda c: -c.get_setting_connection().get_timestamp())
 
     @staticmethod
@@ -276,6 +294,99 @@ class Network:
             except GLib.Error as e:
                 done(e.message)
         con.delete_async(None, finished)
+
+    # ---------------------------------------------------------------- own addresses
+    @staticmethod
+    def addresses(con):
+        """What is set for a profile, as text: {'own', 'address', 'router', 'dns'}."""
+        ip4, ip6 = con.get_setting_ip4_config(), con.get_setting_ip6_config()
+        own = ip4 is not None and ip4.get_method() == NM.SETTING_IP4_CONFIG_METHOD_MANUAL and ip4.get_num_addresses() > 0
+        first = ip4.get_address(0) if own else None
+        servers = [s.get_dns(i) for s in (ip4, ip6) if s is not None for i in range(s.get_num_dns())]
+        return {'own': own, 'address': '%s/%d' % (first.get_address(), first.get_prefix()) if own else '',
+                'router': (ip4.get_gateway() or '') if own else '', 'dns': ', '.join(servers)}
+
+    def address_words(self, con):
+        now = self.addresses(con)
+        words = [now['address'].partition('/')[0] if now['own'] else 'automatic address']
+        if now['dns']:
+            words.append('own name servers')
+        return ', '.join(words)
+
+    @staticmethod
+    def read_addresses(form):
+        """The typed text as (address, prefix, router, name servers); address is None for an automatic one."""
+        address = prefix = router = None
+        if form['own']:
+            try:
+                typed = form['address'].strip()
+                card = ipaddress.IPv4Interface(typed if '/' in typed else typed + '/24')
+            except ValueError:
+                raise AddressError('This is no address: %s' % (form['address'].strip() or 'nothing was typed'))
+            net = card.network
+            if card.ip.is_multicast or card.ip.is_loopback or card.ip.is_unspecified or \
+                    net.prefixlen < 31 and card.ip in (net.network_address, net.broadcast_address):
+                raise AddressError('A computer cannot have the address %s.' % card.ip)
+            try:
+                router = ipaddress.IPv4Address(form['router'].strip())
+            except ValueError:
+                raise AddressError('This is no address of a router: %s' % (form['router'].strip() or 'nothing was typed'))
+            if router not in net or router == card.ip:
+                raise AddressError('The router %s cannot be reached from %s.' % (router, card))
+            address, prefix, router = str(card.ip), net.prefixlen, str(router)
+        servers = []
+        for word in form['dns'].replace(',', ' ').split():
+            try:
+                servers.append(str(ipaddress.ip_address(word)))
+            except ValueError:
+                raise AddressError('This is no address of a name server: %s' % word)
+        if address and not servers:         # nobody else would name them
+            servers = [router]
+        return address, prefix, router, servers
+
+    def set_addresses(self, con, wish, done):
+        """Save them, and connect again if the profile is in use."""
+        address, prefix, router, servers = wish
+        ip4, ip6 = con.get_setting_ip4_config(), con.get_setting_ip6_config()
+        if ip4 is None:
+            ip4 = NM.SettingIP4Config.new()
+            con.add_setting(ip4)
+        # The gateway must go before the addresses do.
+        ip4.set_property(NM.SETTING_IP_CONFIG_GATEWAY, None)
+        ip4.clear_addresses()
+        if address:
+            ip4.add_address(NM.IPAddress.new(socket.AF_INET, address, prefix))
+            ip4.set_property(NM.SETTING_IP_CONFIG_GATEWAY, router)
+        ip4.set_property(NM.SETTING_IP_CONFIG_METHOD, NM.SETTING_IP4_CONFIG_METHOD_MANUAL if address else NM.SETTING_IP4_CONFIG_METHOD_AUTO)
+        ip4.set_property(NM.SETTING_IP_CONFIG_MAY_FAIL, False)      # see add() in connect()
+        for setting, version in ((ip4, 4), (ip6, 6)):
+            if setting is None or version == 6 and setting.get_method() != NM.SETTING_IP6_CONFIG_METHOD_AUTO:
+                continue
+            setting.clear_dns()
+            for server in servers:
+                if ipaddress.ip_address(server).version == version:
+                    setting.add_dns(server)
+            setting.set_property(NM.SETTING_IP_CONFIG_IGNORE_AUTO_DNS, bool(servers))
+
+        def saved(c, res):
+            try:
+                c.commit_changes_finish(res)
+            except GLib.Error as e:
+                done(e.message)
+                return
+            used = next((a for a in self.client.get_active_connections() if a.get_uuid() == c.get_uuid()), None)
+            if used is None or not used.get_devices():
+                done(None)
+            else:
+                self.client.activate_connection_async(c, used.get_devices()[0], None, None, again)
+
+        def again(client, res):
+            try:
+                client.activate_connection_finish(res)
+                done(None)
+            except GLib.Error as e:
+                done(e.message)
+        con.commit_changes_async(True, None, saved)
 
     @staticmethod
     def set_auto(con, on, done):

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- The sign on the Caps Lock key, for the Keyboard page of the settings window. Only filled paths: GTK
+       gives nothing else the text colour. -->
+  <path d="M9 1L17 9.5H13V13H5V9.5H1zM9 3.9L5.6 7.5H7V11H11V7.5H12.4z"/>
+  <path d="M5 15h8v2h-8z"/>
+</svg>

@@ -18,9 +18,11 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import computer, desktop, popups, ready, ui  # noqa: E402
 from .common import DND_LEVEL, HERE, STATE, early, esc, run_async, spawn  # noqa: E402
 from .devices import XRANDR, camera_state, kbd_light  # noqa: E402
-from .motion import Cutter  # noqa: E402
+from .motion import Cutter, bigger  # noqa: E402
+from .page_bar import BarPage  # noqa: E402
 from .page_display import DisplayPage  # noqa: E402
 from .page_keyboard import KeyboardPage  # noqa: E402
+from .page_lock import LockPage  # noqa: E402
 from .page_programs import ProgramsPage  # noqa: E402
 from .page_storage import StoragePage  # noqa: E402
 from .pages import Pages  # noqa: E402
@@ -34,10 +36,11 @@ WIDEST = 780            # of a page: longer lines are hard to follow
 NARROW = 720            # below this width the list shows only its icons
 PAGES = (               # name for the command, title, icon
     ('main', 'Overview', 'go-home-symbolic'),
-    ('wifi', 'Wi-Fi', 'network-wireless-symbolic'),
+    ('wifi', 'Wi-Fi, cable', 'network-wireless-symbolic'),
     ('bluetooth', 'Bluetooth', 'bluetooth-active-symbolic'),
     ('sound', 'Sound', 'audio-volume-high-symbolic'),
     ('display', 'Display', 'video-display-symbolic'),
+    ('bar', 'Bar', 'bottom-bar-symbolic'),
     ('notifications', 'Notifications', 'preferences-system-notifications-symbolic'),
     ('power', 'Power and battery', 'battery-good-symbolic'),
     ('privacy', 'Camera, microphone', 'camera-web-symbolic'),
@@ -51,6 +54,7 @@ PAGES = (               # name for the command, title, icon
 )
 FIND = (                # page, what is on it, other words for it
     ('wifi', 'Networks', 'internet wireless connect password'), ('wifi', 'IP address, router', 'dns speed signal mac details'),
+    ('wifi', 'Own address, name servers', 'fixed static ip dns router'), ('wifi', 'Cable', 'ethernet wired lan'),
     ('wifi', 'Saved networks', 'forget password'), ('wifi', 'USB or built-in adapter', 'tp-link intel'),
     ('main', 'Airplane mode', 'flight radio off'), ('main', 'System check', 'problems repair'),
     ('bluetooth', 'Pair a device', 'headphones gamepad controller add'),
@@ -60,12 +64,16 @@ FIND = (                # page, what is on it, other words for it
     ('display', 'Brightness', 'light dark backlight'), ('display', 'Night light', 'blue warm colour evening eyes'),
     ('display', 'Size of the picture', 'resolution'), ('display', 'Pictures a second', 'refresh rate hz'),
     ('display', 'Second screen', 'monitor projector hdmi mirror extend'),
+    ('display', 'Size of the text', 'letters font bigger scale zoom'), ('display', 'Text in the terminal', 'letters font size'),
+    ('display', 'Size of the pointer', 'mouse cursor bigger'),
+    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide'), ('bar', 'Date and clock', 'seconds time format'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),
     ('notifications', 'How long notifications stay', 'time seconds'), ('notifications', 'Quiet programs', 'mute block'),
     ('power', 'Power mode', 'performance turbo ultra saver emergency auto speed fan'), ('power', 'Battery care', 'charge limit 80'),
     ('power', 'Low battery warning', 'level percent alert'), ('power', 'Battery health', 'capacity cycles'),
     ('privacy', 'Camera on or off', 'webcam'), ('privacy', 'Microphone on or off', 'mute'),
     ('keyboard', 'Keyboard light', 'backlight'), ('keyboard', 'Key repeat', 'delay speed hold'),
+    ('keyboard', 'Layout of the keys', 'language turkish english qwerty input'), ('keyboard', 'Caps Lock key', 'escape ctrl control remap'), ('keyboard', 'Layout of the login screen', 'greetd password'),
     ('keyboard', 'Mouse speed', 'pointer acceleration'), ('keyboard', 'Left-handed mouse', 'buttons'),
     ('touchpad', 'Touchpad speed', 'pointer scrolling'), ('touchpad', 'Tap to click', ''), ('touchpad', 'Swipes', 'gestures fingers workspace'),
     ('appearance', 'Themes', 'colour scheme dark look'), ('appearance', 'Wallpaper', 'background picture login lock'),
@@ -74,10 +82,10 @@ FIND = (                # page, what is on it, other words for it
     ('storage', 'Free space', 'disk ssd full'), ('storage', 'Trash', 'empty delete'), ('storage', 'Biggest folders', 'size'),
     ('about', 'System, kernel, processor, BIOS', 'version computer model devuan'), ('about', 'Temperature', 'heat hot'),
     ('about', 'Memory in use', 'ram'), ('about', 'Helpers of the desktop', 'services restart'),
-    ('session', 'Lock by itself', 'idle time screen saver'), ('session', 'Restart, shut down, log out', 'power off reboot'),
+    ('session', 'Lock by itself', 'idle time screen saver'), ('session', 'What the lock screen shows', 'plan month battery network'),
+    ('session', 'Fingerprints', 'finger reader add forget'), ('session', 'Restart, shut down, log out', 'power off reboot'),
 )
 HISTORY = os.path.join(os.path.dirname(STATE), 'notification-center', 'history.json')      # notif-recorder writes it
-LOCK_AFTER = ((0, 'Never'), (2, '2 min'), (5, '5 min'), (10, '10 min'), (15, '15 min'), (30, '30 min'))
 OTHER_NAMES = {'input': 'sound'}        # pages that are one here and two in quick settings
 
 CSS = b"""
@@ -129,7 +137,8 @@ def programs_seen():
         return set()
 
 
-class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.Window):
+class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, StoragePage, Pages, Gtk.Window):
+    letter_watch = None                  # what tells of other letters
     BIG = True
     STYLE = CSS                     # for the Appearance page, which gives the window other colours
 
@@ -171,7 +180,7 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         """Do what takes long, for a window that is asked for later: styles, sizes, letters, icons."""
         self.update_all()
         self.go('main')
-        self.picture(*SIZE)
+        self.picture(*self.size())
         self.get_child().unmap()    # what is mapped would move when it is changed
         self.put_aside()
 
@@ -215,11 +224,12 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
 
     def start(self, page):
         """It was asked for: show what is true now."""
-        area = self.monitor_area()
-        size = min(SIZE[0], area.width - 80), min(SIZE[1], area.height - 80)
+        size = self.size()
         self.set_default_size(*size)
         self.seen = self.connect('map-event', self.on_seen)
         self.connect('size-allocate', self.on_size)
+        letters = Gtk.Settings.get_default()
+        self.letter_watch = letters, letters.connect('notify::gtk-xft-dpi', self.on_letters)
         self.run()
         GLib.idle_add(self.audio.listen, priority=GLib.PRIORITY_LOW)     # after the first picture
         self.go(page)
@@ -228,6 +238,16 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         picture = self.picture(*size)
         self.get_window().set_background_pattern(cairo.SurfacePattern(picture))
         self.show()
+
+    def on_letters(self, *_):
+        """Other letters while it is open: the size that goes with them, around the same middle."""
+        window, (width, height) = self.get_window(), self.size()
+        if window is not None and self.get_mapped():
+            _, x, y = window.get_origin()
+            area = self.monitor_area()
+            left, top = x + (window.get_width() - width) // 2, y + (window.get_height() - height) // 2
+            self.move(max(area.x, min(left, area.x + area.width - width)), max(area.y, min(top, area.y + area.height - height)))
+            self.resize(width, height)
 
     def on_screen(self):
         """Is it on the workspace that is seen? dwm keeps the windows of the others to the left of the screen."""
@@ -248,6 +268,11 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         self.get_style_context().remove_class('still')
         ready.settled()
         return False
+
+    def size(self):
+        """More than SIZE when bigger letters were chosen."""
+        area = self.monitor_area()
+        return tuple(min(round(side * bigger()), room - 80) for side, room in zip(SIZE, (area.width, area.height)))
 
     def monitor_area(self):
         display = Gdk.Display.get_default()
@@ -394,11 +419,11 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         return Gtk.Box(orientation=VERTICAL, spacing=2)
 
     def make_pages(self):
-        boxes = [self.rows_box() for _ in range(21)]
+        boxes = [self.rows_box() for _ in range(23)]
         (self.main_box, self.wifi_box, self.bt_box, self.sound_box, self.input_box, self.display_box, self.notify_box,
          self.power_box, self.privacy_box, self.touchpad_box, self.about_box, self.session_box, self.keyboard_box,
          self.programs_box, self.storage_box, self.streams_box, self.effects_box, self.warn_box, self.lock_box, self.heat_box,
-         self.helper_box) = boxes
+         self.helper_box, self.bar_box, self.finger_box) = boxes
         light, volume, mic = self.make_sliders(arrows=False)
         for row in (light, volume, mic):
             margins(row, 4, 12, 4, 8)
@@ -406,13 +431,14 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         for i, tile in enumerate(self.make_tiles()):
             tiles.attach(tile, i % 2, i // 2, 1, 1)
         self.frame('main', 'Overview', tiles, self.part('This computer'), self.main_box)
-        self.wifi_switch = self.frame('wifi', 'Wi-Fi', self.wifi_box, on_switch=self.net.set_wifi,
-                                      more=('More Wi-Fi settings', ['nm-connection-editor']))
+        self.wifi_switch = self.frame('wifi', 'Wi-Fi, cable', self.wifi_box, on_switch=self.net.set_wifi,
+                                      more=('More network settings', ['nm-connection-editor']))
         self.bt_switch = self.frame('bluetooth', 'Bluetooth', self.bt_box, on_switch=self.bt.set_power)
         self.frame('sound', 'Sound', self.part('Output'), volume, self.sound_box, self.part('Input'), mic, self.input_box,
                    self.part('Programs'), self.streams_box, self.part('Effects'), self.effects_box,
                    more=('More volume settings', ['pavucontrol']))
         self.frame('display', 'Display', self.part('Brightness'), light, self.display_box)
+        self.frame('bar', 'Bar', self.bar_box)
         self.frame('notifications', 'Notifications', self.notify_box)
         self.frame('power', 'Power and battery', margins(self.power_bat, 2, 12, 4, 12), self.power_box, self.warn_box)
         self.frame('privacy', 'Camera, microphone', self.privacy_box)
@@ -421,7 +447,7 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         self.frame('programs', 'Default programs', self.programs_box)
         self.frame('storage', 'Storage', self.storage_box)
         self.frame('about', 'About', self.about_box, self.helper_box)
-        self.frame('session', 'Lock, shut down', self.session_box, self.part('Lock by itself'), self.lock_box)
+        self.frame('session', 'Lock, shut down', self.session_box, self.lock_box, self.finger_box)
 
     # ---------------------------------------------------------------- what Pages asks for
     def fit(self):
@@ -437,7 +463,8 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         name = OTHER_NAMES.get(name, name)
         if name not in self.rows:
             name = 'main'
-        self.opened = self.sure = None
+        self.opened = self.sure = self.form = None
+        self.leave_fingers()
         self.bring_back(name)
         self.going = True
         self.list.select_row(self.rows[name])
@@ -446,7 +473,8 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         if name == 'sound':
             self.streams_seen = None
         for make in {'main': (self.rebuild_main,), 'about': (self.rebuild_about, self.rebuild_helpers), 'power': (self.rebuild_warn,),
-                     'sound': (self.rebuild_input, self.rebuild_streams, self.rebuild_effects), 'session': (self.rebuild_lock,),
+                     'sound': (self.rebuild_input, self.rebuild_streams, self.rebuild_effects), 'session': (self.rebuild_lock, self.look_for_fingers),
+                     'bar': (self.rebuild_bar,),
                      'programs': (self.rebuild_programs,), 'storage': (self.rebuild_storage,)}.get(name, ()):
             make()
         self.small_sig = None
@@ -508,8 +536,8 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
             first, self.small_sig = self.small_sig is None, sig
             if first:
                 make()
-            else:                   # not from inside the switch that was just moved: it goes away with the page
-                GLib.idle_add(lambda: (make(), False)[1])
+            else:
+                self.after_click(make)
 
     def rebuild_notify(self):
         box, now = self.notify_box, desktop.load()
@@ -667,17 +695,16 @@ class Settings(DisplayPage, KeyboardPage, ProgramsPage, StoragePage, Pages, Gtk.
         self.note(box, 'A second warning comes at 10 % and stays until the charger is connected.')
         box.show_all()
 
-    def rebuild_lock(self):
-        box = self.lock_box
-        self.clear(box)
-        self.setting_choice(box, 'lock', 'system-lock-screen-symbolic', 'When nobody is here', LOCK_AFTER, desktop.load()['lock_after'],
-                            lambda minutes: desktop.save(lock_after=minutes), self.rebuild_lock)
-        self.note(box, 'After this time without a key or the pointer. Players in full screen can hold it off. The lid and the '
-                       'power button always lock.')
-        box.show_all()
+    @staticmethod
+    def after_click(make):
+        """Not from inside the switch that was just moved: it goes away with the page."""
+        GLib.idle_add(lambda: (make(), False)[1])
 
     def on_destroy(self, *_):
+        if self.letter_watch:
+            self.letter_watch[0].disconnect(self.letter_watch[1])
         super().on_destroy()
+        self.leave_fingers()
         self.stop_counting()
         if self.trial:              # the window went away before the new picture was kept
             subprocess.run(['xrandr', *self.trial[0]], timeout=10)

@@ -1,13 +1,16 @@
-"""The Display page of the settings window: night light, the size of the picture and a second screen."""
+"""The Display page of the settings window: night light, the size of the picture, of the letters and of the pointer, and a
+second screen."""
 import sys
 import time
 
 from gi.repository import GLib
 
-from . import desktop, screens
+from . import desktop, lettering, screens
 from .common import spawn
 
 SMALLEST = 1024, 700    # sizes below are of no use for a desktop
+LETTERS = (90, 'Small'), (100, 'Normal'), (110, 'Large'), (125, 'Larger')
+TERMINAL = 8, 18        # points
 TRY_FOR = 15            # seconds: a picture that cannot be seen goes back by itself
 
 
@@ -54,7 +57,28 @@ class DisplayPage:
             if len(rates) > 1:
                 self.setting_choice(box, 'rate ' + s['id'], 'view-refresh-symbolic', 'Pictures a second', rates, s['rate'],
                                     lambda rate, s=s: self.try_mode(found, s, s['size'], rate), self.rebuild_display, 4)
+        self.letters(box)
         box.show_all()
+
+    def letters(self, box):
+        now, change = desktop.load(), lambda **what: (desktop.save(**what), self.rebuild_display())
+        box.pack_start(self.part('Text and pointer'), False, False, 0)
+        self.setting_chips(box, 'preferences-desktop-font-symbolic', 'Text', 'In windows and menus', LETTERS, now['text_scale'],
+                           lambda v: change(text_scale=v))
+        self.setting_slider(box, 'utilities-terminal-symbolic', 'Terminal', TERMINAL, now['terminal_size'] or lettering.terminal_size(),
+                            '%d pt', self.set_terminal)
+        sizes, usual = lettering.pointer_sizes(), lettering.default_pointer()
+        if len(sizes) > 1:
+            # A size is only a name: the pictures of a theme can be bigger than it says.
+            names = {usual: 'Usual', **({max(sizes): 'Big'} if len(sizes) == 2 and max(sizes) > usual else {})}
+            self.setting_chips(box, 'input-mouse-symbolic', 'Pointer', None, [(0 if s == usual else s, names.get(s, str(s))) for s in sizes[:6]],
+                               now['pointer_size'], lambda v: change(pointer_size=v))
+        self.note(box, 'The terminal: from the next window on; in an open one Ctrl + and Ctrl − do it. Some programs take the '
+                       'new sizes only when they start again.')
+
+    def set_terminal(self, points):
+        size = round(points)
+        self.later('terminal', lambda: desktop.save(terminal_size=0 if size == lettering.terminal_size() else size))
 
     @staticmethod
     def screen_name(s):

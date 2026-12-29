@@ -12,6 +12,8 @@ name of the root window, where dwm reads it (`../dwm/panels.h`).
 ## Local changes
 
 - `config.h`: the panels, their order and texts.
+- `choice.c`: what the user chose in the Settings window (`~/.config/slstatus.conf`): hidden panels, the form of
+  the date and of the time. Read at the start and at SIGUSR1.
 - `components/dnd.c` (`dnd_panel`): `DND|` while the marker of do-not-disturb exists.
 - `components/battery.c` (`battery_panel`): cells, percent and arrow (`↑` charging, `↓`
   discharging, `•` full or not charging on mains, `?` unknown). Mains is found by the type

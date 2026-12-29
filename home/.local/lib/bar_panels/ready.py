@@ -249,10 +249,10 @@ def settled():
 
 
 def age():
-    """Changes when a file of this package or the chosen look does."""
-    from . import colors
+    """Changes when a file of this package, the chosen look or the size of the letters does."""
+    from . import colors, lettering
     found = []
-    for path in [e.path for e in os.scandir(FOLDER) if e.name.endswith('.py')] + [colors.SETTINGS]:
+    for path in [e.path for e in os.scandir(FOLDER) if e.name.endswith('.py')] + [colors.SETTINGS, lettering.XSETTINGS]:
         try:
             found.append((path, os.stat(path).st_mtime_ns))
         except FileNotFoundError:

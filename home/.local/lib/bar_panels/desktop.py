@@ -6,24 +6,32 @@ import ctypes as C
 import os
 import sys
 
-from . import choices, popups, screens
+from . import barline, choices, layout, lettering, popups, screens
 from .touchpad import Devices, tell_login_screen
 
 FILE = os.path.join(choices.CONFIG, 'desktop.json')
 SOUNDS_OFF = os.path.join(choices.CONFIG, 'effect-sounds-off')     # a file here silences this client of dwm-sound
 DEFAULTS = {
     'repeat_delay': 660, 'repeat_rate': 25,     # ms, times a second: those of the X server
+    'key_layout': '', 'key_caps': 'lock',       # '' is the layout of the system (layout.py)
+    'key_login': True,                          # the login screen has key_layout too
     'mouse_speed': 0.0, 'mouse_natural': False, 'mouse_left': False, 'mouse_flat': False,
     'lock_after': 0,                            # minutes without a key or the pointer; 0 is never
     'warmth': 4000,                             # K, of night light
     'battery_low': 20,                          # %
     'popup_place': 'top-right', 'popup_time': 8, 'popup_quiet': [],
     'screens': {},                              # name and number of the screen: [size, rate]
+    'text_scale': 100, 'terminal_size': 0, 'pointer_size': 0,      # %, points, pixels; 0 is what ~/.Xresources says
+    'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True,
+    'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
 }
 LIMITS = {'repeat_delay': (150, 1000), 'repeat_rate': (5, 60), 'mouse_speed': (-1, 1), 'lock_after': (0, 240),
-          'warmth': (2500, 6000), 'battery_low': (11, 50), 'popup_time': (2, 60)}
-KEYBOARD, MOUSE, POPUPS = ('repeat_delay', 'repeat_rate'), tuple(k for k in DEFAULTS if k.startswith('mouse')), \
-    tuple(k for k in DEFAULTS if k.startswith('popup'))
+          'warmth': (2500, 6000), 'battery_low': (11, 50), 'popup_time': (2, 60), 'text_scale': (80, 150), 'terminal_size': (0, 24), 'pointer_size': (0, 128)}
+LOCK_PARTS = {'month': 'Month', 'notifications': 'New notifications', 'battery': 'Battery', 'network': 'Network'}
+KEYBOARD, MOUSE, POPUPS, BAR = ('repeat_delay', 'repeat_rate'), *(tuple(k for k in DEFAULTS if k.startswith(word))
+                                                                  for word in ('mouse', 'popup', 'bar_'))
+LETTERS = 'text_scale', 'terminal_size', 'pointer_size'
+KEYS = 'key_layout', 'key_caps'
 
 
 class Mice(Devices):
@@ -74,6 +82,16 @@ def valid(key, value):
         return value in popups.PLACES
     if key == 'popup_quiet':
         return isinstance(value, list) and all(isinstance(name, str) for name in value)
+    if key in ('bar_hide', 'lock_hide'):
+        return isinstance(value, list) and set(value) <= set(barline.PANELS if key == 'bar_hide' else LOCK_PARTS)
+    if key == 'bar_date':
+        return value in barline.DATES
+    if key == 'lock_plan':
+        return value in ('all', 'time', 'off')
+    if key == 'key_layout':
+        return layout.valid(value)
+    if key == 'key_caps':
+        return value in layout.CAPS
     return key in DEFAULTS and type(value) is type(DEFAULTS[key])
 
 
@@ -83,13 +101,17 @@ def load():
 
 def save(**changes):
     """Keep these and use them at once; what is at its default leaves the file."""
-    now = {**choices.read(FILE, valid), **changes}
+    before = choices.read(FILE, valid)
+    now = {**before, **changes}
     choices.write(FILE, {key: value for key, value in now.items() if value != DEFAULTS[key]})
+    if any(now.get(key, DEFAULTS[key]) != before.get(key, DEFAULTS[key]) for key in KEYS):
+        set_keys()
     if set(changes) & set(KEYBOARD):
         set_keyboards()
     if set(changes) & set(MOUSE):
         with Mice() as mice:
             mice.set(**{key: value for key, value in changes.items() if key in MOUSE})
+    if set(changes) & {*MOUSE, 'key_layout', 'key_login'}:
         tell_login_screen()
     if 'lock_after' in changes:
         set_lock(changes['lock_after'])
@@ -97,6 +119,18 @@ def save(**changes):
         wish = load()
         popups.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in ('popup_place', 'popup_time')),
                    wish['popup_quiet'])
+    if set(changes) & set(BAR):
+        wish = load()
+        barline.use(wish['bar_hide'], wish['bar_date'], wish['bar_seconds'])
+    if set(changes) & set(LETTERS):
+        wish = load()
+        lettering.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in LETTERS),
+                      wish['pointer_size'] != before.get('pointer_size', 0))
+
+
+def set_keys():
+    now = load()
+    layout.use(now['key_layout'], now['key_caps'])
 
 
 def set_keyboards():
@@ -119,6 +153,8 @@ def set_lock(minutes):
 def new_device():
     """A keyboard or a mouse was plugged in."""
     chosen = choices.read(FILE, valid)
+    if set(chosen) & set(KEYS):
+        set_keys()
     if set(chosen) & set(KEYBOARD):
         set_keyboards()
     mouse = {key: value for key, value in chosen.items() if key in MOUSE}

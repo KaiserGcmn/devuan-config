@@ -21,6 +21,9 @@ page of quick settings, and also how long a swipe is and which way is next. With
 notifications or a window of the bar open, a swipe with four fingers or up and down only closes it. A
 swipe does one thing, as soon as it is long enough; the fingers do not have to be lifted first. The
 other settings of that page are given to the touchpad when this program starts.
+
+Another layout of the keys (Keyboard page of the settings) moves letters to other keys: then all keys are
+looked up and grabbed again.
 """
 import ctypes
 import glob
@@ -55,7 +58,7 @@ WORKSPACES = 6                  # tags in dwm's config.h, on Alt+1 and so on
 ONE_WINDOW = 2                  # the place of its layout there, on Alt+M; Alt+space goes back
 
 Mod4Mask, LockMask, Mod2Mask, Mod1Mask, ShiftMask = 1 << 6, 1 << 1, 1 << 4, 1 << 3, 1 << 0
-KeyPress, KeyRelease, GrabModeAsync = 2, 3, 1
+KeyPress, KeyRelease, MappingNotify, GrabModeAsync = 2, 3, 34, 1
 AnyModifier, BadAccess = 1 << 15, 10
 GRAB_RETRY = 10        # seconds
 REPEAT_GAP_MS = 1000   # a press this soon after the last one, with no release between, is auto-repeat
@@ -76,6 +79,7 @@ x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
 x.XPending.argtypes = [ctypes.c_void_p]
 x.XConnectionNumber.argtypes = [ctypes.c_void_p]
 x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x.XRefreshKeyboardMapping.argtypes = [ctypes.c_void_p]
 x.XkbSetDetectableAutoRepeat.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
 x.XInternAtom.restype = ctypes.c_ulong
 x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
@@ -165,6 +169,16 @@ def on_error(display, event):
     return 0
 
 
+US = {10: '1234567890', 24: 'qwertyuiop', 38: 'asdfghjkl', 52: 'zxcvbnm'}
+
+
+def keycode(d, name):
+    """The key with this letter or name in the layout of now, also if it needs Shift there (the numbers in
+    French); else where a US keyboard has it (Russian). dwm finds its keys in the same way."""
+    code = x.XKeysymToKeycode(d, x.XStringToKeysym(name.encode()))
+    return code or next((first + row.index(name) for first, row in US.items() if len(name) == 1 and name in row), 0)
+
+
 def grab(d, root, code):
     """Take a key with every Caps Lock / Num Lock state. False when another program has it."""
     grab_failed.clear()
@@ -233,11 +247,15 @@ class SuperTap:
     def __init__(self, d, root, xinput):
         self.d, self.root, self.xinput = d, root, xinput
         self.down = None        # (keycode, X time) of a possible tap
-        self.l, self.lock_time = x.XKeysymToKeycode(d, x.XStringToKeysym(b'l')), None
-        self.codes = {x.XKeysymToKeycode(d, x.XStringToKeysym(k)) for k in (b'Super_L', b'Super_R')} - {0}
+        self.lock_time = None
+        self.find_keys()
         if xinput.version < (2, 2):
             raise OSError('no XInput 2.2')
         self.listen()
+
+    def find_keys(self):
+        self.l = keycode(self.d, 'l')
+        self.codes = {keycode(self.d, 'Super_L'), keycode(self.d, 'Super_R')} - {0}
 
     def listen(self, buttons=False):
         """Ask for keys, and for mouse buttons only while Super is down."""
@@ -369,7 +387,10 @@ class Workspaces:
     def __init__(self, d, root):
         self.d, self.root = d, root
         self.saved, self.active = (x.XInternAtom(d, a, 0) for a in (b'_DWM_RECOVER', b'_NET_ACTIVE_WINDOW'))
-        self.keys = [x.XKeysymToKeycode(d, x.XStringToKeysym(b'%d' % (n + 1))) for n in range(WORKSPACES)]
+        self.find_keys()
+
+    def find_keys(self):
+        self.keys = [keycode(self.d, str(n + 1)) for n in range(WORKSPACES)]
 
     def read(self, window, name):
         """The numbers in a property; an empty list if there is none."""
@@ -426,7 +447,7 @@ class Workspaces:
         """Let the focused window fill the screen, or go back to the layout from before."""
         shown, layout = self.view()
         if shown and on != (layout == ONE_WINDOW):
-            self.press(x.XKeysymToKeycode(self.d, x.XStringToKeysym(b'm' if on else b'space')))
+            self.press(keycode(self.d, 'm' if on else 'space'))
 
     def press(self, code, state=Mod1Mask):
         ev = XEvent()
@@ -483,16 +504,24 @@ def main():
     touchpad.apply()
     desktop.apply()
     actions, missing = {}, {}   # keycode -> command, keycode -> key not grabbed yet
-    for key, cmd in BINDINGS.items():
-        code = x.XKeysymToKeycode(d, x.XStringToKeysym(key.encode()))
-        if not code:
-            print('superkeys: no %s key on this keyboard' % key, file=sys.stderr, flush=True)
-            continue
-        actions[code] = cmd
-        if not grab(d, root, code):
-            missing[code] = key
-            print('superkeys: Super+%s is held by another program, trying again' % key.upper(),
-                  file=sys.stderr, flush=True)
+
+    def take_keys():
+        codes = {key: keycode(d, key) for key in BINDINGS}
+        if {code: BINDINGS[key] for key, code in codes.items() if code} == actions:
+            return
+        for code in set(actions) - set(missing):
+            x.XUngrabKey(d, code, AnyModifier, root)
+        actions.clear(), missing.clear()
+        for key, code in codes.items():
+            if not code:
+                print('superkeys: no %s key on this keyboard' % key, file=sys.stderr, flush=True)
+                continue
+            actions[code] = BINDINGS[key]
+            if not grab(d, root, code):
+                missing[code] = key
+                print('superkeys: Super+%s is held by another program, trying again' % key.upper(),
+                      file=sys.stderr, flush=True)
+    take_keys()
     xinput = tap = swipe = None
     workspaces = Workspaces(d, root)
     try:
@@ -539,6 +568,13 @@ def main():
             x.XFreeEventData(d, cookie)
             if way:
                 swiped(way, swipe.fingers, workspaces)
+            continue
+        if ev.type == MappingNotify:            # another layout: the letters are on other keys
+            x.XRefreshKeyboardMapping(ctypes.byref(ev))
+            take_keys()
+            workspaces.find_keys()
+            if tap:
+                tap.find_keys()
             continue
         code = ev.xkey.keycode
         if ev.type == KeyRelease:

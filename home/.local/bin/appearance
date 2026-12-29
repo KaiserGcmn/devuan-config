@@ -43,8 +43,9 @@ CONFIG = os.path.dirname(FOLDER)
 PREVIOUS = os.path.join(FOLDER, 'previous.json')
 TABLE = os.path.join(FOLDER, 'colors')                      # for dmenu and claude-askpass
 BAR_TABLE = os.path.join(FOLDER, 'bar')                     # for dwm
-LOGIN_TABLE = '/usr/local/share/login-screen/colors'        # for the login screen and the lock
+LOGIN_TABLE = os.path.join(os.environ.get('LOGIN_SCREEN_FOLDER') or '/usr/local/share/login-screen', 'colors')     # and for the lock
 TERMINAL = os.path.join(FOLDER, 'Xresources')
+SIZES = os.path.join(CONFIG, 'sizes.Xresources')            # of the letters and the pointer (bar_panels/lettering.py)
 PROMPT = os.path.join(FOLDER, 'prompt.sh')                  # read by ~/.bashrc
 FASTFETCH = os.path.join(FOLDER, 'fastfetch.jsonc')
 BOTTOM = os.path.join(FOLDER, 'bottom.toml')                # read by ~/.local/bin/btm
@@ -380,7 +381,7 @@ def apply(settings, resume=False):
         run('pkill', '-HUP', '-x', '-u', str(os.getuid()), 'xsettingsd')
     remove_old_themes(theme)
     if resume or terminal_changed:
-        for path in (os.path.join(HOME, '.Xresources'), TERMINAL):
+        for path in (os.path.join(HOME, '.Xresources'), TERMINAL, SIZES):
             if os.path.exists(path):
                 run('xrdb', '-merge', path)
     if terminal_changed:

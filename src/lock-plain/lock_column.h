@@ -8,6 +8,7 @@
  * (bar_panels/lock_info.py). Lines, each at most once:
  *   plan TEXT            notifications NUMBER
  *   wifi NAME            wired NAME             offline
+ *   hide month           hide battery           (chosen in the Settings window)
  * The battery is read from /sys here; the kernel tells when it changes.
  */
 #ifndef LOCK_COLUMN_H
@@ -30,6 +31,7 @@ struct LockInfo {
   int notifications, network;
   int battery; /* per cent, -1: this computer has none */
   int charging, plugged;
+  int no_month, no_battery;
   char layout[8];
 };
 
@@ -97,6 +99,7 @@ static void LockReadInfo(struct LockInfo *info) {
   info->plan[0] = info->network_name[0] = 0;
   info->notifications = 0;
   info->network = NET_UNKNOWN;
+  info->no_month = info->no_battery = 0;
   LockInfoFolder(path, sizeof path);
   snprintf(file, sizeof file, "%s/info", path);
   LockReadFile(file, buf, sizeof buf);
@@ -113,6 +116,10 @@ static void LockReadInfo(struct LockInfo *info) {
     } else if (strncmp(line, "wired ", 6) == 0) {
       info->network = NET_WIRED;
       LockCopy(info->network_name, sizeof info->network_name, line + 6);
+    } else if (strcmp(line, "hide month") == 0) {
+      info->no_month = 1;
+    } else if (strcmp(line, "hide battery") == 0) {
+      info->no_battery = 1;
     } else if (strcmp(line, "offline") == 0) {
       info->network = NET_OFFLINE;
       LockCopy(info->network_name, sizeof info->network_name, "Offline");
@@ -336,7 +343,7 @@ static void LockUpper(cairo_t *cr, const struct LockInfo *info,
   LockMonthStart(tm, &weeks);
   while (row >= 28 && MONTH_BASE + 6 + row * weeks + below > bottom) row -= 2;
   double y = RULE_TOP - 34; /* without the month the lines take its place */
-  if (row >= 28) {
+  if (row >= 28 && !info->no_month) {
     LockRule(cr, RULE_TOP);
     LockMonth(cr, tm, row);
     y = MONTH_BASE + 6 + row * weeks;
@@ -375,7 +382,7 @@ static void LockStatus(cairo_t *cr, const struct LockInfo *info, double base) {
     cairo_restore(cr);
     right -= gap;
   }
-  if (info->battery >= 0) {
+  if (info->battery >= 0 && !info->no_battery) {
     char text[48];
     int low = !info->plugged && !info->charging && info->battery <= 20;
     snprintf(text, sizeof text, "%d %%%s", info->battery,

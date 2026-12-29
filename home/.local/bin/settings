@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """All settings of the desktop in one large window (2026-12-24).
 
-  settings [PAGE]   PAGE is main, wifi, bluetooth, sound, display, notifications, power, privacy, keyboard,
-                    touchpad, appearance, programs, storage, about or session
+  settings [PAGE]   PAGE is main, wifi, bluetooth, sound, display, bar, notifications, power, privacy,
+                    keyboard, touchpad, appearance, programs, storage, about or session
   settings toggle   close the window if it is on the screen, else open it or bring it here (Super+I)
 
 The gear in quick settings opens it too. The window stays open until Esc, its cross or Super+I; a

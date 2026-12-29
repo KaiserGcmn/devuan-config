@@ -212,6 +212,7 @@ static void pop(Client *c);
 static void propertynotify(XEvent *e);
 static void publishbarcolor(void);
 static void quit(const Arg *arg);
+static int readkeys(int start, int end);
 static Monitor *recttomon(int x, int y, int w, int h);
 static void resize(Client *c, int x, int y, int w, int h, int interact);
 static int barx(const Monitor *m);
@@ -320,6 +321,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 };
 static Atom wmatom[WMLast], netatom[NetLast], xatom[XLast];
 static Atom recoveratom;
+static KeySym keymeaning[256]; /* by keycode, see readkeys() */
 static Atom appearanceatom, barcoloratom; /* colours changed; the bar's background */
 static int running = 1;
 static Cur *cursor[CurLast];
@@ -1039,25 +1041,59 @@ grabkeys(void)
 	{
 		unsigned int i, j, k;
 		unsigned int modifiers[] = { 0, LockMask, numlockmask, numlockmask|LockMask };
-		int start, end, skip;
-		KeySym *syms;
+		int start, end;
 
 		XUngrabKey(dpy, AnyKey, AnyModifier, root);
 		XDisplayKeycodes(dpy, &start, &end);
-		syms = XGetKeyboardMapping(dpy, start, end - start + 1, &skip);
-		if (!syms)
+		if (!readkeys(start, end))
 			return;
 		for (k = start; k <= end; k++)
 			for (i = 0; i < LENGTH(keys); i++)
 				/* skip modifier codes, we do that ourselves */
-				if (keys[i].keysym == syms[(k - start) * skip])
+				if (keys[i].keysym == keymeaning[k])
 					for (j = 0; j < LENGTH(modifiers); j++)
 						XGrabKey(dpy, k,
 							 keys[i].mod | modifiers[j],
 							 root, True,
 							 GrabModeAsync, GrabModeAsync);
-		XFree(syms);
 	}
+}
+
+/* What each key means for keys[]: its first letter. A letter or number that is
+ * the first one of no key has its place all the same: where the layout has it with
+ * Shift or AltGr (the numbers in French), else where a US keyboard has it (Russian).
+ * superkeys finds its keys in the same way. */
+int
+readkeys(int start, int end)
+{
+	static const char *const us[] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm,." };
+	static const KeyCode first[] = { 10, 24, 38, 52 };
+	unsigned int i, row;
+	int k, skip;
+	KeyCode code;
+	KeySym *syms = XGetKeyboardMapping(dpy, start, end - start + 1, &skip);
+	const char *at;
+
+	if (!syms)
+		return 0;
+	memset(keymeaning, 0, sizeof keymeaning);
+	for (k = start; k <= end; k++)
+		keymeaning[k] = syms[(k - start) * skip];
+	XFree(syms);
+	for (i = 0; i < LENGTH(keys); i++) {
+		if (keys[i].keysym <= ' ' || keys[i].keysym > '~')
+			continue;
+		for (k = start; k <= end && keymeaning[k] != keys[i].keysym; k++);
+		if (k <= end)
+			continue;
+		code = XKeysymToKeycode(dpy, keys[i].keysym);
+		for (row = 0; !code && row < LENGTH(us); row++)
+			if ((at = strchr(us[row], (int)keys[i].keysym)))
+				code = first[row] + (at - us[row]);
+		if (code)
+			keymeaning[code] = keys[i].keysym;
+	}
+	return 1;
 }
 
 void
@@ -1087,7 +1123,7 @@ keypress(XEvent *e)
 	XKeyEvent *ev;
 
 	ev = &e->xkey;
-	keysym = XKeycodeToKeysym(dpy, (KeyCode)ev->keycode, 0);
+	keysym = keymeaning[ev->keycode & 0xff];
 	for (i = 0; i < LENGTH(keys); i++)
 		if (keysym == keys[i].keysym
 		&& CLEANMASK(keys[i].mod) == CLEANMASK(ev->state)

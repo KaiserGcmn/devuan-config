@@ -273,7 +273,7 @@ class BarWindow(SlideWindow):
     focus away, or (in the subclass) on Esc. It stands by the tray, or above middle, the x
     of the panel that was clicked. SlideWindow (motion.py) opens, resizes and closes
     it smoothly."""
-    WIDTH = 368
+    WIDTH = 368             # with letters of the usual size, see wide()
 
     def __init__(self, title):
         super().__init__(title)
@@ -290,12 +290,12 @@ class BarWindow(SlideWindow):
         # Hang right on the bar, by the tray icons: with a gap the pointer would cross a
         # tiled window on its way back, dwm would move focus there and the panel would close.
         bar_y, bar_h, bar_x = bar_geometry(geo)
-        lo, hi = geo.x + 16, geo.x + geo.width - self.WIDTH - 16
+        lo, hi = geo.x + 16, geo.x + geo.width - self.wide() - 16
         if middle is not None:
-            left = max(lo, min(hi, middle - self.WIDTH // 2))
+            left = max(lo, min(hi, middle - self.wide() // 2))
         else:   # the tray buttons are at the left end when the bar starts after them
             left = lo if bar_x > geo.x else hi
-        self.hang(geo, bar_y, bar_h, left, self.WIDTH)
+        self.hang(geo, bar_y, bar_h, left, self.wide())
         try:
             self.clicks = OutsideClicks(self.on_click_anywhere)
         except OSError as e:
