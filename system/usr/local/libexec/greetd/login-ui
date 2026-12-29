@@ -1284,8 +1284,9 @@ class LoginScreen(Gtk.Window):
             self.focus_input()
 
     def focus_input(self):
-        if self.name_entry.get_visible() and not self.name_entry.get_text():
-            self.name_entry.grab_focus()
+        # The password is asked for only when the name is complete.
+        if self.name_entry.get_visible() and not (self.name_entry.get_text() and self.entry.get_visible()):
+            self.name_entry.grab_focus_without_selecting()
         else:
             # Selecting would let the next key replace what is typed already.
             self.entry.grab_focus_without_selecting()

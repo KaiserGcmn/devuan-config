@@ -54,7 +54,7 @@ def load(name, path):
 class Greetd:
     """Refuses every password and keeps it."""
     def __init__(self, path):
-        self.got = []
+        self.got, self.names = [], []
         self.s = socket.socket(socket.AF_UNIX)
         self.s.bind(path)
         self.s.listen(4)
@@ -75,6 +75,7 @@ class Greetd:
                 data += c.recv(size - len(data))
             m, r = json.loads(data), {'type': 'success'}
             if m['type'] == 'create_session':
+                self.names.append(m['username'])
                 r = {'type': 'auth_message', 'auth_message_type': 'secret', 'auth_message': 'Password: '}
             elif m['type'] == 'post_auth_message_response':
                 self.got.append(m['response'])
@@ -172,6 +173,30 @@ def by_hand(_):
         s.d.close()
 
 
+def by_name(_):
+    """The field for the name of another user, where the letters can be seen."""
+    s, out = Screen(227, 'tr'), []
+    try:
+        s.click(*OTHER)
+        s.d.do('xdotool', 'key', '47', '31')
+        s.key('F9', 'Down', 'Down', 'Return')
+        s.d.do('xdotool', 'key', '47', '31')
+        s.look('layout-name')
+        s.key('F9', 'Escape')
+        s.d.do('xdotool', 'key', '34')
+        time.sleep(0.2)
+        s.key('Return')
+        T.wait(lambda: len(s.g.names) > 1, 3)
+        time.sleep(0.4)
+        out.append('%s the name of another user, in two layouts: %s' % ('ok ' if s.g.names[1:] == ['şı;i['] else 'BAD', s.g.names[1:]))
+        s.key('F9', 'Down', 'Down', 'Down', 'Return')
+        got = s.password([('key', '10', '11')])
+        out.append('%s then its password, in a third one: %s' % ('ok ' if got == ['&é'] and not s.errors() else 'BAD', got or s.errors()))
+        return out
+    finally:
+        s.d.close()
+
+
 def look(self, path):
     raw = subprocess.run(['xwd', '-silent', '-root'], env={'DISPLAY': self.display}, capture_output=True).stdout
     from PIL import Image
@@ -194,7 +219,7 @@ def lists():
 
 T = load('t', os.path.expanduser('~/.local/src/desktop-patches/lock-core/test.py'))
 T.Desk.look = look
-BUTTON = (450, 98)
+BUTTON, OTHER = (450, 98), (440, 180)
 LAYOUTS = ['tr', 'tr(f)', 'us', 'de', 'fr', 'es', 'gb', 'fr(bepo)', 'ru', 'de(neo)', 'cz', 'us(intl)']
 with tempfile.TemporaryDirectory() as work:
     bad = 0
@@ -203,9 +228,9 @@ with tempfile.TemporaryDirectory() as work:
         bad += not good
     cases = [(name, None) for name in LAYOUTS] + [('us' if name != 'us' else 'tr', name) for name in LAYOUTS]
     with ThreadPoolExecutor(7) as pool:
-        hand = pool.submit(by_hand, None)
+        hand, name = pool.submit(by_hand, None), pool.submit(by_name, None)
         done = list(pool.map(typed, enumerate(cases)))
-        for line in hand.result():
+        for line in hand.result() + name.result():
             print(line)
             bad += line.startswith('BAD')
     for i, name in enumerate(LAYOUTS):
