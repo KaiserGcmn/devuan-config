@@ -58,7 +58,7 @@ ends, or straight ones when Appearance is set to square corners.
 
 Same look: in 157 compared screens the only differences are the fixes below. Same keys, except the last point.
 
-- The first layout label after login was "TILE"; it is "tile" now, like after every change.
+- The layout names are in capitals: TILE, FLOAT, MONO (2026-12-29).
 - The tray is laid out only when an icon or the bar changes. It was done at every status text, which woke
   each program with an icon 2 to 3 times a second.
 - An icon that asks to be hidden is hidden. An icon that docks again is not counted twice.

@@ -76,9 +76,9 @@ static const int refreshrate = 120;  /* refresh rate (per second) for client mov
 
 static const Layout layouts[] = {
 	/* symbol     arrange function */
-	{ "tile",     tile },    /* first entry is default */
-	{ "float",    NULL },    /* no layout function means floating behavior */
-	{ "mono",     monocle }, /* shows "mono N" with N windows */
+	{ "TILE",     tile },    /* first entry is default */
+	{ "FLOAT",    NULL },    /* no layout function means floating behavior */
+	{ "MONO",     monocle }, /* shows "MONO N" with N windows */
 };
 
 /* key definitions */
