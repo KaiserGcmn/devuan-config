@@ -15,6 +15,7 @@ screen and the password panel are in `../lock-plain/`.
 | `test-black.py` | `./test-black.py [PANEL SAVER [DWM-LOCK]]` Ultra saver comes and goes on a locked screen, with and without the panel; 20 s, hidden display 176 |
 | `test-keys.py` | `./test-keys.py [SUPERKEYS]` Ctrl+Alt+L with and without an open menu, up to the locked screen; not together with the other two |
 | `test-login.py` | `./test-login.py [LOGIN-UI]` the login screen (`/usr/local/libexec/greetd/login-ui`): is any letter lost when typing right after a wrong password |
+| `test-layout.py` | `./test-layout.py [LOGIN-UI [FOLDER]]` its list of keyboard layouts (F9): every key as in a cage that started with that layout |
 
 ## The program that starts it: /usr/local/libexec/dwm-lock
 

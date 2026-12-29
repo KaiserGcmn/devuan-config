@@ -18,6 +18,20 @@ if [ -r /etc/default/keyboard ]; then
     export XKB_DEFAULT_VARIANT="${XKBVARIANT:-}"
     export XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
 fi
+# The layout that was chosen in the settings of the desktop, unless "Login screen too" is
+# off there (Keyboard page, 2026-12-29): one line with the layout and, if any, its variant. The file
+# belongs to a user, so it is only read, never run, and used only if xkb has that layout:
+# cage would start without letters otherwise.
+other_layout() {
+    file=/usr/local/share/login-screen/keyboard names=/usr/share/X11/xkb/symbols
+    [ -f "$file" ] && [ -r "$file" ] || return 1
+    layout='' variant='' rest=''
+    IFS=' ' read -r layout variant rest <"$file" || return 1
+    case $layout in ''|*[!a-z]*) return 1 ;; esac
+    case $variant$rest in *[!A-Za-z0-9_-]*) return 1 ;; esac
+    [ -z "$rest" ] && [ -f "$names/$layout" ] || return 1
+    [ -z "$variant" ] || grep -q "xkb_symbols[[:space:]]*\"$variant\"" "$names/$layout"
+}
 runtime=
 cleanup() {
     if [ -n "$runtime" ]; then
@@ -67,8 +81,13 @@ if [ -x /usr/bin/cage ] && [ -x "$ui" ]; then
         if [ "$attempt" -ne 1 ] || [ ! -r "$pointer" ]; then
             pointer=
         fi
+        # Also only at the first attempt.
+        set --
+        if [ "$attempt" -eq 1 ] && other_layout; then
+            set -- XKB_DEFAULT_LAYOUT="$layout" XKB_DEFAULT_VARIANT="$variant"
+        fi
         # The UI's own messages stay on stderr (fd 3); cage's go to a file.
-        if env ${pointer:+LD_PRELOAD="$pointer"} /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
+        if env "$@" ${pointer:+LD_PRELOAD="$pointer"} /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
             3>&2 2>"$runtime/cage.log"; then
             status=0
         else

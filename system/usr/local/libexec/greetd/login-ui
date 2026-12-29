@@ -4,6 +4,7 @@ field, battery, network, keyboard layout and power buttons; the picture is free 
 The lock screen looks the same: ~/.local/src/desktop-patches/lock-plain, numbers in lock_common.h."""
 import argparse
 import calendar
+import ctypes
 import datetime
 import json
 import math
@@ -125,8 +126,14 @@ MESSAGE_TOP = 196
 OTHER_END = 165
 RULE = 138
 STATUS = 98
+STATUS_END = 87             # lower edge of the button on that line
 POWER_END = 45
 SESSION_CHARS = 12      # longer names of sessions are cut in the button
+# The first ones in the list of keyboard layouts, as in the settings of the desktop (bar_panels/layout.py).
+LAYOUTS = {'tr': 'Turkish Q', 'tr(f)': 'Turkish F', 'us': 'English US', 'gb': 'English UK', 'de': 'German',
+           'fr': 'French', 'es': 'Spanish', 'it': 'Italian'}
+LAYOUTS_HEIGHT = 300        # of the list; more of them scroll
+LAYOUT_NAMES = '/usr/share/X11/xkb/rules/evdev.lst'
 # An animated background stops after this many seconds without input, so that a
 # laptop left at the login screen does not draw all night; any input resumes it.
 PLAY_SECONDS = 120
@@ -414,6 +421,125 @@ class Network:
             self.changed()
 
 
+def layout_name(layout, variant):
+    """"tr(f)", the way both settings are written here in one word."""
+    return f'{layout}({variant})' if variant.strip(',') else layout
+
+
+def system_layout():
+    """The layout in /etc/default/keyboard; the screen can have started with another one (login-screen)."""
+    try:
+        with open('/etc/default/keyboard') as f:
+            found = dict(re.findall(r'(?m)^\s*XKB(LAYOUT|VARIANT)=["\']?([\w,-]*)', f.read()))
+    except (OSError, UnicodeDecodeError):
+        found = {}
+    return layout_name(found.get('LAYOUT') or 'us', found.get('VARIANT', ''))
+
+
+def layouts(*first):
+    """[(name, words)] of the layouts to choose from: these, the well-known ones and then, by their words, all others."""
+    words, part = {}, ''
+    try:
+        with open(LAYOUT_NAMES, encoding='utf-8') as f:
+            for line in f:                          # "  tr   Turkish", "  f   tr: Turkish (F)"
+                name, _, about = line.strip().partition(' ')
+                about = about.strip()
+                if name == '!':
+                    part = about
+                elif part == 'layout' and about and name != 'custom':
+                    words[name] = about
+                elif part == 'variant' and ': ' in about:
+                    layout, _, about = about.partition(': ')
+                    words[layout_name(layout, name)] = about
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f'login-ui: no list of all keyboard layouts: {exc}', file=sys.stderr)
+    words.update(LAYOUTS)
+
+    def label(name):
+        """Several can be set with a key to change: "us,ru"."""
+        several, _, variants = name.rstrip(')').partition('(')
+        variants = variants.split(',') + [''] * several.count(',')
+        return ', '.join(words.get(one, one) for one in map(layout_name, several.split(','), variants))
+    top = list(dict.fromkeys((*first, *LAYOUTS)))
+    plain = sorted((name for name in words if '(' not in name and name not in top), key=words.get)
+    return [(name, label(name)) for name in top], [(name, words[name]) for name in plain]
+
+
+class Keys:
+    """The keys in another layout than the one the screen started with. cage has no way to change its own, so
+    each key is looked up here, in the library that cage uses too. Nothing is touched until use(). GTK still
+    looks up its shortcuts by itself: arrow keys on the letters (de(neo)) do not work here."""
+    EFFECTIVE, LOCKED, DOWN, UP = 1 << 3, 1 << 2, 1, 0      # xkb_state_component, xkb_key_direction
+
+    def __init__(self, keymap):
+        self.keymap = keymap        # Gdk's, for Caps Lock and Num Lock
+        self.lib = self.map = self.state = None
+        self.held = set()
+
+    def load(self):
+        lib, pointer, number = ctypes.CDLL('libxkbcommon.so.0'), ctypes.c_void_p, ctypes.c_uint32
+        for name, result, *kinds in (
+                ('context_new', pointer, ctypes.c_int),
+                ('keymap_new_from_names', pointer, pointer, ctypes.POINTER(ctypes.c_char_p), ctypes.c_int),
+                ('keymap_unref', None, pointer), ('state_new', pointer, pointer), ('state_unref', None, pointer),
+                ('state_update_mask', ctypes.c_int, pointer, *[number] * 6),
+                ('state_update_key', ctypes.c_int, pointer, number, ctypes.c_int),
+                ('state_key_get_one_sym', number, pointer, number),
+                ('state_serialize_mods', number, pointer, ctypes.c_int)):
+            function = getattr(lib, 'xkb_' + name)
+            function.restype, function.argtypes = result, kinds
+        self.context = lib.xkb_context_new(0)
+        if not self.context:
+            raise OSError('xkb_context_new')
+        self.lib = lib
+
+    def use(self, name):
+        """None is the layout that the screen started with. False if there is no such layout."""
+        new = None
+        if name is not None:
+            try:
+                if self.lib is None:
+                    self.load()
+            except (OSError, AttributeError) as exc:
+                print(f'login-ui: libxkbcommon: {exc!r}', file=sys.stderr)
+                return False
+            layout, _, variant = name.rstrip(')').partition('(')
+            names = [None, os.environ.get('XKB_DEFAULT_MODEL'), layout, variant, os.environ.get('XKB_DEFAULT_OPTIONS')]
+            # struct xkb_rule_names: rules, model, layout, variant, options
+            new = self.lib.xkb_keymap_new_from_names(
+                self.context, (ctypes.c_char_p * 5)(*(n.encode() if n is not None else None for n in names)), 0)
+            if not new:
+                return False
+        old, self.map = self.map, new
+        self.start()
+        if old:
+            self.lib.xkb_keymap_unref(old)
+        return True
+
+    def start(self, *_args):
+        """No key is held; Caps Lock and Num Lock are as they are."""
+        if self.state:
+            self.lib.xkb_state_unref(self.state)
+        self.state = self.lib.xkb_state_new(self.map) if self.map else None
+        self.held.clear()
+        if self.state:
+            locks = 2 * self.keymap.get_caps_lock_state() | 16 * self.keymap.get_num_lock_state()     # Lock, Mod2
+            self.lib.xkb_state_update_mask(self.state, 0, 0, locks, 0, 0, 0)
+        return False
+
+    def translate(self, _widget, event):
+        """Before anything else sees the key."""
+        if not self.state:
+            return False
+        code, down = event.hardware_keycode, event.type == Gdk.EventType.KEY_PRESS
+        event.keyval = self.lib.xkb_state_key_get_one_sym(self.state, code)
+        event.state = Gdk.ModifierType(self.lib.xkb_state_serialize_mods(self.state, self.EFFECTIVE) & 0xff)
+        if down != (code in self.held):         # else it repeats, or was pressed before
+            (self.held.add if down else self.held.discard)(code)
+            self.lib.xkb_state_update_key(self.state, code, self.DOWN if down else self.UP)
+        return False
+
+
 class Pen:
     """Draws the column; the symbols are the ones of the lock screen (lock_column.h)."""
 
@@ -525,13 +651,10 @@ class Pen:
                     self.colour('6baaee')
                     self.cr.fill()
 
-    def status(self, battery, network, layout, base):
-        """Battery and network from the left, the keyboard layout at the right; what is not known is left out."""
-        icon, gap, x, right = 24, 22, LEFT, LEFT + WIDTH
-        if layout:
-            right -= self.text(layout, 13, right, base, 'c0c6cb', 1) + icon
-            self.icon(self.keyboard, right, base, 'a9bbc5')
-            right -= gap
+    def status(self, battery, network, taken, base):
+        """Battery and network from the left; what is not known is left out. The keyboard layout is at the right, a
+        button that has taken that much."""
+        icon, gap, x, right = 24, 22, LEFT, LEFT + WIDTH - taken
         if battery is not None:
             level, charging, plugged = battery
             low = level <= 20 and not charging and not plugged
@@ -749,7 +872,6 @@ class LoginScreen(Gtk.Window):
         self.glass, self.column = Glass(), None
         self.battery = Battery(self.redraw_column)
         self.network = Network(self.redraw_column)
-        self.layout = re.match('[a-z]{0,3}', os.environ.get('XKB_DEFAULT_LAYOUT', '')).group().upper()
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         column.set_halign(Gtk.Align.START)
@@ -856,10 +978,30 @@ class LoginScreen(Gtk.Window):
         keymap.connect('state-changed', self.on_caps)
         self.keymap = keymap
 
+        self.keys = Keys(keymap)
+        self.layout_button = None
+        if os.environ.get('XKB_DEFAULT_LAYOUT'):
+            self.first_layout = layout_name(os.environ['XKB_DEFAULT_LAYOUT'], os.environ.get('XKB_DEFAULT_VARIANT', ''))
+            status = Gtk.Box()
+            status.set_halign(Gtk.Align.START)
+            status.set_valign(Gtk.Align.END)
+            status.set_margin_start(LEFT - 12)
+            status.set_size_request(WIDTH + 24, -1)
+            status.set_margin_bottom(STATUS_END)
+            self.layout_button = self.layout_picker()
+            self.layout_button.connect('size-allocate', self.on_layout_size)
+            status.pack_end(self.layout_button, False, False, 0)
+            overlay.add_overlay(status)
+            overlay.set_overlay_pass_through(status, True)
+            self.connect('key-press-event', self.keys.translate)        # the first one
+            self.connect('key-release-event', self.keys.translate)
+            self.connect('focus-in-event', self.keys.start)
+
         GLib.timeout_add(self.to_next_minute(), self.tick)
         self.connect('destroy', Gtk.main_quit)
         # F11 restarts and F12 shuts down, like the lock screen; F10 opens the list of
-        # sessions. Handled on the window before the focused entry sees the key.
+        # sessions, F9 the one of layouts. Handled on the window before the focused entry
+        # sees the key.
         self.connect('key-press-event', self.on_power_key)
 
     # ---- layout helpers
@@ -878,37 +1020,101 @@ class LoginScreen(Gtk.Window):
 
     def session_picker(self):
         """A button with the name of the chosen session; it opens the list, as F10 does."""
-        button, self.session_label = Gtk.MenuButton(), Gtk.Label()
+        self.session_label = Gtk.Label()
         self.session_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.session_label.set_max_width_chars(SESSION_CHARS)
-        arrow = Gtk.DrawingArea()
-        arrow.set_size_request(9, -1)
-        arrow.connect('draw', self.draw_mark, ((-3.5, -1.5), (0, 2), (3.5, -1.5)))
-        self.flat(button, self.session_label).pack_start(arrow, False, False, 0)
-        button.set_tooltip_text('Session to start (F10)')
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.session_rows = []
-        for session in self.sessions:
-            row, content = Gtk.Button(), Gtk.Box(spacing=20)
-            label, tick = Gtk.Label(label=session[0], xalign=0), Gtk.DrawingArea()
-            label.set_ellipsize(Pango.EllipsizeMode.END)
-            label.set_max_width_chars(40)
-            content.pack_start(label, True, True, 0)
-            tick.set_size_request(11, -1)
-            tick.connect('draw', self.draw_mark, ((-4.5, 0), (-1.5, 3), (4.5, -3)))
-            content.pack_end(tick, False, False, 0)
-            row.add(content)
-            row.connect('clicked', self.on_session, session)
-            rows.pack_start(row, False, False, 0)
-            self.session_rows.append((row, tick))
+        self.session_rows = [self.list_row(rows, session[0], self.on_session, session) for session in self.sessions]
         rows.show_all()
-        listing = Gtk.Popover()
-        listing.set_transitions_enabled(False)
-        listing.add(rows)
-        listing.connect('closed', lambda _listing: self.focus_input())
-        button.set_popover(listing)
+        button, _ = self.drop_down(self.session_label, 'Session to start (F10)', rows)
         self.show_session(self.session_rows[0][0], self.sessions[0][0])
         return button
+
+    def drop_down(self, label, tip, inside):
+        """A flat button with a small arrow, and the list that it opens."""
+        button, arrow, listing = Gtk.MenuButton(), Gtk.DrawingArea(), Gtk.Popover()
+        arrow.set_size_request(9, -1)
+        arrow.connect('draw', self.draw_mark, ((-3.5, -1.5), (0, 2), (3.5, -1.5)))
+        self.flat(button, label).pack_start(arrow, False, False, 0)
+        button.set_tooltip_text(tip)
+        listing.set_transitions_enabled(False)
+        listing.add(inside)
+        listing.connect('closed', lambda _listing: self.focus_input())
+        button.set_popover(listing)
+        return button, listing
+
+    def list_row(self, rows, name, on_click, *args):
+        """A line of such a list, and its tick."""
+        row, content = Gtk.Button(), Gtk.Box(spacing=20)
+        label, tick = Gtk.Label(label=name, xalign=0), Gtk.DrawingArea()
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        label.set_max_width_chars(40)
+        content.pack_start(label, True, True, 0)
+        tick.set_size_request(11, -1)
+        tick.connect('draw', self.draw_mark, ((-4.5, 0), (-1.5, 3), (4.5, -3)))
+        content.pack_end(tick, False, False, 0)
+        row.add(content)
+        row.connect('clicked', on_click, *args)
+        rows.pack_start(row, False, False, 0)
+        return row, tick
+
+    def layout_picker(self):
+        """The layout of the keys; it opens the list of them, as F9 does. For the password here, not for the desktop."""
+        self.layout_label, icon = Gtk.Label(), Gtk.DrawingArea()
+        rows, scroller = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_propagate_natural_width(True)
+        scroller.set_max_content_height(LAYOUTS_HEIGHT)
+        scroller.add(rows)
+        rows.set_focus_vadjustment(scroller.get_vadjustment())      # the arrow keys scroll too
+        scroller.show_all()
+        button, listing = self.drop_down(self.layout_label, 'Keyboard layout (F9)', scroller)
+        icon.set_size_request(16, 16)
+        icon.set_valign(Gtk.Align.CENTER)
+        icon.connect('draw', lambda _icon, cr: Pen(cr).icon(Pen(cr).keyboard, 0, 13, 'a9bbc5'))
+        content = button.get_child()
+        content.pack_start(icon, False, False, 0)
+        content.reorder_child(icon, 0)
+        self.layout_rows = {}
+        listing.connect('show', self.list_layouts, rows)
+        self.show_layout(self.first_layout)
+        return button
+
+    def list_layouts(self, _listing, rows):
+        """All of them, when the list is opened for the first time; the arrow keys start at the chosen one."""
+        if not self.layout_rows:
+            known, others = layouts(self.first_layout, system_layout())
+            for name, words in known + others:
+                if others and name == others[0][0]:
+                    rows.pack_start(Gtk.Separator(), False, False, 4)
+                self.layout_rows[name] = self.list_row(rows, words, self.on_layout, name)
+            rows.show_all()
+            self.show_layout(self.first_layout)
+        self.layout_rows[self.shown_layout][0].grab_focus()
+
+    def show_layout(self, name):
+        self.shown_layout = name
+        layout, _, variant = name.rstrip(')').partition('(')
+        short = layout.split(',')[0][:5].upper()
+        self.layout_label.set_text(f'{short} {variant.upper()}' if variant.isalnum() and len(variant) < 5 else short)
+        for one, (_row, tick) in self.layout_rows.items():
+            tick.set_opacity(one == name)
+
+    def on_layout(self, _row, name):
+        if self.keys.use(None if name == self.first_layout else name):
+            self.show_layout(name)
+            self.say('')
+        else:
+            self.say('This layout does not work here', error=True)
+        self.layout_button.get_popover().popdown()
+
+    def on_layout_size(self, _button, space):
+        """Battery and network get the rest of the line."""
+        if self.layout_taken != space.width:
+            self.layout_taken = space.width
+            self.redraw_column()
+    layout_taken = 0
 
     def show_session(self, chosen_row, name):
         self.session_label.set_text(name)
@@ -1032,7 +1238,7 @@ class LoginScreen(Gtk.Window):
         pen.text(f'{now.day} {now:%B %Y}', 15, LEFT + WIDTH, DATE, 'a9bbc5', 1)
         pen.month(now.date(), height - FIELD_END - 52 - 23 - self.accounts.get_allocated_height() - 30)
         pen.rule(height - RULE)
-        pen.status(self.battery.now, self.network.now, self.layout, height - STATUS)
+        pen.status(self.battery.now, self.network.now, self.layout_taken, height - STATUS)
 
     def redraw_column(self):
         self.layer = None
@@ -1299,6 +1505,9 @@ class LoginScreen(Gtk.Window):
     def on_power_key(self, _widget, event):
         if event.keyval == Gdk.KEY_F10 and self.session_button is not None:
             self.session_button.clicked()
+            return True
+        if event.keyval == Gdk.KEY_F9 and self.layout_button is not None:
+            self.layout_button.clicked()
             return True
         button = self.power_keys.get(event.keyval)
         if button is None:

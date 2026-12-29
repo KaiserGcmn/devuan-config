@@ -728,8 +728,8 @@ root_undo() { # KEEP; exits with 3 if a file could not be put back
 		rm -f "/$LIMIT"
 		echo 'Battery care is off: the battery charges to 100 % again.'
 	fi
-	# login_pointer.py writes it at every login; pictures and colours beside it are your own choice.
-	if grep -qsx usr/local/share/login-screen "$1/folders"; then rm -f /usr/local/share/login-screen/pointer; fi
+	# login_pointer.py writes them at every login; pictures and colours beside them are your own choice.
+	if grep -qsx usr/local/share/login-screen "$1/folders"; then rm -f /usr/local/share/login-screen/pointer /usr/local/share/login-screen/keyboard; fi
 	take_back '' "$1" || failed=1
 	if [ -f "$1/battery" ]; then
 		rm -f "/$LIMIT"
