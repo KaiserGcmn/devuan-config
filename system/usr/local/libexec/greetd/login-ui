@@ -132,7 +132,7 @@ SESSION_CHARS = 12      # longer names of sessions are cut in the button
 # The first ones in the list of keyboard layouts, as in the settings of the desktop (bar_panels/layout.py).
 LAYOUTS = {'tr': 'Turkish Q', 'tr(f)': 'Turkish F', 'us': 'English US', 'gb': 'English UK', 'de': 'German',
            'fr': 'French', 'es': 'Spanish', 'it': 'Italian'}
-LAYOUTS_HEIGHT = 300        # of the list; more of them scroll
+LAYOUTS_SHOWN = 9           # lines of the list; the others scroll
 LAYOUT_NAMES = '/usr/share/X11/xkb/rules/evdev.lst'
 # An animated background stops after this many seconds without input, so that a
 # laptop left at the login screen does not draw all night; any input resumes it.
@@ -1065,7 +1065,6 @@ class LoginScreen(Gtk.Window):
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroller.set_propagate_natural_height(True)
         scroller.set_propagate_natural_width(True)
-        scroller.set_max_content_height(LAYOUTS_HEIGHT)
         scroller.add(rows)
         rows.set_focus_vadjustment(scroller.get_vadjustment())      # the arrow keys scroll too
         scroller.show_all()
@@ -1077,19 +1076,19 @@ class LoginScreen(Gtk.Window):
         content.pack_start(icon, False, False, 0)
         content.reorder_child(icon, 0)
         self.layout_rows = {}
-        listing.connect('show', self.list_layouts, rows)
+        listing.connect('show', self.list_layouts, rows, scroller)
         self.show_layout(self.first_layout)
         return button
 
-    def list_layouts(self, _listing, rows):
+    def list_layouts(self, _listing, rows, scroller):
         """All of them, when the list is opened for the first time; the arrow keys start at the chosen one."""
         if not self.layout_rows:
             known, others = layouts(self.first_layout, system_layout())
             for name, words in known + others:
-                if others and name == others[0][0]:
-                    rows.pack_start(Gtk.Separator(), False, False, 4)
                 self.layout_rows[name] = self.list_row(rows, words, self.on_layout, name)
             rows.show_all()
+            line = self.layout_rows[self.first_layout][0].get_preferred_height()[1] + rows.get_spacing()
+            scroller.set_max_content_height(LAYOUTS_SHOWN * line - rows.get_spacing())      # no part of a line
             self.show_layout(self.first_layout)
         self.layout_rows[self.shown_layout][0].grab_focus()
 
