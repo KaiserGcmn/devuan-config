@@ -11,7 +11,7 @@ import time
 sys.dont_write_bytecode = True
 LIB = os.environ.get('LIB') or os.path.expanduser('~/.local')
 sys.path.insert(0, LIB + '/lib')
-os.environ['XDG_CONFIG_HOME'] = home = tempfile.mkdtemp(prefix='settings-test-')
+os.environ['XDG_CONFIG_HOME'] = os.environ['LOGIN_SCREEN_FOLDER'] = home = tempfile.mkdtemp(prefix='settings-test-')
 from bar_panels.desktop import Mice  # noqa: E402
 
 EV_KEY, EV_REL = 1, 2

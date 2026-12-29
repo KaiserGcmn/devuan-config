@@ -75,7 +75,7 @@ static inline unsigned char *LockAnimRead(const char *path, size_t *size) {
 static inline struct LockAnim *LockAnimOpen(void) {
   const char *path = access(LOCK_BACKGROUND, R_OK) == 0 ? LOCK_BACKGROUND
                                                         : LOGIN_BACKGROUND;
-  struct LockAnim *a = calloc(1, sizeof *a);
+  struct LockAnim *a = LockIsBlack() ? NULL : calloc(1, sizeof *a);
   size_t size = 0;
   if (!a) return NULL;
   a->held[0] = a->held[1] = -1;

@@ -1,14 +1,19 @@
 #!/bin/bash
-# Power mode for TLP (2026-12-16; Turbo as its own mode since 2026-12-21). The
-# quick settings panel and Super+P use this.
+# Power mode for TLP (2026-12-16; Turbo as its own mode since 2026-12-21, Ultra saver
+# since 2026-12-29). The quick settings panel and Super+P use this.
 #
-#   power-mode               print the mode: auto, performance, turbo or saver
+#   power-mode               print the mode: auto, performance, turbo, saver or ultra
 #   power-mode auto          follow the charger: performance on AC, power saver on battery
 #   power-mode performance   TLP's AC settings, also on battery (tlp ac): full speed, no turbo
 #   power-mode turbo         the same with turbo boost (tlp ac -- CPU_BOOST_ON_AC=1)
 #   power-mode saver         TLP's battery settings, also on the charger (tlp bat)
-#   power-mode next          the next mode in that order, with a pop-up (Super+P)
+#   power-mode ultra         for emergencies, when the battery has to last: as saver, and the
+#                            screen is dimmed, the light of the keys goes off and the wallpaper
+#                            and the lock screen (dwm-lock looks for the file below) are black
+#   power-mode charged       the charger was connected (battery-alerts): ends ultra, prints the mode
+#   power-mode next          the next mode in that order without ultra, with a pop-up (Super+P)
 #   power-mode restore       apply the saved choice again (dwm autostart)
+#   power-mode at-login      print the mode "restore" chooses (dwm-session: black or the picture)
 #
 # TLP keeps a manual mode (tlp ac / tlp bat) in /run/tlp/manual_mode until
 # 'tlp start' or a reboot; plugging or unplugging the charger does not end it.
@@ -18,13 +23,25 @@
 # choice is saved in ~/.local/state/power-mode, so 'restore' brings it back after a
 # reboot. /etc/sudoers.d/30-power-mode lets
 # this user run exactly these four TLP commands without a password.
+#
+# While Ultra saver is on, ~/.local/state/power-mode-ultra holds the mode before it and how the
+# desktop was; every other mode puts that back. Connecting the charger ends it, so that nobody has
+# to remember it. Wi-Fi, Bluetooth, USB and all programs go on as they are.
+# Measured on the ExpertBook B3405 (whole board, nothing running): saver with a video as
+# wallpaper 11.3 W, ultra 5.6 W. The video took 3.8 W then (1.4 W since later that
+# day, see dwm-wallpaper), the screen 3 W at full brightness.
+# A lower limit for the processor is left out: the same work took 20.4 to 20.6 J with every
+# limit, only longer; 48 instead of 60 Hz saved nothing while the picture stands still.
 set -u
 export LC_ALL=C
+umask 022           # TLP writes the file below with it, and it has to stay readable
 TLP=/usr/sbin/tlp
 MANUAL=/run/tlp/manual_mode
 NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo   # Intel: 0 = turbo on
 BOOST=/sys/devices/system/cpu/cpufreq/boost              # other CPUs: 1 = turbo on
 SAVED="${XDG_STATE_HOME:-$HOME/.local/state}/power-mode"
+ULTRA=$SAVED-ultra
+ULTRA_LIGHT=25      # % of the screen's brightness, if it is brighter
 
 turbo() {   # on, off, or none if there is no switch for it
     if [ -e "$NO_TURBO" ]; then
@@ -44,7 +61,7 @@ current() {
             else
                 echo performance
             fi ;;
-        1) echo saver ;;
+        1) if [ -e "$ULTRA" ]; then echo ultra; else echo saver; fi ;;
         *) echo auto ;;
     esac
 }
@@ -56,12 +73,28 @@ on_charger() {
     return 1
 }
 
+at_login() {    # the mode for a new session; nothing if none was ever chosen
+    local mode
+    mode=$(cat "$SAVED" 2>/dev/null)
+    case $mode in
+        auto|performance|turbo|saver) ;;
+        ultra)      # charged while it was off: the emergency is over
+            if on_charger; then
+                mode=$(was mode)
+                mode=${mode:-auto}
+            fi ;;
+        *) return ;;
+    esac
+    echo "$mode"
+}
+
 title() {
     case $1 in
         auto) echo Auto ;;
         performance) echo Performance ;;
         turbo) echo Turbo ;;
         saver) echo "Power saver" ;;
+        ultra) echo "Ultra saver" ;;
     esac
 }
 
@@ -75,7 +108,8 @@ about() {
             fi ;;
         performance) echo "Full speed without turbo: cooler and quieter, also on battery." ;;
         turbo) echo "Turbo boost on: the most speed, more heat and fan, also on battery." ;;
-        saver) echo "Longest battery life: no turbo, quiet fan." ;;
+        saver) echo "Long battery life: no turbo, quiet fan." ;;
+        ultra) echo "For emergencies: dim screen, black wallpaper. Ends with the charger." ;;
     esac
 }
 
@@ -87,15 +121,72 @@ notice() {   # notice URGENCY SUMMARY BODY
     fi
 }
 
+was() {     # was KEY: how it was before Ultra saver
+    sed -n "s/^$1=//p" "$ULTRA" 2>/dev/null
+}
+
+keys_light() {  # the name of the keyboard light, if there is one
+    local path
+    for path in /sys/class/leds/*kbd_backlight; do
+        [ -e "$path" ] && basename "$path" && return
+    done
+}
+
+# What the desktop itself saves in Ultra saver. A part that fails says why and does not stop the others.
+desktop_down() {    # desktop_down MODE-BEFORE
+    local light= keys= wallpaper= name full
+    name=$(keys_light)
+    if command -v brightnessctl >/dev/null 2>&1; then
+        if [ -n "$(ls /sys/class/backlight 2>/dev/null)" ]; then     # not every screen has one
+            light=$(brightnessctl --class=backlight get)
+            full=$(brightnessctl --class=backlight max)
+        fi
+        [ -z "$name" ] || keys=$(brightnessctl --device="$name" get)
+    fi
+    if [ -n "${DISPLAY:-}" ] && command -v dwm-wallpaper >/dev/null 2>&1; then
+        case $(dwm-wallpaper status) in *'Playing: nothing'*) ;; *) wallpaper=yes ;; esac
+    fi
+    if [ ! -e "$ULTRA" ]; then      # else: a new session, and how it was is known
+        printf 'mode=%s\nlight=%s\nkeys=%s\nwallpaper=%s\n' "$1" "$light" "$keys" "$wallpaper" >"$ULTRA.new" &&
+            mv "$ULTRA.new" "$ULTRA" || return 1
+    fi
+    if [ -n "$light" ] && [ "$light" -gt $((full * ULTRA_LIGHT / 100)) ]; then
+        brightnessctl --class=backlight --quiet set "$ULTRA_LIGHT%"
+    fi
+    [ "${keys:-0}" = 0 ] || brightnessctl --device="$name" --quiet set 0
+    if [ "$(was wallpaper)" = yes ] && [ -n "${DISPLAY:-}" ]; then
+        dwm-wallpaper stop      # black; "resume" leaves it so in this session
+    fi
+    return 0
+}
+
+# The player goes on running. With the output of this command it would keep the panel and
+# battery-alerts waiting for the end of it, so it writes to the log of the session.
+play_wallpaper() {
+    local log=${SAVED%/*}/dwm-session/session.log
+    [ -d "${log%/*}" ] || log=/dev/null
+    dwm-wallpaper start >>"$log" 2>&1 || echo "power-mode: the wallpaper did not start, see $log" >&2
+}
+
+desktop_back() {
+    local light keys
+    light=$(was light) keys=$(was keys)
+    [ -z "$light" ] || brightnessctl --class=backlight --quiet set "$light"
+    [ "${keys:-0}" = 0 ] || brightnessctl --device="$(keys_light)" --quiet set "$keys"
+    [ "$(was wallpaper)" != yes ] || [ -z "${DISPLAY:-}" ] || play_wallpaper
+    rm -f "$ULTRA"
+}
+
 # apply MODE: switch TLP; on failure print why and return 1, or 2 if only turbo boost did not turn on.
 apply() {
     case $1 in
         auto) set -- "$1" start ;;
         performance) set -- "$1" ac ;;
         turbo) set -- "$1" ac -- CPU_BOOST_ON_AC=1 ;;
-        saver) set -- "$1" bat ;;
+        saver|ultra) set -- "$1" bat ;;
     esac
-    local mode=$1
+    local mode=$1 before
+    before=$(current)
     shift
     if [ ! -x "$TLP" ]; then
         echo 'power-mode: TLP is not installed' >&2
@@ -108,6 +199,11 @@ apply() {
     local result=$mode
     if [ "$mode" = turbo ] && [ "$(turbo)" != on ]; then result=performance; fi
     mkdir -p "$(dirname "$SAVED")" && printf '%s\n' "$result" >"$SAVED"
+    if [ "$mode" = ultra ]; then
+        desktop_down "$before"
+    elif [ -e "$ULTRA" ]; then
+        desktop_back
+    fi
     if [ "$result" != "$mode" ]; then
         echo 'power-mode: turbo boost does not turn on, the BIOS may have it off; the mode is Performance' >&2
         return 2
@@ -117,8 +213,14 @@ apply() {
 case ${1:-} in
     '')
         current ;;
-    auto|performance|turbo|saver)
+    auto|performance|turbo|saver|ultra)
         apply "$1" ;;
+    charged)
+        if [ "$(current)" = ultra ]; then
+            mode=$(was mode)
+            apply "${mode:-auto}"
+        fi
+        current ;;
     next)
         case $(current) in
             auto) mode=performance ;;
@@ -142,19 +244,17 @@ case ${1:-} in
             printf '%s\n' "$err" >&2
             exit 1
         fi ;;
+    at-login) at_login ;;
     restore)
-        mode=$(cat "$SAVED" 2>/dev/null)
-        case $mode in
-            auto|performance|turbo|saver) ;;
-            *) exit 0 ;;
-        esac
-        [ "$mode" = "$(current)" ] && exit 0
+        mode=$(at_login)
+        [ -n "$mode" ] || exit 0
+        [ "$mode" = "$(current)" ] && [ ! -e "$ULTRA" ] && exit 0
         if ! err=$(apply "$mode" 2>&1); then
             notice critical "Power mode not restored" "${err#power-mode: }"
             printf '%s\n' "$err" >&2
             exit 1
         fi ;;
     *)
-        printf 'usage: power-mode [auto|performance|turbo|saver|next|restore]\n' >&2
+        printf 'usage: power-mode [auto|performance|turbo|saver|ultra|next|restore|at-login|charged]\n' >&2
         exit 2 ;;
 esac

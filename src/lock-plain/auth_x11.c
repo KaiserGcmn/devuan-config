@@ -574,8 +574,11 @@ void CreateOrUpdatePerMonitorWindow(size_t i, const Monitor *monitor,
   // Desired box.
   int w = region_w;
   int h = region_h;
-  int x = monitor->x + (monitor->width - w) / 2 + x_offset;
-  int y = monitor->y + (monitor->height - h) / 2 + y_offset;
+  // Local change: in the column of the lock screen (lock_common.h).
+  int x, y;
+  LockPanelBox(monitor->height, &x, &y);
+  x += monitor->x + x_offset;
+  y += monitor->y + y_offset;
   int desired_x = x, desired_y = y;
   // Clip to monitor.
   if (x < 0) {

@@ -1,9 +1,10 @@
 /*
  * saver-lock-plain: XSecureLock saver for the dwm lock screen, in the style of
- * the login screen: blurred background, clock and date, the account's avatar
- * and name, "Press any key to unlock", and Restart / Shut down at the bottom
- * right. The password panel (auth_x11_plain) draws over the centre with the
- * same layout (see lock_common.h).
+ * the login screen: the picture, and at the left a frosted column with the clock,
+ * the month, the next plan, new notifications, the account, "Press any key to
+ * unlock", battery, network, keyboard layout and Restart / Shut down. The
+ * password panel (auth_x11_plain) draws over the account with the same layout
+ * (see lock_common.h; the rest of the column is in lock_column.h).
  *
  * Started by saver_multiplex once per monitor, with XSCREENSAVER_WINDOW set
  * to that monitor's window. It draws into its own child window.
@@ -20,7 +21,8 @@
  * locker takes clicks on the buttons then too.
  *
  * Idle cost with a still background: one wakeup per minute (clock), plus
- * redraws when the button state changes. An animated background (lock_anim.h)
+ * redraws when the button state, the battery, quick-tray's file or Ultra saver
+ * (LockIsBlack) changes. An animated background (lock_anim.h)
  * costs one wakeup per frame; everything else on the screen is kept in a layer
  * on the X server and only put on top. xsecurelock ends this program while the
  * screen is dark, so nothing plays then. Build: see build.sh next to this file.
@@ -38,7 +40,9 @@
 #include <time.h>
 
 #include "lock_anim.h"
+#include "lock_column.h"
 #include "lock_common.h"
+#include "lock_glass.h"
 
 static Display *d;
 static Window root, parent, win;
@@ -46,13 +50,15 @@ static int w, h, ox, oy, depth;
 static Visual *visual;
 static Pixmap frame = None, bg = None; /* bg: only a still background */
 static struct LockAnim *anim = NULL;
+static struct LockGlass glass;
 static cairo_surface_t *layer = NULL; /* what lies over the animation */
 static int frame_shown = -1, frame_drawn = -1; /* on screen; in the pixmap */
 static double frame_until = 0;
 static GC gc;
 static Atom power_atom, shown_atom;
 static int shown_value = -1; /* what we last wrote to SHOWN; -1 = never */
-static char name[256], initial[8];
+static struct LockAccount account;
+static struct LockInfo info;
 
 struct Power {
   int valid, x, y, bw, bh, gap, horizontal, pressed, status[2], hover;
@@ -127,6 +133,8 @@ static void make_background(void) {
   cairo_t *cr = cairo_create(s);
   cairo_surface_t *img = LockLoadPicture();
   LockPaintBackground(cr, img, w, h, 0, 0);
+  LockPaintGlass(&glass, cr, img, w, h, 0, 0, w, h);
+  LockGlassFree(&glass); /* it stays as it is */
   if (img) cairo_surface_destroy(img);
   cairo_destroy(cr);
   cairo_surface_destroy(s);
@@ -140,38 +148,30 @@ static void draw_power(cairo_t *cr) {
   int bx = 0, by = 0;
   for (int i = 0; i < 2; ++i) {
     if (!power_here(i, &bx, &by)) return;
-    unsigned rgb = C_LABEL, key_rgb = C_HINT;
+    unsigned rgb = C_SOFT, key_rgb = C_MUTED;
     if (busy) {
       rgb = key_rgb = C_DISABLED;
     } else if (power.pressed == i || power.hover == i) {
       rgb = C_NAME;
-      key_rgb = C_MUTED;
-      /* A quiet rounded fill under the hovered or pressed button. */
-      LockRoundRect(cr, bx, by, power.bw, power.bh, 8);
+      key_rgb = C_LABEL;
+      /* A quiet fill under the hovered or pressed button. */
+      LockRoundRect(cr, bx, by, power.bw, power.bh, LockRadius(8));
       LockColor(cr, C_NAME, power.pressed == i ? 0.12 : 0.07);
       cairo_fill(cr);
     }
-    PangoLayout *l = LockLayout(cr, F_SMALL, labels[i]);
-    PangoLayout *k = LockLayout(cr, F_CAPS, keys[i]);
-    PangoRectangle ll, kl;
-    pango_layout_get_pixel_extents(l, NULL, &ll);
-    pango_layout_get_pixel_extents(k, NULL, &kl);
-    const double gap = 8;
-    double x = round(bx + (power.bw - ll.width - gap - kl.width) / 2.0);
-    double top = round(by + (power.bh - ll.height) / 2.0);
-    /* Both on one baseline. */
-    double baseline = top + pango_layout_get_baseline(l) / (double)PANGO_SCALE;
-    LockColor(cr, rgb, 1);
-    cairo_move_to(cr, x - ll.x, top - ll.y);
-    pango_cairo_show_layout(cr, l);
-    LockColor(cr, key_rgb, 1);
-    cairo_move_to(cr, x + ll.width + gap - kl.x,
-                  baseline - pango_layout_get_baseline(k) / (double)PANGO_SCALE);
-    pango_cairo_show_layout(cr, k);
-    g_object_unref(l);
-    g_object_unref(k);
+    /* Both on one baseline. The first label starts at the left edge of the
+     * column's contents, the second key ends at the right one. */
+    double x = bx + 12, base = by + power.bh / 2.0 + 5;
+    if (i && power.horizontal) {
+      x = bx + power.bw - 12;
+      x -= LockText(cr, F_CAPS, keys[i], x, base, key_rgb, 1, 1, 0) + 8;
+      LockText(cr, F_SMALL, labels[i], x, base, rgb, 1, 1, 0);
+      continue;
+    }
+    x += LockText(cr, F_SMALL, labels[i], x, base, rgb, 1, 0, 0) + 8;
+    LockText(cr, F_CAPS, keys[i], x, base, key_rgb, 1, 0, 0);
   }
-  /* A running or refused action is spelled out above the buttons. */
+  /* A running or refused action is spelled out between the buttons. */
   power_here(0, &bx, &by);
   const char *note = NULL;
   unsigned rgb = C_SOFT;
@@ -184,32 +184,40 @@ static void draw_power(cairo_t *cr) {
     rgb = C_ERROR;
   }
   if (note) {
-    int right = power.horizontal ? bx + 2 * power.bw + power.gap : bx + power.bw;
-    LockText(cr, F_SMALL, note, right - 12, by - 22, rgb, 1, 1, 0);
+    double x = bx + power.bw + (power.horizontal ? power.gap / 2.0 : 8);
+    LockText(cr, F_SMALL, note, x, by + power.bh / 2.0 + 5, rgb, 1,
+             power.horizontal ? 0.5 : 0, 0);
   }
 }
 
 /* Everything but the background; returns whether the power buttons are on it. */
 static int draw_contents(cairo_t *cr) {
-  int px, py;
-  LockPanelBox(w, h, &px, &py);
-  double ax = px + ANCHOR_X, ay = py + ANCHOR_Y;
-
   time_t now = time(NULL);
   struct tm tm;
   localtime_r(&now, &tm);
   char clock[16], date[64];
   snprintf(clock, sizeof clock, "%02d:%02d", tm.tm_hour, tm.tm_min);
-  snprintf(date, sizeof date, "%s, %d %s", DAYS[tm.tm_wday], tm.tm_mday,
-           MONTHS[tm.tm_mon]);
-  LockShadowText(cr, F_CLOCK, clock, ax, ay + CLOCK_TOP, C_TEXT);
-  LockShadowText(cr, F_DATE, date, ax, ay + DATE_TOP, C_SOFT);
+  snprintf(date, sizeof date, "%d %s %d", tm.tm_mday, MONTHS[tm.tm_mon],
+           tm.tm_year + 1900);
 
-  LockAvatar(cr, ax, ay + AVATAR_DY, initial);
-  LockAvatarRing(cr, ax, ay + AVATAR_DY, C_LINE, 1, 0, 0);
-  LockText(cr, F_NAME, name, ax, ay + NAME_TOP, C_NAME, 1, 0, 0);
-  LockTextMiddle(cr, F_SMALL, "Press any key to unlock", ax,
-                 ay + FIELD_TOP + FIELD_H / 2.0, C_LABEL, 1);
+  LockText(cr, F_CLOCK, clock, COLUMN_X - 6, CLOCK_BASE, C_NAME, 1, 0, 0);
+  LockText(cr, F_DAY, DAYS[tm.tm_wday], COLUMN_X, DATE_BASE, C_NAME, 1, 0, 0);
+  LockText(cr, F_FIELD, date, COLUMN_X + CONTENT_W, DATE_BASE, C_LABEL, 1, 1, 0);
+  LockUpper(cr, &info, &tm, h);
+
+  double ax = COLUMN_X, ay = h - ACCOUNT_UP;
+  LockDrawAccount(cr, &account, ax, ay);
+  LockIdleField(cr, ax, ay, 1);
+  LockText(cr, F_FIELD, "Press any key to unlock", ax + FIELD_PAD,
+           ay + FIELD_BASE, C_LABEL, 1, 0, 0);
+  cairo_move_to(cr, ax + FIELD_W - 28, ay + FIELD_TOP + FIELD_H / 2.0 - 5.5);
+  cairo_rel_line_to(cr, 5.5, 5.5);
+  cairo_rel_line_to(cr, -5.5, 5.5);
+  cairo_set_line_width(cr, 1.5);
+  LockColor(cr, C_MUTED, 1);
+  cairo_stroke(cr);
+  LockRule(cr, h - RULE_UP);
+  LockStatus(cr, &info, h - STATUS_UP);
 
   int bx, by, buttons = power_here(0, &bx, &by);
   if (buttons) draw_power(cr);
@@ -229,8 +237,24 @@ static void stop_animation(void) {
   make_background();
 }
 
+/* Ultra saver came or went: from the picture to black or back. */
+static void change_background(void) {
+  LockAnimClose(anim);
+  LockGlassFree(&glass);
+  if (layer) cairo_surface_destroy(layer);
+  layer = NULL;
+  if (bg != None) XFreePixmap(d, bg);
+  bg = None;
+  frame_shown = frame_drawn = -1;
+  anim = LockAnimOpen();
+  if (!anim) make_background();
+}
+
 /* Put animation frame i and the layer into the frame pixmap. */
 static int draw_animation(cairo_t *cr, int i) {
+  cairo_surface_t *behind = LockAnimGet(anim, LockGlassFrame(i));
+  if (!behind) return 0;
+  LockPaintGlass(&glass, cr, behind, w, h, 0, 0, w, h);
   cairo_surface_t *picture = LockAnimGet(anim, i);
   if (!picture) return 0;
   LockPaintBackground(cr, picture, w, h, 0, 0);
@@ -362,7 +386,12 @@ int main(void) {
   Window unused;
   XTranslateCoordinates(d, parent, root, 0, 0, &ox, &oy, &unused);
   appearance_load(LOCK_COLORS);
-  LockAccount(name, sizeof name, initial, sizeof initial);
+  LockReadAccount(&account);
+  LockReadInfo(&info);
+  LockReadBattery(&info);
+  LockReadLayout(d, &info);
+  int news = LockWatchInfo(), devices = LockWatchDevices();
+  int black = LockWatchBlack();
   power_atom = XInternAtom(d, "_SKYNET_POWER_UI", False);
   shown_atom = XInternAtom(d, "_SKYNET_POWER_UI_SHOWN", False);
 
@@ -387,14 +416,18 @@ int main(void) {
   present(buttons);
 
   for (;;) {
-    struct pollfd fds[2] = {{sfd, POLLIN, 0}, {ConnectionNumber(d), POLLIN, 0}};
+    /* poll() skips the ones that are -1 */
+    struct pollfd fds[5] = {{sfd, POLLIN, 0}, {ConnectionNumber(d), POLLIN, 0},
+                            {news, POLLIN, 0}, {devices, POLLIN, 0},
+                            {black, POLLIN, 0}};
     XFlush(d);
     if (anim && frame_drawn == frame_shown && !prepare()) redraw();
     int minute;
     struct timespec wait = next_wakeup(&minute);
-    int r = XPending(d) ? 1 : ppoll(fds, 2, &wait, NULL);
+    int r = XPending(d) ? 1 : ppoll(fds, 5, &wait, NULL);
     if (r < 0 && errno != EINTR) quit(1);
     if (r == 0) { /* the minute changed, or it is time for the next frame */
+      if (minute) LockReadBattery(&info);
       present(render(minute));
       continue;
     }
@@ -403,6 +436,21 @@ int main(void) {
       if (read(sfd, &si, sizeof si) == sizeof si) quit(0);
     }
     int dirty = 0;
+    struct LockInfo before = info;
+    if (fds[2].revents & POLLIN) {
+      char drop[4096];
+      while (read(news, drop, sizeof drop) > 0) {
+      }
+      LockReadInfo(&info);
+    }
+    if ((fds[3].revents & POLLIN) && LockPowerNews(devices)) {
+      LockReadBattery(&info);
+    }
+    if (memcmp(&before, &info, sizeof info) != 0) dirty = 1;
+    if ((fds[4].revents & POLLIN) && LockBlackNews(black)) {
+      change_background();
+      dirty = 1;
+    }
     while (XPending(d)) {
       XEvent ev;
       XNextEvent(d, &ev);

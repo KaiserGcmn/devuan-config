@@ -60,8 +60,15 @@ def load():
     return {**DEFAULTS, **chosen()}
 
 
+def tell_login_screen():
+    from . import login_pointer         # it reads this module
+    login_pointer.tell()
+
+
 def save(**changes):
     choices.write(FILE, {**chosen(), **changes})
+    if 'speed' in changes:
+        tell_login_screen()
 
 
 def reset():
@@ -70,6 +77,7 @@ def reset():
         os.remove(FILE)
     with Touchpads() as pads:
         pads.set(**{key: d[2] for key, d in DEVICE.items()})
+    tell_login_screen()
 
 
 def apply():

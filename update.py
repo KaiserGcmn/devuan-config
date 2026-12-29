@@ -132,6 +132,8 @@ def original_look():
             ('home/.icons/default/index.theme', r'(?<=^Inherits=).*', 'red-and-black'),
             ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=")AMOLED-Black-\w+(?=")', 'AMOLED-Black'),
             ('home/.config/xsettingsd/xsettingsd.conf', r'(?<=^Gtk/EnableAnimations )\d', '1'),
+            ('home/.config/qt5ct/qt5ct.conf', r'(?<=^color_scheme_path=).*',
+             '/usr/share/qt5ct/colors/amoled-black.conf'),
             ('home/.config/flameshot/flameshot.ini', r'(?<=^uiColor=).*', '#3760a3'),
             ('home/.config/flameshot/flameshot.ini', r'(?<=^contrastUiColor=).*', '#6baaee')):
         path = os.path.join(REPO, place)

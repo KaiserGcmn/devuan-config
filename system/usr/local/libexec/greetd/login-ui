@@ -1,6 +1,10 @@
 #!/usr/bin/python3 -I
-"""greetd login screen: account cards, a password field and power buttons."""
+"""greetd login screen: at the left a dark column with the clock, the month, the accounts, a password
+field, battery, network, keyboard layout and power buttons; the picture is free beside it (2026-12-27).
+The lock screen looks the same: ~/.local/src/desktop-patches/lock-plain, numbers in lock_common.h."""
 import argparse
+import calendar
+import datetime
 import json
 import math
 import os
@@ -8,6 +12,7 @@ import pwd
 import queue
 import re
 import shlex
+import shutil
 import socket
 import struct
 import subprocess
@@ -21,7 +26,7 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('GdkPixbuf', '2.0')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 BACKGROUND = '/usr/local/share/login-screen/background.png'
 COLOURS = '/usr/local/share/login-screen/colors'
@@ -30,40 +35,43 @@ FONT = 'Maple Mono'
 CSS = b"""
 * { font-family: "Maple Mono", monospace; }
 window { background-color: #000000; }
-#clock { font-size: 96px; font-weight: 200; color: #e2e4e8;
-         text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55); }
-#date { font-size: 16px; color: #c0c6cb; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
 button.card { background: none; background-image: none; border: none;
-              box-shadow: none; padding: 6px 10px; outline: none; }
+              box-shadow: none; padding: 0; outline: none; }
 button.card label { color: #a9bbc5; font-size: 14px; }
-button.card.selected label { color: #e2e4e8; }
-entry { background: rgba(10, 12, 15, 0.62); background-image: none; color: #dcdfe3;
-        border: 1px solid rgba(226, 228, 232, 0.14); border-radius: 12px; box-shadow: none;
-        padding: 10px 16px; min-height: 24px; caret-color: #6baaee; font-size: 14px; }
-entry:focus { border-color: rgba(107, 170, 238, 0.85); }
+button.card label.name { color: #c0c6cb; font-size: 19px; }
+button.card.selected label.name { color: #e2e4e8; }
+entry { background: rgba(0, 0, 0, 0.30); background-image: none; color: #dcdfe3;
+        border: 1px solid rgba(226, 228, 232, 0.16); border-radius: 10px; box-shadow: none;
+        padding: 10px 48px 10px 16px; min-height: 30px; caret-color: #6baaee; font-size: 15px; }
+entry:focus { border-bottom-color: #6baaee; box-shadow: inset 0 -1px #6baaee; }
 entry:disabled { color: #8a959d; }
 entry selection { background-color: #1d355a; color: #e2e4e8; }
-#hint { color: #6f7e87; font-size: 14px; }
+#hint { color: #a9bbc5; font-size: 15px; }
 #message { color: #c0c6cb; font-size: 13px; }
 #message.error { color: #e5646e; }
 #caps { color: #dcb877; font-size: 12px; }
 button.power { background: none; background-image: none; border: none; box-shadow: none;
-               border-radius: 8px; color: #a9bbc5; font-size: 13px; padding: 6px 12px; }
+               border-radius: 8px; color: #c0c6cb; font-size: 13px; padding: 6px 12px;
+               min-height: 20px; }
+button.go { padding: 0; min-width: 40px; min-height: 40px; }
 button.power:hover { color: #e2e4e8; background-color: rgba(226, 228, 232, 0.07); }
 button.power:active { background-color: rgba(226, 228, 232, 0.12); }
 button.power:disabled { color: #5e6a73; }
-button.power .key { color: #6f7e87; font-size: 12px; }
-button.power:hover .key { color: #8a959d; }
+button.power .key { color: #8a959d; font-size: 12px; }
+button.power:hover .key { color: #a9bbc5; }
 button.power:disabled .key { color: #5e6a73; }
-combobox button { background: rgba(10, 12, 15, 0.62); background-image: none; color: #c0c6cb;
-                  border: 1px solid rgba(226, 228, 232, 0.14); border-radius: 8px; box-shadow: none; }
+popover { background-color: #0f1216; background-image: none; border: 1px solid #2b3238;
+          border-radius: 10px; box-shadow: none; padding: 5px; }
+popover button { background: none; background-image: none; border: none; box-shadow: none; outline: none;
+                 border-radius: 6px; color: #c0c6cb; font-size: 13px; padding: 7px 12px; min-height: 20px; }
+popover button:hover, popover button:focus { color: #e2e4e8; background-color: rgba(226, 228, 232, 0.09); }
 """
 
 
 def read_colours():
-    """The colours of the Appearance page: lines "#original #chosen", written by the appearance
-    command of the user. Only that form is taken; without the file the original ones stay."""
-    pairs = {}
+    """The colours of the Appearance page: lines "#original #chosen", and "radius N", written by the
+    appearance command of the user. Only that form is taken; without the file the original ones stay."""
+    pairs, corners = {}, 10
     try:
         fd = os.open(COLOURS, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         try:
@@ -74,12 +82,14 @@ def read_colours():
             found = re.fullmatch('#([0-9a-f]{6}) #([0-9a-f]{6})', line)
             if found:
                 pairs[found[1]] = found[2]
+            elif re.fullmatch('radius (1?[0-9]|20)', line):
+                corners = int(line[7:])
     except OSError:
         pass
-    return pairs
+    return pairs, corners
 
 
-CHOSEN = read_colours()
+CHOSEN, CORNERS = read_colours()      # CORNERS: what a radius of 10 becomes
 
 
 def chosen(value):
@@ -88,8 +98,13 @@ def chosen(value):
     return tuple(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
 
+def radius(pixels):
+    return round(pixels * CORNERS / 10)
+
+
 def chosen_css(css):
     text = re.sub('#([0-9a-f]{6})', lambda m: '#' + CHOSEN.get(m[1], m[1]), css.decode())
+    text = re.sub(r'border-radius: (\d+)px', lambda m: 'border-radius: %dpx' % radius(int(m[1])), text)
 
     def triple(m):
         old = '%02x%02x%02x' % tuple(int(m[i]) for i in (1, 2, 3))
@@ -97,11 +112,21 @@ def chosen_css(css):
     return re.sub(r'rgba\((\d+), (\d+), (\d+),', triple, text).encode()
 
 
-# Layout, from the vertical middle of the monitor: the clock group sits above
-# it, the avatar is centred just below it. lock_common.h mirrors these.
-HEAD_ABOVE = 330      # top of the clock label
-COLUMN_ABOVE = 50     # top of the account row (avatar centre = middle + 4)
-FIELD_WIDTH = 300
+CSS = chosen_css(CSS)                 # here, so that the preview of dwm-wallpaper has it too
+
+
+# Layout, as in lock_common.h of the lock screen. Baselines from the top of the screen:
+COLUMN = 560
+LEFT, WIDTH = 84, 392       # the contents of the column
+CLOCK, DATE, TOP_RULE, MONTH = 188, 242, 274, 314
+# and distances from its bottom:
+FIELD_END = 208             # lower edge of the password field
+MESSAGE_TOP = 196
+OTHER_END = 165
+RULE = 138
+STATUS = 98
+POWER_END = 45
+SESSION_CHARS = 12      # longer names of sessions are cut in the button
 # An animated background stops after this many seconds without input, so that a
 # laptop left at the login screen does not draw all night; any input resumes it.
 PLAY_SECONDS = 120
@@ -126,7 +151,7 @@ class Animation:
         self.index = -1
 
     def step(self):
-        """Go to the next frame. Returns it as a surface, and its milliseconds."""
+        """Go to the next frame. Returns it as a pixbuf, and its milliseconds."""
         self.index = (self.index + 1) % len(self.frames)
         shown, jpeg = self.frames[self.index]
         loader = GdkPixbuf.PixbufLoader.new_with_type('jpeg')
@@ -134,7 +159,7 @@ class Animation:
             loader.write_bytes(GLib.Bytes.new(jpeg))
         finally:
             loader.close()
-        return Gdk.cairo_surface_create_from_pixbuf(loader.get_pixbuf(), 1, None), shown
+        return loader.get_pixbuf(), shown
 
 
 class Greetd:
@@ -194,97 +219,469 @@ def accounts():
     return [(login, name) for _, login, name in sorted(users)]
 
 
-def sessions(wrapper):
+def sessions(wrapper, xorg='/usr/share/xsessions', wayland='/usr/share/wayland-sessions'):
+    """The installed sessions as (name, command, environment), dwm first: the first one is chosen."""
     found = []
-    folder = '/usr/share/xsessions'
-    try:
-        # dwm first: this screen came with it, and the first one is chosen
-        names = sorted(os.listdir(folder), key=lambda name: (name != 'dwm-session.desktop', name))
-    except OSError:
-        return found
-    for file_name in names:
-        if not file_name.endswith('.desktop'):
-            continue
-        fields = {}
+    for folder in (xorg, wayland):
         try:
-            with open(os.path.join(folder, file_name), encoding='utf-8') as fh:
-                section = None
-                for line in fh:
-                    line = line.strip()
-                    if line.startswith('['):
-                        section = line
-                    elif section == '[Desktop Entry]' and '=' in line:
-                        key, value = line.split('=', 1)
-                        fields.setdefault(key.strip(), value.strip())
+            names = sorted(os.listdir(folder), key=lambda name: (name != 'dwm-session.desktop', name))
         except OSError:
             continue
-        if fields.get('Hidden') == 'true' or fields.get('NoDisplay') == 'true' or not fields.get('Exec'):
-            continue
-        command = shlex.split(fields['Exec'])
-        if wrapper:
-            command = [wrapper] + command
-        found.append((fields.get('Name', file_name[:-8]), command))
+        for file_name in names:
+            if not file_name.endswith('.desktop'):
+                continue
+            fields = {}
+            try:
+                with open(os.path.join(folder, file_name), encoding='utf-8', errors='replace') as fh:
+                    section = None
+                    for line in fh:
+                        line = line.strip()
+                        if line.startswith('['):
+                            section = line
+                        elif section == '[Desktop Entry]' and '=' in line:
+                            key, value = line.split('=', 1)
+                            fields.setdefault(key.strip(), value.strip())
+                command = shlex.split(fields.get('Exec', ''))
+            except (OSError, ValueError):       # an unreadable file must not take the others away
+                continue
+            if fields.get('Hidden') == 'true' or fields.get('NoDisplay') == 'true' or not command:
+                continue
+            if fields.get('TryExec') and not shutil.which(fields['TryExec']):
+                continue                        # its program is not installed
+            name, env = fields.get('Name') or file_name[:-8], []
+            if folder == wayland:               # starts by itself; X sessions need the wrapper
+                env = ['XDG_SESSION_TYPE=wayland']
+                desktop = ':'.join(filter(None, fields.get('DesktopNames', '').split(';')))
+                if desktop:
+                    env.append('XDG_CURRENT_DESKTOP=' + desktop)
+                if any(name == other[0] for other in found):
+                    name += ' (Wayland)'
+            elif wrapper:
+                command = [wrapper] + command
+            found.append((name, command, env))
     return found
 
 
+class Battery:
+    """Per cent and state from /sys; the kernel tells when a power supply changes."""
+    FOLDER = '/sys/class/power_supply'
+
+    def __init__(self, changed):
+        self.changed = changed
+        self.now = self.read()
+        self.socket = None
+        try:
+            self.socket = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 15)
+            self.socket.bind((0, 1))            # 15, 1: messages of the kernel about devices
+        except OSError:                         # then it is read once a minute
+            self.socket = None
+        if self.socket is not None:
+            GLib.io_add_watch(self.socket.fileno(), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, self.news)
+
+    def value(self, *path):
+        try:
+            with open(os.path.join(self.FOLDER, *path), encoding='ascii') as f:
+                return f.read().strip()
+        except (OSError, ValueError):
+            return ''
+
+    def read(self):
+        """(per cent, charging, plugged in), or None without a battery."""
+        try:
+            names = sorted(os.listdir(self.FOLDER))
+        except OSError:
+            return None
+        kinds = {name: self.value(name, 'type') for name in names}
+        plugged = any(kind == 'Mains' and self.value(name, 'online') == '1' for name, kind in kinds.items())
+        for name, kind in kinds.items():
+            level = self.value(name, 'capacity')
+            # A mouse or a headset has a battery with the scope "Device".
+            if kind == 'Battery' and level.isdigit() and self.value(name, 'scope') != 'Device':
+                return int(level), self.value(name, 'status') == 'Charging', plugged
+        return None
+
+    def look(self):
+        now = self.read()
+        if now != self.now:
+            self.now = now
+            self.changed()
+
+    def news(self, *_):
+        found = False
+        try:
+            while True:
+                found |= b'SUBSYSTEM=power_supply\0' in self.socket.recv(8192)
+        except BlockingIOError:
+            pass
+        except OSError:                         # some were lost
+            found = True
+        if found:
+            self.look()
+        return True
+
+
+class Network:
+    """The name of the network in use, from NetworkManager; it tells when that changes."""
+    NAME = 'org.freedesktop.NetworkManager'
+
+    def __init__(self, changed):
+        self.changed, self.now, self.path = changed, None, None     # now: (kind, name), None: not known
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, self.NAME,
+                                  '/org/freedesktop/NetworkManager', self.NAME, None, self.found)
+
+    def found(self, _source, result):
+        try:
+            self.manager = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:                      # no system bus: nothing is shown
+            return
+        self.manager.connect('g-properties-changed', self.look)
+        self.manager.connect('notify::g-name-owner', self.look)
+        self.routes = Gio.NetworkMonitor.get_default()
+        self.routes.connect('network-changed', self.look)
+        self.look()
+
+    def look(self, *_):
+        path = self.manager.get_cached_property('PrimaryConnection')
+        path = path.unpack() if path is not None and self.manager.get_name_owner() else None
+        if path == self.path and path != '/':
+            return
+        self.path = path
+        if path is None:
+            self.set(None)
+            return
+        if path == '/':
+            self.other(self.manager.get_connection())
+            return
+        self.manager.get_connection().call(
+            self.NAME, path, 'org.freedesktop.DBus.Properties', 'GetAll',
+            GLib.Variant('(s)', (self.NAME + '.Connection.Active',)), GLib.VariantType('(a{sv})'),
+            Gio.DBusCallFlags.NONE, 3000, None, self.named, path)
+
+    def other(self, bus):
+        """No connection of NetworkManager: offline, or a card that it leaves to /etc/network/interfaces."""
+        try:
+            with open('/proc/net/route') as f:
+                card = next((words[0] for words in map(str.split, f) if words[1] == '00000000'), None)
+        except OSError:
+            card = None
+        if not card:
+            self.offline()
+            return
+        kind = 'wifi' if os.path.isdir('/sys/class/net/%s/wireless' % card) else 'wired'
+
+        def device(bus, result):
+            try:
+                path = bus.call_finish(result).unpack()[0]
+            except GLib.Error:                  # NetworkManager does not know the card
+                self.outside(kind)
+                return
+            bus.call(self.NAME, path, 'org.freedesktop.DBus.Properties', 'Get',
+                     GLib.Variant('(ss)', (self.NAME + '.Device', 'Managed')), GLib.VariantType('(v)'),
+                     Gio.DBusCallFlags.NONE, 3000, None, managed)
+
+        def managed(bus, result):
+            try:
+                mine = bus.call_finish(result).unpack()[0]
+            except GLib.Error:
+                mine = False
+            if mine:                            # still connecting, or the route is just going
+                self.offline()
+            else:
+                self.outside(kind)
+
+        bus.call(self.NAME, '/org/freedesktop/NetworkManager', self.NAME, 'GetDeviceByIpIface', GLib.Variant('(s)', (card,)),
+                 GLib.VariantType('(o)'), Gio.DBusCallFlags.NONE, 3000, None, device)
+
+    def offline(self):
+        if self.path == '/':
+            self.set(('offline', 'Offline'))
+
+    def outside(self, kind):
+        if self.path == '/':
+            self.set((kind, {'wifi': 'Wi-Fi', 'wired': 'Wired'}[kind]))
+
+    def named(self, bus, result, path):
+        try:
+            about = bus.call_finish(result).unpack()[0]
+        except GLib.Error:                      # it is gone again already
+            return
+        if path == self.path:
+            self.set(('wifi' if 'wireless' in about.get('Type', '') else 'wired', about.get('Id', '')))
+
+    def set(self, now):
+        if now != self.now:
+            self.now = now
+            self.changed()
+
+
+class Pen:
+    """Draws the column; the symbols are the ones of the lock screen (lock_column.h)."""
+
+    def __init__(self, cr):
+        self.cr = cr
+
+    def colour(self, value, alpha=1.0):
+        self.cr.set_source_rgba(*chosen(value), alpha)
+
+    def text(self, text, size, x, base, colour, align=0.0, widest=0, weight=''):
+        """One line on the baseline base; returns its width. Longer than widest: with an ellipsis."""
+        layout = PangoCairo.create_layout(self.cr)
+        layout.set_font_description(Pango.FontDescription(f'{FONT} {weight} {size}px'))
+        layout.set_single_paragraph_mode(True)
+        layout.set_text(text, -1)
+        if widest:
+            layout.set_width(round(max(1, widest) * Pango.SCALE))
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+        width = layout.get_pixel_extents()[1].width
+        self.colour(colour)
+        self.cr.move_to(round(x - width * align), base - layout.get_baseline() / Pango.SCALE)
+        PangoCairo.show_layout(self.cr, layout)
+        return width
+
+    def box(self, x, y, w, h, r):
+        cr = self.cr
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def rule(self, y):
+        self.cr.rectangle(LEFT, y, WIDTH, 1)
+        self.colour('e2e4e8', 0.11)
+        self.cr.fill()
+
+    def icon(self, draw, x, base, colour, *args):
+        cr = self.cr
+        cr.save()
+        cr.translate(x, base - 13)
+        cr.set_line_width(1.5)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        self.colour(colour)
+        draw(*args)
+        cr.restore()
+
+    def battery(self, level):
+        self.box(0.75, 4.25, 12.5, 7.5, 1.5)
+        self.cr.stroke()
+        self.cr.rectangle(14, 6.5, 1.5, 3)
+        self.cr.rectangle(2.5, 6, 9 * min(max(level, 4), 100) / 100, 4)
+        self.cr.fill()
+
+    def network(self, kind):
+        cr = self.cr
+        if kind == 'wired':
+            for x, y in ((5.25, 1.75), (0.75, 10.25), (9.75, 10.25)):
+                self.box(x, y, 5.5, 4, 0.5)
+            cr.move_to(8, 6)
+            cr.line_to(8, 8)
+            cr.move_to(3.5, 10)
+            for x, y in ((3.5, 8), (12.5, 8), (12.5, 10)):
+                cr.line_to(x, y)
+            cr.stroke()
+            return
+        for r in (4.5, 9.5):
+            cr.new_sub_path()
+            cr.arc(8, 13, r, -math.pi * 0.75, -math.pi * 0.25)
+            cr.stroke()
+        cr.arc(8, 12.5, 1.5, 0, 2 * math.pi)
+        cr.fill()
+        if kind == 'offline':
+            cr.move_to(2.5, 2.5)
+            cr.line_to(13.5, 13.5)
+            cr.stroke()
+
+    def keyboard(self):
+        self.box(0.75, 3.75, 14.5, 9, 1.5)
+        self.cr.stroke()
+        for i in range(4):
+            self.cr.rectangle(3 + i * 2.8, 6, 1.5, 1.5)
+        self.cr.rectangle(4.5, 9.25, 7, 1.5)
+        self.cr.fill()
+
+    def month(self, today, bottom):
+        """The month of today, if there is room for it above bottom. The days that are over step back."""
+        weeks = calendar.Calendar(0).monthdatescalendar(today.year, today.month)
+        row = min(34, (bottom - 18 - MONTH) // len(weeks) // 2 * 2)
+        if row < 28:
+            return
+        self.rule(TOP_RULE)
+        # Two digits, 17 pixels wide, end on both edges of the column's contents.
+        cell = (WIDTH - 17) / 6
+        for i, name in enumerate(('Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su')):
+            self.text(name, 12, LEFT + 8.5 + cell * i, MONTH, '8a959d', 0.5)
+        for n, week in enumerate(weeks):
+            base = MONTH + 6 + row * (n + 1)
+            for i, day in enumerate(week):
+                if day.month != today.month:
+                    continue
+                x = LEFT + 8.5 + cell * i
+                self.text(str(day.day), 14, x, base, 'e2e4e8' if day == today else 'dcdfe3' if day > today else '8a959d',
+                          0.5, weight='SemiBold' if day == today else '')
+                if day == today:
+                    self.cr.rectangle(round(x - 9), base + 8, 18, 2)
+                    self.colour('6baaee')
+                    self.cr.fill()
+
+    def status(self, battery, network, layout, base):
+        """Battery and network from the left, the keyboard layout at the right; what is not known is left out."""
+        icon, gap, x, right = 24, 22, LEFT, LEFT + WIDTH
+        if layout:
+            right -= self.text(layout, 13, right, base, 'c0c6cb', 1) + icon
+            self.icon(self.keyboard, right, base, 'a9bbc5')
+            right -= gap
+        if battery is not None:
+            level, charging, plugged = battery
+            low = level <= 20 and not charging and not plugged
+            self.icon(self.battery, x, base, 'e5646e' if low else 'a9bbc5', level)
+            x += icon + gap + self.text(f'{level} %' + (', charging' if charging else ''), 13, x + icon, base,
+                                        'e5646e' if low else 'c0c6cb')
+        if network is not None and right - x > icon + 40:
+            self.icon(self.network, x, base, 'a9bbc5', network[0])
+            self.text(network[1], 13, x + icon, base, 'c0c6cb', 0, right - x - icon)
+
+
+class Glass:
+    """The column: the picture behind it blurred like frosted glass and darkened, as lock_glass.h does
+    it for the lock screen. The blur is made on a small copy, one pixel for CELL pixels of the screen."""
+    CELL, EDGE = 16, 6          # EDGE: cells around the column whose colours reach into it
+    # Dark colours keep their proportions; bright ones are held back, so that text stays readable.
+    TONE = bytes(round(110 * (1 - math.exp(-v * 0.34 / 110)) / 0.34) for v in range(256))
+    DARK = bytes(round(6 + v * 0.34) for v in TONE)
+
+    def __init__(self):
+        # Noise of less than one step after darkening, against visible steps in the dark gradients.
+        self.noise = cairo.ImageSurface(cairo.FORMAT_RGB24, 64, 64)
+        self.noise.get_data()[:] = os.urandom(64 * 64 * 4).translate(bytes(v % 3 for v in range(256)))
+        self.noise.mark_dirty()
+
+    @staticmethod
+    def mean(surface, *places):
+        """The mean of the surface at two places."""
+        result = cairo.ImageSurface(cairo.FORMAT_RGB24, surface.get_width(), surface.get_height())
+        cr = cairo.Context(result)
+        for (x, y), alpha in zip(places, (1, 0.5)):
+            cr.set_source_surface(surface, x, y)
+            cr.get_source().set_extend(cairo.EXTEND_PAD)
+            cr.paint_with_alpha(alpha)
+        return result
+
+    def make(self, picture, width, height, moving):
+        """The column for a screen of that size; picture: a pixbuf or None (black). A moving one hides
+        the steps by itself, so it is darkened on the small copy, which is much less work."""
+        cell, edge = self.CELL, self.EDGE
+        small = cairo.ImageSurface(cairo.FORMAT_RGB24, COLUMN // cell + 2 * edge, height // cell + 1 + 2 * edge)
+        if picture is not None:
+            pw, ph = picture.get_width(), picture.get_height()
+            scale = max(width / pw, height / ph) / cell
+            sw, sh = max(1, round(pw * scale)), max(1, round(ph * scale))
+            cr = cairo.Context(small)
+            Gdk.cairo_set_source_pixbuf(cr, picture.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR),
+                                        edge + (width / cell - sw) / 2, edge + (height / cell - sh) / 2)
+            cr.get_source().set_extend(cairo.EXTEND_PAD)
+            cr.paint()
+            # Many small steps make a Gaussian blur of 38 pixels.
+            for x, y in ((1, 0), (0, 1)):
+                small = self.mean(self.mean(small, (0, 0), (x, y)), (0, 0), (-x, -y))
+                for _ in range(5):
+                    small = self.mean(small, (-x, -y), (x, y))
+            small.flush()
+            data = small.get_data()
+            data[:] = bytes(data).translate(self.DARK if moving else self.TONE)
+            small.mark_dirty()
+        glass = cairo.ImageSurface(cairo.FORMAT_RGB24, COLUMN, height)
+        cr = cairo.Context(glass)
+        cr.save()
+        cr.scale(cell, cell)
+        cr.set_source_surface(small, -edge, -edge)
+        cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+        cr.paint()
+        cr.restore()
+        if not moving:
+            cr.set_operator(cairo.OPERATOR_ADD)
+            cr.set_source_surface(self.noise, 0, 0)
+            cr.get_source().set_extend(cairo.EXTEND_REPEAT)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_OVER)
+            cr.set_source_rgba(0, 0, 0, 0.66)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_ADD)
+            cr.set_source_rgb(6 / 255, 6 / 255, 6 / 255)
+            cr.paint()
+            cr.set_operator(cairo.OPERATOR_OVER)
+        cr.rectangle(COLUMN - 1, 0, 1, height)          # the edge of the glass
+        cr.set_source_rgba(*chosen('e2e4e8'), 0.13)
+        cr.fill()
+        return glass
+
+
 class Avatar(Gtk.DrawingArea):
-    SIZE = 96
+    SIZE = 58
 
     def __init__(self, text):
         super().__init__()
         self.text = text
-        self.selected = False
+        self.selected = False       # one of several
         self.hover = False
         self.set_size_request(self.SIZE, self.SIZE)
         self.connect('draw', self.on_draw)
 
     def on_draw(self, _widget, cr):
-        r = self.SIZE / 2 - 2
         cx = cy = self.SIZE / 2
-        cr.arc(cx, cy, r, 0, 2 * math.pi)
-        cr.set_source_rgba(0.06, 0.07, 0.08, 0.78)
+        cr.arc(cx, cy, 28, 0, 2 * math.pi)
+        cr.set_source_rgba(*chosen('e2e4e8'), 0.15 if self.hover else 0.09)
         cr.fill_preserve()
         if self.selected:
             cr.set_source_rgb(*chosen('6baaee'))
-        elif self.hover:
-            cr.set_source_rgb(*chosen('8a959d'))
-        else:
-            cr.set_source_rgb(*chosen('3c4247'))
-        cr.set_line_width(2)
-        cr.stroke()
+            cr.set_line_width(2)
+            cr.stroke()
+        cr.new_path()
         cr.set_source_rgb(*chosen('e2e4e8'))
         if self.text:
             layout = PangoCairo.create_layout(cr)
-            layout.set_font_description(Pango.FontDescription(f'{FONT} 30'))
+            layout.set_font_description(Pango.FontDescription(f'{FONT} 25px'))
             layout.set_text(self.text, -1)
-            _, logical = layout.get_pixel_extents()
-            cr.move_to(cx - logical.width / 2 - logical.x, cy - logical.height / 2 - logical.y)
+            ink, _ = layout.get_pixel_extents()
+            cr.move_to(cx - ink.width / 2 - ink.x, cy - ink.height / 2 - ink.y)
             PangoCairo.show_layout(cr, layout)
         else:
             # Plain person outline for "Other user".
             cr.set_line_width(2)
-            cr.arc(cx, cy - 11, 12, 0, 2 * math.pi)
+            cr.arc(cx, cy - 7, 8, 0, 2 * math.pi)
             cr.stroke()
-            cr.arc(cx, cy + 30, 23, math.pi * 1.15, math.pi * 1.85)
+            cr.arc(cx, cy + 20, 15, math.pi * 1.15, math.pi * 1.85)
             cr.stroke()
         return False
 
 
 class Card(Gtk.Button):
+    """An account: its name and below it the login name, which a text console asks for."""
+
     def __init__(self, login, name):
         super().__init__()
         self.login = login
         self.set_relief(Gtk.ReliefStyle.NONE)
         self.get_style_context().add_class('card')
         self.set_can_focus(False)
+        self.set_halign(Gtk.Align.START)
         initial = name[:1].upper() if login else ''
         self.avatar = Avatar(initial)
-        label = Gtk.Label(label=name)
-        label.set_max_width_chars(16)
-        label.set_ellipsize(Pango.EllipsizeMode.END)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        names.set_valign(Gtk.Align.CENTER)
+        for text, style in ((name, 'name'), (login, 'login')):
+            if not text or (style == 'login' and login == name):
+                continue
+            label = Gtk.Label(label=text)
+            label.get_style_context().add_class(style)
+            label.set_max_width_chars(28)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_xalign(0)
+            names.pack_start(label, False, False, 0)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=19)
         box.pack_start(self.avatar, False, False, 0)
-        box.pack_start(label, False, False, 0)
+        box.pack_start(names, False, False, 0)
         self.add(box)
         self.connect('enter-notify-event', self.on_hover, True)
         self.connect('leave-notify-event', self.on_hover, False)
@@ -293,8 +690,8 @@ class Card(Gtk.Button):
         self.avatar.hover = inside
         self.avatar.queue_draw()
 
-    def set_selected(self, selected):
-        self.avatar.selected = selected
+    def set_selected(self, selected, several):
+        self.avatar.selected = selected and several
         context = self.get_style_context()
         if selected:
             context.add_class('selected')
@@ -310,6 +707,7 @@ class LoginScreen(Gtk.Window):
         self.worker = Worker(Greetd(args.socket))
         self.worker.start()
         self.busy = False
+        self.other_on = False       # a name is being typed
         self.session_open = False
         self.user = None
         self.pending_user = None
@@ -320,8 +718,9 @@ class LoginScreen(Gtk.Window):
         self.scaled = None
         self.sessions = sessions(args.session_wrapper)
         self.command = shlex.split(args.command) if args.command else None
+        self.command_env = []
         if not self.command and self.sessions:
-            self.command = self.sessions[0][1]
+            _, self.command, self.command_env = self.sessions[0]
 
         overlay = Gtk.Overlay()
         self.add(overlay)
@@ -345,42 +744,36 @@ class LoginScreen(Gtk.Window):
                 self.connect('event', self.on_input)
                 self.play(time.monotonic())
 
-        display = Gdk.Display.get_default()
-        monitor = display.get_primary_monitor() or display.get_monitor(0)
-        middle = (monitor.get_geometry().height if monitor is not None else 1200) // 2
-
-        # The clock group above the middle of the screen, the account below it.
-        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        head.set_halign(Gtk.Align.CENTER)
-        head.set_valign(Gtk.Align.START)
-        head.set_margin_top(max(0, middle - HEAD_ABOVE))
-        overlay.add_overlay(head)
-        self.clock = Gtk.Label(name='clock')
-        self.date = Gtk.Label(name='date')
-        head.pack_start(self.clock, False, False, 0)
-        head.pack_start(self.date, False, False, 0)
+        # What is written in the column is a picture of its own; only a change draws it again.
+        self.layer = None
+        self.glass, self.column = Glass(), None
+        self.battery = Battery(self.redraw_column)
+        self.network = Network(self.redraw_column)
+        self.layout = re.match('[a-z]{0,3}', os.environ.get('XKB_DEFAULT_LAYOUT', '')).group().upper()
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        column.set_halign(Gtk.Align.CENTER)
-        column.set_valign(Gtk.Align.START)
-        column.set_margin_top(max(0, middle - COLUMN_ABOVE))
+        column.set_halign(Gtk.Align.START)
+        column.set_valign(Gtk.Align.END)
+        column.set_margin_start(LEFT - 1)       # the ring of the avatar starts there
+        column.set_margin_bottom(FIELD_END)
         overlay.add_overlay(column)
 
-        # One card per account. "Other user" is a button at the bottom left;
+        # One card per account. "Other user" is a button below the field;
         # its card shows only while a name is being typed.
         self.cards = []
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=32)
-        row.set_halign(Gtk.Align.CENTER)
-        row.set_margin_bottom(10)
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        row.set_margin_bottom(11)
         for login, name in accounts():
             self.add_card(row, login, name)
         self.other_card = self.add_card(row, None, 'Other user')
         self.other_card.set_no_show_all(True)
         column.pack_start(row, False, False, 0)
+        self.accounts = row
+        row.connect('size-allocate', self.on_accounts)
 
         self.name_entry = Gtk.Entry()
         self.name_entry.set_width_chars(20)
-        self.name_entry.set_size_request(FIELD_WIDTH, -1)
+        self.name_entry.set_size_request(WIDTH, -1)
         self.name_entry.set_margin_top(12)
         self.name_entry.set_no_show_all(True)
         self.name_entry.connect('activate', self.on_name)
@@ -390,87 +783,144 @@ class LoginScreen(Gtk.Window):
         self.entry = Gtk.Entry()
         self.entry.set_visibility(False)
         self.entry.set_property('caps-lock-warning', False)
-        self.entry.set_placeholder_text('Password')
         self.entry.set_width_chars(20)
-        self.entry.set_size_request(FIELD_WIDTH, -1)
+        self.entry.set_size_request(WIDTH, -1)
         self.entry.set_margin_top(12)
         self.entry.connect('activate', self.on_answer)
         self.entry.connect('key-press-event', self.on_key)
         self.hint = Gtk.Label()
         column.pack_start(self.hinted(self.entry, self.hint, 'Password', 12), False, False, 0)
 
+        below = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        below.set_halign(Gtk.Align.START)
+        below.set_valign(Gtk.Align.END)
+        below.set_margin_start(LEFT)
+        below.set_margin_bottom(RULE + 2)
+        below.set_size_request(WIDTH, MESSAGE_TOP - RULE - 2)
+        overlay.add_overlay(below)
+        overlay.set_overlay_pass_through(below, True)
         self.message = Gtk.Label(name='message')
         self.message.set_line_wrap(True)
-        self.message.set_max_width_chars(40)
-        self.message.set_justify(Gtk.Justification.CENTER)
-        self.message.set_margin_top(12)
-        column.pack_start(self.message, False, False, 0)
+        self.message.set_halign(Gtk.Align.START)
+        self.message.set_lines(3)
+        self.message.set_ellipsize(Pango.EllipsizeMode.END)
+        self.message.set_xalign(0)
+        below.pack_start(self.message, False, False, 0)
 
-        # Always allocated, so the column does not jump when it toggles.
+        # Always allocated, so nothing jumps when it toggles.
         self.caps = Gtk.Label(name='caps', label='')
+        self.caps.set_xalign(0)
         self.caps.set_margin_top(4)
-        column.pack_start(self.caps, False, False, 0)
+        below.pack_start(self.caps, False, False, 0)
 
         corner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        corner.set_halign(Gtk.Align.END)
+        corner.set_halign(Gtk.Align.START)
         corner.set_valign(Gtk.Align.END)
-        corner.set_margin_end(28)
-        corner.set_margin_bottom(24)
+        corner.set_margin_start(LEFT - 12)
+        corner.set_margin_bottom(POWER_END)
+        corner.set_size_request(WIDTH + 24, -1)         # one at each edge of the column's contents
         self.power_buttons = []
         self.power_keys = {}
         for label, action, key, keyval in (('Restart', 'reboot', 'F11', Gdk.KEY_F11),
                                            ('Shut down', 'poweroff', 'F12', Gdk.KEY_F12)):
             button = Gtk.Button()
-            button.get_style_context().add_class('power')
-            button.set_can_focus(False)
-            # The label and its key (dimmer) on one baseline, as on the lock screen.
-            content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            content.set_baseline_position(Gtk.BaselinePosition.CENTER)
-            for text, style in ((label, None), (key, 'key')):
-                part = Gtk.Label(label=text)
-                part.set_valign(Gtk.Align.BASELINE)
-                if style:
-                    part.get_style_context().add_class(style)
-                content.pack_start(part, False, False, 0)
-            button.add(content)
+            short = Gtk.Label(label=key)
+            short.get_style_context().add_class('key')
+            self.flat(button, Gtk.Label(label=label), short)
             button.connect('clicked', self.on_power, action, label)
-            corner.pack_start(button, False, False, 0)
+            (corner.pack_end if self.power_buttons else corner.pack_start)(button, False, False, 0)
             self.power_buttons.append(button)
             self.power_keys[keyval] = button
         overlay.add_overlay(corner)
 
+        # At the right, messages have the left side.
         left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         left.set_halign(Gtk.Align.START)
         left.set_valign(Gtk.Align.END)
-        left.set_margin_start(28)
-        left.set_margin_bottom(24)
+        left.set_margin_start(LEFT - 12)
+        left.set_size_request(WIDTH + 24, -1)
+        left.set_margin_bottom(OTHER_END)
         self.other_button = Gtk.Button(label='Other user')
         self.other_button.get_style_context().add_class('power')
         self.other_button.set_can_focus(False)
         self.other_button.connect('clicked', lambda _button: self.choose(None))
-        left.pack_start(self.other_button, False, False, 0)
-        self.session_box = None
-        if len(self.sessions) > 1 and not args.command:
-            self.session_box = Gtk.ComboBoxText()
-            for name, _ in self.sessions:
-                self.session_box.append_text(name)
-            self.session_box.set_active(0)
-            self.session_box.set_valign(Gtk.Align.CENTER)
-            left.pack_start(self.session_box, False, False, 0)
+        left.pack_end(self.other_button, False, False, 0)
+        self.session_button = None
+        if self.sessions and not args.command:
+            self.session_button = self.session_picker()
+            left.pack_end(self.session_button, False, False, 0)
         overlay.add_overlay(left)
+        overlay.set_overlay_pass_through(left, True)
 
         keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
         keymap.connect('state-changed', self.on_caps)
         self.keymap = keymap
 
-        self.tick()
-        GLib.timeout_add_seconds(1, self.tick)
+        GLib.timeout_add(self.to_next_minute(), self.tick)
         self.connect('destroy', Gtk.main_quit)
-        # F11 restarts and F12 shuts down, like the lock screen. Handled on the
-        # window before the focused entry sees the key.
+        # F11 restarts and F12 shuts down, like the lock screen; F10 opens the list of
+        # sessions. Handled on the window before the focused entry sees the key.
         self.connect('key-press-event', self.on_power_key)
 
     # ---- layout helpers
+    @staticmethod
+    def flat(button, *parts):
+        """A flat button with labels on one baseline, as on the lock screen."""
+        button.get_style_context().add_class('power')
+        button.set_can_focus(False)
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        content.set_baseline_position(Gtk.BaselinePosition.CENTER)
+        for part in parts:
+            part.set_valign(Gtk.Align.BASELINE)
+            content.pack_start(part, False, False, 0)
+        button.add(content)
+        return content
+
+    def session_picker(self):
+        """A button with the name of the chosen session; it opens the list, as F10 does."""
+        button, self.session_label = Gtk.MenuButton(), Gtk.Label()
+        self.session_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.session_label.set_max_width_chars(SESSION_CHARS)
+        arrow = Gtk.DrawingArea()
+        arrow.set_size_request(9, -1)
+        arrow.connect('draw', self.draw_mark, ((-3.5, -1.5), (0, 2), (3.5, -1.5)))
+        self.flat(button, self.session_label).pack_start(arrow, False, False, 0)
+        button.set_tooltip_text('Session to start (F10)')
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.session_rows = []
+        for session in self.sessions:
+            row, content = Gtk.Button(), Gtk.Box(spacing=20)
+            label, tick = Gtk.Label(label=session[0], xalign=0), Gtk.DrawingArea()
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_max_width_chars(40)
+            content.pack_start(label, True, True, 0)
+            tick.set_size_request(11, -1)
+            tick.connect('draw', self.draw_mark, ((-4.5, 0), (-1.5, 3), (4.5, -3)))
+            content.pack_end(tick, False, False, 0)
+            row.add(content)
+            row.connect('clicked', self.on_session, session)
+            rows.pack_start(row, False, False, 0)
+            self.session_rows.append((row, tick))
+        rows.show_all()
+        listing = Gtk.Popover()
+        listing.set_transitions_enabled(False)
+        listing.add(rows)
+        listing.connect('closed', lambda _listing: self.focus_input())
+        button.set_popover(listing)
+        self.show_session(self.session_rows[0][0], self.sessions[0][0])
+        return button
+
+    def show_session(self, chosen_row, name):
+        self.session_label.set_text(name)
+        self.session_label.set_width_chars(min(SESSION_CHARS, len(name)))   # else it could shrink to dots
+        for row, tick in self.session_rows:
+            tick.set_opacity(row is chosen_row)
+
+    def on_session(self, row, session):
+        name, self.command, self.command_env = session
+        self.show_session(row, name)
+        self.session_button.get_popover().popdown()
+
     def add_card(self, row, login, name):
         card = Card(login, name)
         card.connect('clicked', self.on_card)
@@ -486,9 +936,11 @@ class LoginScreen(Gtk.Window):
         else:
             self.other_card.hide()
             self.other_card.set_no_show_all(True)
-        self.other_button.set_visible(not on)
+        self.other_on = on
+        self.make_room()
+        several = len(self.cards) - 1 + on > 1
         for card in self.cards:
-            card.set_selected((card.login is None) == on and (on or card.login == self.user))
+            card.set_selected((card.login is None) == on and (on or card.login == self.user), several)
 
     def play(self, due):
         """Show the next frame; it was due at that time."""
@@ -524,7 +976,7 @@ class LoginScreen(Gtk.Window):
         scale = max(width / pw, height / ph)
         cr.translate((width - pw * scale) / 2, (height - ph * scale) / 2)
         cr.scale(scale, scale)
-        cr.set_source_surface(self.frame, 0, 0)
+        Gdk.cairo_set_source_pixbuf(cr, self.frame, 0, 0)
         cr.get_source().set_filter(cairo.FILTER_BILINEAR)
         cr.get_source().set_extend(cairo.EXTEND_PAD)
         cr.paint()
@@ -533,12 +985,35 @@ class LoginScreen(Gtk.Window):
     def draw_background(self, widget, cr):
         width = widget.get_allocated_width()
         height = widget.get_allocated_height()
+        cr.save()
+        cr.rectangle(COLUMN, 0, max(0, width - COLUMN), height)     # the column covers the rest
+        cr.clip()
         if self.frame is not None and width > 0 and height > 0:
-            return self.draw_frame(cr, width, height)
+            self.draw_frame(cr, width, height)
+        else:
+            self.draw_picture(cr, width, height)
+        cr.restore()
+        picture = self.picture if self.frame is None else self.frame
+        if self.frame is not None and self.column is not None and self.animation.index % 2:
+            picture = self.column[0]            # the glass follows every second frame
+        if self.column is None or self.column[:3] != (picture, width, height):
+            self.column = picture, width, height, self.glass.make(picture, width, max(1, height),
+                                                                self.frame is not None)
+        cr.set_source_surface(self.column[3], 0, 0)
+        cr.paint()
+        if self.layer is None or self.layer[0] != height:
+            surface = widget.get_window().create_similar_surface(cairo.CONTENT_COLOR_ALPHA, COLUMN, max(1, height))
+            self.draw_column(cairo.Context(surface), height)
+            self.layer = height, surface
+        cr.set_source_surface(self.layer[1], 0, 0)
+        cr.paint()
+        return False
+
+    def draw_picture(self, cr, width, height):
         cr.set_source_rgb(0, 0, 0)
         cr.paint()
         if self.picture is None or width < 1 or height < 1:
-            return False
+            return
         if self.scaled is None or self.scaled[0] != (width, height):
             pw, ph = self.picture.get_width(), self.picture.get_height()
             scale = max(width / pw, height / ph)
@@ -548,16 +1023,47 @@ class LoginScreen(Gtk.Window):
         _, image, x, y = self.scaled
         Gdk.cairo_set_source_pixbuf(cr, image, x, y)
         cr.paint()
-        return False
+
+    def draw_column(self, cr, height):
+        """Everything in the column that cannot be clicked."""
+        pen, now = Pen(cr), datetime.datetime.now()
+        pen.text(f'{now:%H:%M}', 132, LEFT - 6, CLOCK, 'e2e4e8', weight='ExtraLight')
+        pen.text(f'{now:%A}', 22, LEFT, DATE, 'e2e4e8')
+        pen.text(f'{now.day} {now:%B %Y}', 15, LEFT + WIDTH, DATE, 'a9bbc5', 1)
+        pen.month(now.date(), height - FIELD_END - 52 - 23 - self.accounts.get_allocated_height() - 30)
+        pen.rule(height - RULE)
+        pen.status(self.battery.now, self.network.now, self.layout, height - STATUS)
+
+    def redraw_column(self):
+        self.layer = None
+        self.backdrop.queue_draw()
+
+    def on_accounts(self, _widget, space):
+        """More or fewer accounts leave another space for the month."""
+        if getattr(self, 'accounts_height', None) != space.height:
+            self.accounts_height = space.height
+            self.redraw_column()
+
+    @staticmethod
+    def to_next_minute():
+        return round((60 - time.time() % 60) * 1000) + 30
 
     def tick(self):
-        now = time.localtime()
-        self.clock.set_text(time.strftime('%H:%M', now))
-        self.date.set_text(time.strftime('%A, %-d %B', now))
-        return True
+        self.battery.now = self.battery.read()
+        self.redraw_column()
+        GLib.timeout_add(self.to_next_minute(), self.tick)
+        return False
+
+    def make_room(self):
+        """Messages stand beside the buttons; a long one takes the place of "Other user" too."""
+        long = len(self.message.get_text()) > 40
+        self.other_button.set_visible(not self.other_on and not long)
+        self.caps.set_visible(not long)
+        self.message.set_max_width_chars(32 if long else 20)
 
     def say(self, text, error=False):
         self.message.set_text(text)
+        self.make_room()
         context = self.message.get_style_context()
         if error:
             context.add_class('error')
@@ -711,14 +1217,11 @@ class LoginScreen(Gtk.Window):
         self.begin(name)
 
     def start(self):
-        command = self.command
-        if self.session_box is not None:
-            command = self.sessions[self.session_box.get_active()][1]
-        if not command:
+        if not self.command:
             self.say('No session to start', error=True)
             return
         self.say('Starting…')
-        self.send({'type': 'start_session', 'cmd': command, 'env': []}, self.on_started)
+        self.send({'type': 'start_session', 'cmd': self.command, 'env': self.command_env}, self.on_started)
 
     def on_started(self, reply):
         self.set_busy(False)
@@ -741,10 +1244,40 @@ class LoginScreen(Gtk.Window):
         for signal in ('changed', 'show', 'hide'):
             entry.connect(signal, self.update_hint)
         field = Gtk.Overlay()
+        field.set_margin_start(1)
         field.add(entry)
         field.add_overlay(hint)
         field.set_overlay_pass_through(hint, True)
+        go = Gtk.Button()
+        go.get_style_context().add_class('power')
+        go.get_style_context().add_class('go')
+        go.set_can_focus(False)
+        go.set_halign(Gtk.Align.END)
+        go.set_valign(Gtk.Align.END)
+        go.set_margin_end(6)
+        go.set_margin_bottom(6)
+        arrow = Gtk.DrawingArea()
+        arrow.connect('draw', self.draw_mark, ((-2.5, -5.5), (3, 0), (-2.5, 5.5)))
+        go.add(arrow)
+        go.connect('clicked', lambda _button: entry.activate())
+        field.add_overlay(go)
+        # Without an entry there is no button either.
+        arrow.show()
+        entry.connect('show', lambda _entry: go.show())
+        entry.connect('hide', lambda _entry: go.hide())
+        go.set_no_show_all(True)
         return field
+
+    @staticmethod
+    def draw_mark(widget, cr, points):
+        """A thin line through these points, counted from the middle, in the colour of the button's text."""
+        cr.translate(widget.get_allocated_width() / 2, widget.get_allocated_height() / 2)
+        for point in points:
+            cr.line_to(*point)
+        cr.set_line_width(1.5)
+        Gdk.cairo_set_source_rgba(cr, widget.get_style_context().get_color(widget.get_state_flags()))
+        cr.stroke()
+        return False
 
     def update_hint(self, *_args):
         for entry, hint in ((self.entry, self.hint), (self.name_entry, self.name_hint)):
@@ -764,6 +1297,9 @@ class LoginScreen(Gtk.Window):
         return False
 
     def on_power_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_F10 and self.session_button is not None:
+            self.session_button.clicked()
+            return True
         button = self.power_keys.get(event.keyval)
         if button is None:
             return False
@@ -803,7 +1339,7 @@ class LoginScreen(Gtk.Window):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--command', help='session command line (default: first X session)')
+    parser.add_argument('--command', help='session command line (default: the one chosen on the screen)')
     parser.add_argument('--session-wrapper', default='/usr/local/libexec/greetd/start-x',
                         help='prefix for commands read from /usr/share/xsessions')
     parser.add_argument('--background', default=BACKGROUND)
@@ -815,7 +1351,7 @@ def main():
         return 1
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(chosen_css(CSS))
+    provider.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 

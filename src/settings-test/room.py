@@ -128,7 +128,7 @@ class Room(desk.Desk):
                 if name == 'dwm-services':
                     f.write('[ $# = 0 ] && printf "dunst running 1 2 min\\nslstatus ended - 3 s\\n"; true\n')
             os.chmod('%s/bin/%s' % (self.home, name), 0o755)
-        self.env.update(XDG_CONFIG_HOME=self.config, PYTHONDONTWRITEBYTECODE='1',
+        self.env.update(XDG_CONFIG_HOME=self.config, LOGIN_SCREEN_FOLDER=self.home, PYTHONDONTWRITEBYTECODE='1',
                         PATH='%s/bin:%s/bin:%s/.local/bin:/usr/local/bin:/usr/bin:/bin' % (self.home, LIB, REAL))
         shutil.copy(HERE + '/xrandr.py', self.home + '/bin/xrandr')
         os.chmod(self.home + '/bin/xrandr', 0o755)

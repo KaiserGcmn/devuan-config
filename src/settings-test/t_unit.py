@@ -10,7 +10,7 @@ import tempfile
 sys.dont_write_bytecode = True
 LIB = os.environ.get('LIB') or os.path.expanduser('~/.local')
 home = tempfile.mkdtemp(prefix='settings-test-')
-os.environ['XDG_CONFIG_HOME'] = home
+os.environ['XDG_CONFIG_HOME'] = os.environ['LOGIN_SCREEN_FOLDER'] = home
 sys.path.insert(0, LIB + '/lib')
 from bar_panels import choices, desktop, devices, popups, screens  # noqa: E402
 
@@ -67,6 +67,27 @@ say(desktop.load() == desktop.DEFAULTS, 'a broken file counts as none')
 sys.stderr = stderr
 say(devices.white(4000) == (1, 0.807, 0.651) and devices.white(6000)[1] > 0.95, 'white of night light')
 
+# the pointer speed for the login screen
+from bar_panels import login_pointer, touchpad  # noqa: E402
+
+
+def told():
+    login_pointer.tell()
+    with open(home + '/pointer') as f:
+        return f.read()
+
+
+if os.path.exists(desktop.FILE):
+    os.remove(desktop.FILE)
+say(told() == 'touchpad 0.6\nmouse 0\n', 'login screen: the speeds of the desktop, unchanged ones too')
+touchpad.save(speed=0.69)
+with open(home + '/pointer') as f:
+    say(f.read() == 'touchpad 0.69\nmouse 0\n', 'login screen: a new touchpad speed is told at once')
+choices.write(desktop.FILE, {'mouse_speed': -0.25, 'mouse_flat': True})
+say(told() == 'touchpad 0.69\nmouse -0.25 flat\n' and os.stat(home + '/pointer').st_mode & 0o777 == 0o644,
+    'login screen: the mouse, and a file that everyone can read')
+os.remove(touchpad.FILE)
+os.remove(desktop.FILE)
 path = os.path.join(LIB, 'root/battery-alerts') if os.path.exists(LIB + '/root') else '/usr/local/bin/battery-alerts'
 loader = importlib.machinery.SourceFileLoader('alerts', path)
 alerts = importlib.util.module_from_spec(importlib.util.spec_from_loader('alerts', loader))

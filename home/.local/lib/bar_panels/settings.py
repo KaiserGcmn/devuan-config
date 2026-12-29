@@ -60,7 +60,7 @@ FIND = (                # page, what is on it, other words for it
     ('display', 'Second screen', 'monitor projector hdmi mirror extend'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),
     ('notifications', 'How long notifications stay', 'time seconds'), ('notifications', 'Quiet programs', 'mute block'),
-    ('power', 'Power mode', 'performance turbo saver auto speed fan'), ('power', 'Battery care', 'charge limit 80'),
+    ('power', 'Power mode', 'performance turbo ultra saver emergency auto speed fan'), ('power', 'Battery care', 'charge limit 80'),
     ('power', 'Low battery warning', 'level percent alert'), ('power', 'Battery health', 'capacity cycles'),
     ('privacy', 'Camera on or off', 'webcam'), ('privacy', 'Microphone on or off', 'mute'),
     ('keyboard', 'Keyboard light', 'backlight'), ('keyboard', 'Key repeat', 'delay speed hold'),
@@ -636,12 +636,13 @@ class App(Gio.Application):
 
 
 def run(page):
+    """Opens the window and returns when it is closed; False if one is open already, which then shows the page."""
     app = App(page)
     app.register(None)
     if app.get_is_remote():
         app.activate_action('page', GLib.Variant('s', page))
         app.get_dbus_connection().flush_sync(None)
-        return 0
+        return False
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number,
                              lambda: ((app.window.close() if app.window else app.quit()), True)[1])
@@ -652,4 +653,4 @@ def run(page):
 
 
 def main(args):
-    run(args[0] if args else '')
+    return run(args[0] if args else '')

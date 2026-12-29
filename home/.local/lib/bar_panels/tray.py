@@ -16,6 +16,7 @@ from .clock import TimerAlarm  # noqa: E402
 from .plans import PlanAlarm  # noqa: E402
 from .common import DND_LEVEL, DWM_DND, FRESH, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
 from .devices import restore_camera  # noqa: E402
+from .lock_info import LockInfo  # noqa: E402
 from .pairing import PairingAgent  # noqa: E402
 from .ui import CSS, PANEL_NAME, bar_geometry  # noqa: E402
 
@@ -95,7 +96,9 @@ def run_tray():
     if not Gtk.init_check(sys.argv)[0]:
         return
     import cairo
-    WHITE, COBALT, STEEL, LIT = map(colors.Look(part='bar').rgb, ('#dcdfe2', '#6baaee', '#a9bbc5', '#1a2330'))
+    chosen = colors.Look(part='bar')
+    CORNER = chosen.radius(4)           # of the fill under the pointer
+    WHITE, COBALT, STEEL, LIT = map(chosen.rgb, ('#dcdfe2', '#6baaee', '#a9bbc5', '#1a2330'))
     BAR_BG = bar_background()
     disp = Gdk.Display.get_default()
     mon = disp.get_primary_monitor() or disp.get_monitor(0)
@@ -180,7 +183,7 @@ def run_tray():
             cr.translate(i * (H + GAP), 0)
             now = look[slot]
             if now['lit']:
-                x0, y0, x1, y1, r = 1.5, 2.5, H - 1.5, H - 2.5, 4
+                x0, y0, x1, y1, r = 1.5, 2.5, H - 1.5, H - 2.5, CORNER
                 cr.new_sub_path()
                 cr.arc(x1 - r, y0 + r, r, -1.5708, 0)
                 cr.arc(x1 - r, y1 - r, r, 0, 1.5708)
@@ -284,6 +287,7 @@ def run_tray():
             items = []
         st['unseen'] = 0 if seen is None else sum(
             1 for e in items if isinstance(e, dict) and isinstance(e.get('t'), (int, float)) and e['t'] > seen)
+        lock.notifications(st['unseen'])
         redraw()
         return False
 
@@ -400,6 +404,7 @@ def run_tray():
     os.makedirs(NOTIF_STATE, mode=0o700, exist_ok=True)
     state_mon = Gio.File.new_for_path(NOTIF_STATE).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
     state_mon.connect('changed', queue_bell)
+    lock = LockInfo()
     refresh_bell()
     redock()
     restore_camera()
@@ -408,6 +413,7 @@ def run_tray():
     GLib.idle_add(lambda: keeper.append(ready.Keeper([PANEL_CMD])), priority=GLib.PRIORITY_LOW)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
+    lock.close()
     del watches, state_mon, agent, alarms
     if st.get('failed'):
         sys.exit(1)

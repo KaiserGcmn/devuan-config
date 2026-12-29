@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 W, H = 1280, 800
-BW, BH, GAP, RIGHT, BOTTOM = 120, 32, 4, 28, 24     # the buttons, see 2-button-size.patch
+BW, BH, GAP, LOW_GAP, LEFT, BOTTOM = 120, 32, 176, 4, 72, 45      # the buttons, see 2-button-size.patch and 3-column.patch
 UI, SHOWN = '_SKYNET_POWER_UI', '_SKYNET_POWER_UI_SHOWN'
 CARDINAL, ATOM, STRING = 6, 4, 31
 
@@ -155,6 +155,8 @@ class Lock:
         env = {k: v for k, v in env.lock_command('', None)[1].items() if not k.startswith('XSECURELOCK_KEY_')}
         if os.environ.get('LOCK_PANEL'):        # another build of the password panel
             env['XSECURELOCK_AUTH'] = os.environ['LOCK_PANEL']
+        if os.environ.get('LOCK_SAVER'):        # and of the screen
+            env['XSECURELOCK_SAVER'] = os.environ['LOCK_SAVER']
         env.update(extra)
         env.update(DISPLAY=desk.display, HOME=desk.home, XDG_RUNTIME_DIR=desk.home, PATH=desk.path, XAUTHORITY='/nonexistent',
                    DBUS_SESSION_BUS_ADDRESS='disabled:', DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent',
@@ -280,15 +282,15 @@ def case(expected, **extra):
 
 
 def boxes(d):
-    x, y = d.w - 2 * BW - GAP - RIGHT, d.h - BH - BOTTOM
-    return (x, y), (x + BW + GAP, y)
+    ui = d.prop(UI) or [0, LEFT, d.h - BH - BOTTOM, BW, BH, GAP]       # an OLD build may have them elsewhere
+    return (ui[1], ui[2]), (ui[1] + BW + ui[5], ui[2])
 
 
 def click(d, x, y, button='1'):
     d.do('xdotool', 'mousemove', str(x), str(y), 'click', button)
 
 
-@case({'locked': True, 'panel': False, 'buttons': [2, W - 2 * BW - GAP - RIGHT, H - BH - BOTTOM, BW, BH, GAP, 1, 0, 0, 0, 0],
+@case({'locked': True, 'panel': False, 'buttons': [2, LEFT, H - BH - BOTTOM, BW, BH, GAP, 1, 0, 0, 0, 0],
        'shown': [1], 'windows': ['auth', 'background', 'saver', 'xsecurelock-power-button']})
 def start(d, k):
     return {'locked': k.locked(), 'panel': bool(k.child('auth')), 'buttons': d.prop(UI), 'shown': d.prop(SHOWN),
@@ -499,13 +501,13 @@ def SIGUSR2_opens_the_panel(d, k):
     return {'panel': wait(k.panel), 'locked': k.locked()}
 
 
-@case({'buttons': [2, 500 - BW - RIGHT, 400 - 2 * BH - GAP - BOTTOM, BW, BH, GAP, 0, 0, 0, 0, 0],
+@case({'buttons': [2, LEFT, 400 - 2 * BH - LOW_GAP - BOTTOM, BW, BH, LOW_GAP, 0, 0, 0, 0, 0],
        'upper': ['reboot'], 'lower': ['poweroff'], 'locked': True})
 def narrow_screen(d, k):
     out = {'buttons': d.prop(UI)}
     k.open_panel()
     _, x, y, *_ = out['buttons']
-    for name, dy in (('upper', 0), ('lower', BH + GAP)):
+    for name, dy in (('upper', 0), ('lower', BH + LOW_GAP)):
         click(d, x + 9, y + dy + 9)
         out[name] = k.actions()
     out['locked'] = k.locked()

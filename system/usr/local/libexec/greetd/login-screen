@@ -60,8 +60,15 @@ if [ -x /usr/bin/cage ] && [ -x "$ui" ]; then
         else
             unset WLR_DRM_NO_ATOMIC
         fi
+        # The pointer speed of the desktop, which cage has no setting for (2026-12-29).
+        # Like the line above only at the first attempt; cage-pointer keeps itself away
+        # from the programs that cage starts.
+        pointer=/usr/local/libexec/greetd/cage-pointer.so
+        if [ "$attempt" -ne 1 ] || [ ! -r "$pointer" ]; then
+            pointer=
+        fi
         # The UI's own messages stay on stderr (fd 3); cage's go to a file.
-        if /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
+        if env ${pointer:+LD_PRELOAD="$pointer"} /usr/bin/cage -s -- /bin/sh -c 'exec "$@" 2>&3 3>&-' login-ui "$ui" \
             3>&2 2>"$runtime/cage.log"; then
             status=0
         else

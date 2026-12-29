@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tar -xzf "$here/../upstream/xsecurelock_1.9.0.orig.tar.gz" -C "$work"
 src=$work/xsecurelock-1.9.0
-cp "$here/auth_x11.c" "$here/auth_ui.h" "$here/lock_common.h" "$here/lock_anim.h" \
+cp "$here/auth_x11.c" "$here/auth_ui.h" "$here/lock_common.h" "$here/lock_anim.h" "$here/lock_glass.h" \
     "$here/appearance_colors.h" "$src/helpers/"
 cd "$src"
 gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers \

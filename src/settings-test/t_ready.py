@@ -119,6 +119,28 @@ try:
         r.say(good, '%s: %s' % (' '.join(args), found))
     r.say(r.until(lambda: level() == '0'), 'notifications pop up again after their panel is closed')
 
+    # a second start of the settings brings the open window; the waiting process is not used up by that
+    command('settings')
+    first = shown('settings')
+    owner = int(r.do('xdotool', 'getwindowpid', first[0]).stdout) if first else 0
+    r.until(lambda: len(processes('--ready')) == 2)
+    ready()
+    waiting = [p for p in processes('--ready') if p != owner]
+    command('settings', 'sound')
+    time.sleep(1)
+    r.say(len(waiting) == 1 and windows('settings') == first and [p for p in processes('--ready') if p != owner] == waiting,
+          'a second start of the settings uses the open window, and it goes on waiting')
+    r.key('alt+2')
+    time.sleep(0.5)
+    command('settings')
+    r.say(r.until(lambda: windows('settings') not in ([], first)) and len(windows('settings')) == 1,
+          'from another workspace the window comes there')
+    owner = int(r.do('xdotool', 'getwindowpid', shown('settings')[0]).stdout)
+    r.say(owner in waiting, 'and the waiting process makes it')
+    r.key('Escape')
+    r.say(r.until(lambda: not windows('settings') and len(processes('--ready')) == 1), 'after that one is waiting again')
+    r.key('alt+1')
+
     ready()
     waiting = processes('--ready')
     command('quick-settings')

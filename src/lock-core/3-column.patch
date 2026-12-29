@@ -1,0 +1,36 @@
+The buttons stand at the bottom left, in the column of the lock screen: the
+label of the first one starts 84 px from the edge, the key of the second one
+ends 476 px from it (2026-12-29, see ../lock-plain/lock_common.h).
+
+--- a/power_button.h
++++ b/power_button.h
+@@ -23,7 +23,7 @@
+ static int power_button_x, power_button_y, power_horizontal;
+ static int power_local_x[POWER_ACTION_COUNT], power_local_y[POWER_ACTION_COUNT];
+ static const unsigned int power_button_width = 120, power_button_height = 32;
+-static const unsigned int power_button_gap = 4;
++static unsigned int power_button_gap = 4;  // between the two, see below
+ static int power_button_pressed = -1, power_pending_action = -1;
+ static int power_button_hover = -1;
+ static int power_button_status[POWER_ACTION_COUNT];
+@@ -73,6 +73,8 @@
+ #endif
+   // 548 is 2 * 240 + 12 + 56, from the first button size; kept as it was.
+   const int horizontal = width >= 548;
++  // Side by side they stand at both edges of the column.
++  power_button_gap = horizontal ? 176 : 4;
+   const unsigned int panel_width =
+       horizontal ? 2 * power_button_width + power_button_gap : power_button_width;
+   const unsigned int panel_height =
+@@ -82,9 +84,8 @@
+       horizontal ? power_button_width + power_button_gap : 0;
+   power_local_y[POWER_SHUTDOWN] =
+       horizontal ? 0 : power_button_height + power_button_gap;
+-  power_button_x = left + width - (int)panel_width - 28;
+-  power_button_y = top + height - (int)panel_height - 24;
+-  if (power_button_x < left) power_button_x = left;
++  power_button_x = left + 72;
++  power_button_y = top + height - (int)panel_height - 45;
+   if (power_button_y < top) power_button_y = top;
+   power_button_pressed = -1;
+   power_button_hover = -1;

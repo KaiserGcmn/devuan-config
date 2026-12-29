@@ -366,7 +366,7 @@ made() { # made PART: its files of the system that are not in parts.txt, because
 				usr/local/libexec/{saver-lock-plain,auth_x11_plain}
 			;;
 		wallpaper) echo usr/local/bin/xwinwrap ;;
-		login) echo etc/X11/default-display-manager ;;
+		login) names etc/X11/default-display-manager usr/local/libexec/greetd/cage-pointer.so ;;
 		power) echo etc/tlp.d/90-power-modes.conf ;;
 		keyboard) echo "${KEYBOARD#/}" ;;
 	esac
@@ -678,8 +678,9 @@ root_install() { # UPDATING(all, some or empty) STAGE KEEP USER PART...
 	done
 	for part; do
 		case $part in
-			wallpaper)
-				# dwm-wallpaper runs as the user and stores the pictures here.
+			wallpaper | login)
+				# The user's programs leave here what these screens show: the picture, the colours
+				# and the speed of the pointer.
 				for name in login-screen lock-screen; do
 					[ -d "/usr/local/share/$name" ] || echo "usr/local/share/$name" >> "$keep/folders"
 					install -d -o "$user" -g "$(id -gn "$user")" "/usr/local/share/$name"
@@ -727,6 +728,8 @@ root_undo() { # KEEP; exits with 3 if a file could not be put back
 		rm -f "/$LIMIT"
 		echo 'Battery care is off: the battery charges to 100 % again.'
 	fi
+	# login_pointer.py writes it at every login; pictures and colours beside it are your own choice.
+	if grep -qsx usr/local/share/login-screen "$1/folders"; then rm -f /usr/local/share/login-screen/pointer; fi
 	take_back '' "$1" || failed=1
 	if [ -f "$1/battery" ]; then
 		rm -f "/$LIMIT"
@@ -1130,6 +1133,10 @@ build() { # build STAGE WORK PART...
 				echo off > "$stage/home/$CAMERA"
 				;;
 			login)
+				step 'Building the pointer speed of the login screen'
+				cp -R "$REPO/src/cage-pointer" "$work/"
+				quietly sh "$work/cage-pointer/build.sh"
+				install -D -m 755 -t "$stage/system/usr/local/libexec/greetd" "$work/cage-pointer/build/cage-pointer.so"
 				mkdir -p "$stage/system/etc/X11"
 				echo /usr/sbin/greetd > "$stage/system/etc/X11/default-display-manager"
 				;;

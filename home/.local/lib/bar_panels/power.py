@@ -11,9 +11,11 @@ CARE_LIMIT = 80                                     # battery care stops chargin
 POWER_MODE = os.path.join(HERE, 'power-mode')
 TLP_MANUAL = '/run/tlp/manual_mode'     # TLP's manual mode: 0 = AC settings, 1 = battery settings
 TLP_LAST = '/run/tlp/last_pwr'         # the settings TLP applied last: 0 = AC, 1 = battery
+ULTRA = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+                     'power-mode-ultra')     # power-mode keeps it while Ultra saver is on
 NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # Intel: 0 = turbo on
 BOOST = '/sys/devices/system/cpu/cpufreq/boost'              # other CPUs: 1 = turbo on
-POWER_ORDER = ('auto', 'performance', 'turbo', 'saver')
+POWER_ORDER = ('auto', 'performance', 'turbo', 'saver', 'ultra')
 POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode in effect
     'auto': ('Auto', None, 'AC: performance, battery: saver'),
     'performance': ('Performance', 'power-profile-balanced-symbolic',
@@ -21,7 +23,9 @@ POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode 
     'turbo': ('Turbo', 'power-profile-performance-symbolic',
               'Turbo boost on: the most speed and heat'),
     'saver': ('Power saver', 'power-profile-power-saver-symbolic',
-              'Longest battery life, no turbo'),
+              'Long battery life, no turbo'),
+    'ultra': ('Ultra saver', 'battery-caution-symbolic',
+              'For emergencies: dim screen, black wallpaper'),
 }
 
 
@@ -144,13 +148,13 @@ def turbo():
 
 
 def power_order():
-    """The modes that this computer has, in the order of Super+P."""
+    """The modes that this computer has, in the order of Super+P, which leaves out ultra."""
     return [mode for mode in POWER_ORDER if mode != 'turbo' or turbo() is not None]
 
 
 def power_mode():
-    """TLP's mode, as power-mode sets it: 'auto', 'performance', 'turbo' or 'saver'. Turbo is
-    TLP's AC mode with turbo boost on, told from Performance by the CPU's switch."""
+    """TLP's mode, as power-mode sets it: 'auto', 'performance', 'turbo', 'saver' or 'ultra'.
+    Turbo is TLP's AC mode with turbo boost on, told from Performance by the CPU's switch."""
     try:
         with open(TLP_MANUAL) as f:
             manual = f.read().strip()
@@ -158,7 +162,9 @@ def power_mode():
         return 'auto'
     if manual == '0':
         return 'turbo' if turbo() else 'performance'
-    return 'saver' if manual == '1' else 'auto'
+    if manual == '1':
+        return 'ultra' if os.path.exists(ULTRA) else 'saver'
+    return 'auto'
 
 
 def power_in_effect():

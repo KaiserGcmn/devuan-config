@@ -51,6 +51,7 @@
 # programs
 ~/.local/bin/appearance
 ~/.local/bin/bar-panel
+~/.local/bin/btm
 ~/.local/bin/camera
 ~/.local/bin/claude-askpass
 ~/.local/bin/discord
@@ -154,6 +155,7 @@
 ~/.local/src/desktop-patches/dmenu -> src/dmenu
 ~/.local/src/desktop-patches/lock-plain -> src/lock-plain
 ~/.local/src/desktop-patches/lock-core -> src/lock-core
+~/.local/src/desktop-patches/cage-pointer -> src/cage-pointer
 ~/.local/src/desktop-patches/slstatus -> src/slstatus
 ~/.local/src/desktop-patches/camera-test -> src/camera-test
 ~/.local/src/desktop-patches/settings-test -> src/settings-test
@@ -195,6 +197,7 @@
 !~/.local/src/desktop-patches/dmenu/previous-stest
 !~/.local/src/desktop-patches/lock-core/xsecurelock-power
 !~/.local/src/desktop-patches/lock-core/previous
+!~/.local/src/desktop-patches/cage-pointer/build
 !~/.local/src/desktop-patches/slstatus/slstatus
 !~/.local/src/desktop-patches/slstatus/previous
 !~/.local/src/desktop-patches/snixembed/snixembed
@@ -209,3 +212,4 @@
 !~/.local/src/desktop-patches/xorg-exit-hang/xorg-seat-lock-fix
 !~/.local/src/desktop-patches/xorg-exit-hang/end-user-sessions
 !/usr/local/libexec/greetd/gtkgreet-hud
+!/usr/local/libexec/greetd/cage-pointer.so

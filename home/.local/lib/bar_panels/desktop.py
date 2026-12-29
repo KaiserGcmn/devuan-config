@@ -7,7 +7,7 @@ import os
 import sys
 
 from . import choices, popups, screens
-from .touchpad import Devices
+from .touchpad import Devices, tell_login_screen
 
 FILE = os.path.join(choices.CONFIG, 'desktop.json')
 SOUNDS_OFF = os.path.join(choices.CONFIG, 'effect-sounds-off')     # a file here silences this client of dwm-sound
@@ -90,6 +90,7 @@ def save(**changes):
     if set(changes) & set(MOUSE):
         with Mice() as mice:
             mice.set(**{key: value for key, value in changes.items() if key in MOUSE})
+        tell_login_screen()
     if 'lock_after' in changes:
         set_lock(changes['lock_after'])
     if set(changes) & set(POPUPS):
@@ -130,6 +131,7 @@ def apply():
     """At the start of the session. Only what was changed is touched."""
     chosen = choices.read(FILE, valid)
     new_device()
+    tell_login_screen()
     if chosen.get('lock_after'):
         set_lock(chosen['lock_after'])
     if chosen.get('screens'):

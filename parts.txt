@@ -21,6 +21,7 @@ home/.config/qt5ct
 home/.config/xsettingsd
 home/.local/bin/appearance
 home/.local/bin/bar-panel
+home/.local/bin/btm
 home/.local/bin/dmenu
 home/.local/bin/notif-center
 home/.local/bin/notif-recorder

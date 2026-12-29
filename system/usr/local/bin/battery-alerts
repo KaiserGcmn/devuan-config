@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
 import signal
 import stat
 import subprocess
@@ -40,6 +41,8 @@ BATTERY_TAG = 'battery-power'
 CHARGER_TAG = 'battery-power-ac'
 ICONS = Path.home() / '.config/dunst/icons'
 TLP_STATE = Path('/run/tlp')
+# power-mode keeps this file while Ultra saver is on.
+ULTRA = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'power-mode-ultra'
 CPU = Path('/sys/devices/system/cpu')
 # The switch for turbo boost and its value when turbo is on: of Intel CPUs, of the others.
 TURBO = ((CPU / 'intel_pstate/no_turbo', '0'), (CPU / 'cpufreq/boost', '1'))
@@ -146,6 +149,8 @@ def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
         switch = next(((path, on) for path, on in TURBO if path.exists()), None)
         if manual == '0' and switch and switch[0].read_text().strip() == switch[1]:
             name = 'Turbo'
+        if manual == '1' and ULTRA.exists():
+            name = 'Ultra saver'
         # Not 'set by hand': that reads as if someone just changed it.
         return f'{name} (Auto is off)', True
     want = '0' if online else '1'
@@ -161,10 +166,10 @@ def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
         time.sleep(0.25)
 
 
-def message(kind, state, mode=(None, True)):
+def message(kind, state, mode=(None, True), hint=False):
     """Return (urgency, timeout ms, stack tag, icon, summary, body).
 
-    mode: tlp_mode() after a charger change."""
+    mode: tlp_mode() after a charger change. hint: Ultra saver could be turned on."""
     left = duration(minutes_left(state))
     # Right after a plug change the battery can still report the old status;
     # an estimate in the wrong direction is worse than none.
@@ -198,6 +203,8 @@ def message(kind, state, mode=(None, True)):
         return urgency, timeout, CHARGER_TAG, 'battery', 'Charger disconnected', body
     # Plugged in but still draining: the charger is too weak for the load.
     advice = 'Charger too weak' if state['online'] else 'Connect the charger'
+    if hint and not state['online']:
+        advice += ' or use Ultra saver'
     body = f'{advice} · {left} left' if left else advice
     if kind == 'critical':
         return 'critical', 0, BATTERY_TAG, 'battery-low', 'Battery critical', body
@@ -258,15 +265,31 @@ class Notifier:
             return None
         return result.stdout.strip()
 
+    def end_ultra(self):
+        """The charger ends Ultra saver, so that nobody has to remember it."""
+        try:
+            done = subprocess.run(['power-mode', 'charged'], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=40)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f'battery-alerts: Ultra saver did not end: {error}', file=sys.stderr, flush=True)
+            return False
+        if done.stderr.strip():
+            print(f'battery-alerts: {done.stderr.strip()}', file=sys.stderr, flush=True)
+        return done.returncode == 0 and not ULTRA.exists()
+
     def show(self, kind, state):
         """Show one notification. False when it did not get through."""
-        mode = (None, True)
+        mode, ultra = (None, True), ULTRA.exists()
+        ended = kind == 'charge' and ultra and self.end_ultra()
         if kind in ('charge', 'discharge'):
             mode = tlp_mode(state['online'])
             if not mode[1]:
                 print(f'battery-alerts: charger {"connected" if state["online"] else "disconnected"}, '
                       f'but TLP did not switch within {TLP_WAIT_SECONDS} s', file=sys.stderr, flush=True)
-        urgency, timeout, tag, icon, summary, body = message(kind, state, mode)
+        if ended and mode[0]:
+            mode = (f'Ultra saver ended, {mode[0]}', mode[1])
+        urgency, timeout, tag, icon, summary, body = message(
+            kind, state, mode, hint=not ultra and shutil.which('power-mode') is not None)
         if kind == 'charge' and self.battery_id:
             # The charger answers the low battery alert: take it down.
             self.run(['-C', self.battery_id])

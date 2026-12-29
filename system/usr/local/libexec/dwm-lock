@@ -122,6 +122,9 @@ def lock_command(session_id, unit, packaged=False):
         'XSECURELOCK_GLOBAL_SAVER': '/usr/libexec/xsecurelock/saver_multiplex',
         'XSECURELOCK_SAVER': saver,
     }
+    # power-mode keeps this file while Ultra saver is on. The screen and the panel watch it:
+    # black instead of the picture as long as it is there.
+    environment['LOCK_BLACK_FILE'] = (os.environ.get('XDG_STATE_HOME') or home + '/.local/state') + '/power-mode-ultra'
     # Only fixed hardware actions are allowed while locked. No inherited key
     # commands, notification popups, media browsing or arbitrary user scripts.
     for key, action in {

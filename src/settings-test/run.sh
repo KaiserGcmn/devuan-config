@@ -6,7 +6,7 @@
 cd "$(dirname "$0")" || exit 2
 logs=$(mktemp -d) || exit 2
 export PYTHONDONTWRITEBYTECODE=1
-for t in unit sound screen files panel wifi ready spare bar; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
+for t in unit look power sound screen files panel wifi ready spare bar; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
 wait
 cat "$logs"/* | grep -v '^ok \|^MESSAGE: Reloading settings'
 good=$(cat "$logs"/* | grep -c '^ok ')

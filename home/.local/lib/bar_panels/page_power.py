@@ -44,7 +44,8 @@ class PowerPages:
 
     def cycle_power(self):
         # After a mode that could not be set comes the one behind it, or this would never get past it.
-        order, mode = power_order(), self.power_busy or self.power_failed or power_mode()
+        # Ultra saver is only on the page: it is for emergencies, not one of the everyday modes.
+        order, mode = [m for m in power_order() if m != 'ultra'], self.power_busy or self.power_failed or power_mode()
         self.set_power_mode(order[(order.index(mode) + 1) % len(order)] if mode in order else 'auto')
 
     def set_power_mode(self, mode):
@@ -139,7 +140,8 @@ class PowerPages:
             box.pack_start(lab, False, False, 0)
         self.care_row(box)
         self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
-                  + ' Super+P switches the mode too. The choice stays after a restart.')
+                  + ' Super+P switches the mode too, except to Ultra saver, which ends when the charger '
+                  'is connected. The choice stays after a restart.')
         self.power_sig = self.power_signature()
         box.show_all()
         self.fit()

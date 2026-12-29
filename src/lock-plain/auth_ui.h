@@ -6,9 +6,9 @@
  * auth_x11.c is unchanged; only its waits go through UiWait(), which keeps
  * animating while it waits.
  *
- * The panel lies over the centre of saver-lock-plain and repeats what is
- * there: the background, the avatar and the name (layout in lock_common.h).
- * Below the name it shows one of these scenes:
+ * The panel lies in the column of saver-lock-plain and repeats what is there:
+ * the background, the account and the field (layout in lock_common.h). In the
+ * field it shows one of these scenes:
  *   fingerprint: "Touch the fingerprint sensor", the avatar ring empties
  *                over XSECURELOCK_FPRINT_TIMEOUT seconds; not recognised;
  *                adjust finger;
@@ -32,10 +32,10 @@
 
 #include "lock_anim.h"
 #include "lock_common.h"
+#include "lock_glass.h"
 
 #define UI_W PANEL_W
 #define UI_H PANEL_H
-#define UI_Y_SHIFT PANEL_SHIFT
 #define UI_FADE 0.30 /* scene transition, seconds */
 #define UI_MAX_DOTS 64
 
@@ -93,13 +93,15 @@ static int ui_pix_w[MAX_WINDOWS], ui_pix_h[MAX_WINDOWS];
 static cairo_surface_t *ui_bg[MAX_WINDOWS][2];
 static int ui_bg_frame[MAX_WINDOWS][2]; /* the animation frame each one shows */
 static int ui_bg_replace[MAX_WINDOWS];
+static struct LockGlass ui_glass[MAX_WINDOWS];
 static struct UiGeom ui_geom[MAX_WINDOWS];
 static cairo_surface_t *ui_picture = NULL;
 static struct LockAnim *ui_anim = NULL;
 static double ui_anim_until = 0; /* when the next animation frame is due */
 static int ui_dark = 0;          /* the screen is blanked: nothing plays */
 static int ui_saver_event = -1;
-static char ui_name[256], ui_initial[8];
+static int ui_black_fd = -1; /* readable when Ultra saver may have changed */
+static struct LockAccount ui_account;
 static GC ui_gc = None; /* no graphics exposures: copies must not wake us */
 static double ui_next_frame = 0;
 
@@ -136,6 +138,7 @@ static void UiFreeBackground(size_t i) {
     if (ui_bg[i][k]) cairo_surface_destroy(ui_bg[i][k]);
     ui_bg[i][k] = NULL;
   }
+  LockGlassFree(&ui_glass[i]);
 }
 
 static void UiNoteGeometry(size_t i, const Monitor *monitor, int x, int y,
@@ -192,8 +195,9 @@ static void UiDrawFinger(cairo_t *cr, const struct UiView *v, double now,
       a0 += fmod(now * 0.5, 1.0) * 2 * M_PI;
       a1 = a0 + 1.2;
     }
+    LockAvatarRing(cr, ax + AVATAR_R, ay, C_NAME, 0.14, 0, 0);
     if (a1 > a0 + 0.01) {
-      LockAvatarRing(cr, ax, ay + AVATAR_DY, ring, 1, a0, a1);
+      LockAvatarRing(cr, ax + AVATAR_R, ay, ring, 1, a0, a1);
     }
   }
   if (parts & UI_WORDS) {
@@ -201,8 +205,8 @@ static void UiDrawFinger(cairo_t *cr, const struct UiView *v, double now,
     unsigned rgb = v->kind == UI_NOMATCH
                        ? UiMix(C_ERROR, C_TEXT, (t - 0.9) / 0.6)
                        : C_TEXT;
-    LockTextMiddle(cr, F_FIELD, v->title, ax + shake, ay + FIELD_TOP + 13,
-                   rgb, 1);
+    LockText(cr, F_FIELD, v->title, ax + FIELD_PAD + shake, ay + FIELD_BASE,
+             rgb, 1, 0, FIELD_W - 2 * FIELD_PAD);
     char sub[64];
     if (v->kind == UI_NOMATCH) {
       snprintf(sub, sizeof(sub), "Try again");
@@ -217,7 +221,7 @@ static void UiDrawFinger(cairo_t *cr, const struct UiView *v, double now,
         snprintf(sub, sizeof(sub), "Switching to password");
       }
     }
-    LockTextMiddle(cr, F_SMALL, sub, ax, ay + FIELD_TOP + 38, C_MUTED, 1);
+    LockText(cr, F_SMALL, sub, ax, ay + MESSAGE_BASE, C_MUTED, 1, 0, 0);
   }
 }
 
@@ -227,35 +231,27 @@ static void UiDrawPassword(cairo_t *cr, const struct UiView *v, double now,
                            double ax, double ay, int parts) {
   double t = now - v->t0;
   double shake = UiShake(v, now, 9);
-  double fx = ax - FIELD_W / 2.0 + shake, fy = ay + FIELD_TOP;
+  double fx = ax + shake, fy = ay + FIELD_TOP;
 
   if (parts & UI_WORDS) {
     if (v->kind == UI_FAILED || (v->kind == UI_PASSWORD && v->rejected)) {
-      LockText(cr, F_SMALL, "Wrong password", ax, ay + MESSAGE_TOP, C_ERROR,
-               1, 0, 0);
+      LockText(cr, F_SMALL, "Wrong password", ax, ay + MESSAGE_BASE,
+               C_ERROR, 1, 0, 0);
     } else if (v->kind == UI_CHECKING) {
-      LockText(cr, F_SMALL, "Checking\xe2\x80\xa6", ax, ay + MESSAGE_TOP,
+      LockText(cr, F_SMALL, "Checking\xe2\x80\xa6", ax, ay + MESSAGE_BASE,
                C_SOFT, 1, 0, 0);
     }
     if (ui_caps && !v->echo) {
-      LockText(cr, F_CAPS, "Caps Lock is on", ax, ay + CAPS_TOP, C_CAPS, 1, 0,
+      LockText(cr, F_CAPS, "Caps Lock is on", ax, ay + CAPS_BASE, C_CAPS, 1, 0,
                0);
     }
   }
   if (!(parts & UI_SHAPES)) return;
 
-  LockAvatarRing(cr, ax, ay + AVATAR_DY, C_ACCENT, 1, 0, 0);
-
   /* field: like the login screen's focused entry */
-  LockRoundRect(cr, fx, fy, FIELD_W, FIELD_H, FIELD_R);
-  cairo_set_source_rgba(cr, 10 / 255.0, 12 / 255.0, 15 / 255.0, 0.62);
-  cairo_fill(cr);
-  unsigned border = C_ACCENT;
-  if (v->kind == UI_FAILED) border = UiMix(C_ACCENT, C_ERROR, t / 0.12);
-  LockRoundRect(cr, fx + 0.5, fy + 0.5, FIELD_W - 1, FIELD_H - 1, FIELD_R - 0.5);
-  cairo_set_line_width(cr, 1);
-  LockColor(cr, border, 0.85);
-  cairo_stroke(cr);
+  unsigned line = C_ACCENT;
+  if (v->kind == UI_FAILED) line = UiMix(C_ACCENT, C_ERROR, t / 0.12);
+  LockField(cr, fx, fy, line, 1, 1);
 
   double mid = fy + FIELD_H / 2.0;
   double text_x = fx + FIELD_PAD;
@@ -305,7 +301,7 @@ static void UiDrawPassword(cairo_t *cr, const struct UiView *v, double now,
     PangoLayout *l = LockLayout(cr, F_FIELD, v->placeholder);
     PangoRectangle logical;
     pango_layout_get_pixel_extents(l, NULL, &logical);
-    LockColor(cr, C_HINT, 1);
+    LockColor(cr, C_LABEL, 1);
     cairo_move_to(cr, text_x + 1, round(mid - logical.height / 2.0));
     pango_cairo_show_layout(cr, l);
     g_object_unref(l);
@@ -321,10 +317,14 @@ static void UiDrawPassword(cairo_t *cr, const struct UiView *v, double now,
 
 static void UiDrawMessage(cairo_t *cr, const struct UiView *v, double ax,
                           double ay) {
-  int wrap = PANEL_W - 40;
-  int h = LockTextHeight(cr, F_SMALL, v->title, wrap);
-  LockText(cr, F_SMALL, v->title, ax, round(ay + FIELD_TOP + FIELD_H / 2.0 - h / 2.0),
-           v->warning ? C_ERROR : C_SOFT, 1, 0, wrap);
+  unsigned rgb = v->warning ? C_ERROR : C_SOFT;
+  /* In the field if there is room for it, else below. */
+  if (LockTextWidth(cr, F_FIELD, v->title) <= FIELD_W - 2 * FIELD_PAD) {
+    LockText(cr, F_FIELD, v->title, ax + FIELD_PAD, ay + FIELD_BASE, rgb, 1, 0,
+             0);
+  } else {
+    LockWrapped(cr, F_SMALL, v->title, ax, ay + MESSAGE_BASE, CONTENT_W, 3, rgb);
+  }
 }
 
 /* ---- scene management --------------------------------------------------- */
@@ -384,10 +384,22 @@ static void UiStopAnimation(void) {
   ui_need_redraw = 1;
 }
 
+/* Ultra saver came or went: from the picture to black or back, as the saver
+ * does. What was typed and the scene stay as they are. */
+static void UiChangeBackground(void) {
+  LockAnimClose(ui_anim);
+  if (ui_picture) cairo_surface_destroy(ui_picture);
+  ui_anim = LockAnimOpen();
+  ui_picture = ui_anim ? NULL : LockLoadPicture();
+  for (size_t i = 0; i < MAX_WINDOWS; ++i) UiFreeBackground(i);
+  ui_need_redraw = 1;
+}
+
 /* The background under window i (w x h, like target) with this animation
  * frame; frame -1 is the still picture. Painted once per geometry and frame. */
 static cairo_surface_t *UiBackground(cairo_surface_t *target, size_t i, int w,
                                      int h, int frame) {
+  if (frame > 0) frame = LockGlassFrame(frame); /* the panel lies on the glass */
   for (int k = 0; k < 2; ++k) {
     if (ui_bg[i][k] && ui_bg_frame[i][k] == frame) return ui_bg[i][k];
   }
@@ -408,19 +420,20 @@ static cairo_surface_t *UiBackground(cairo_surface_t *target, size_t i, int w,
   struct UiGeom *g = &ui_geom[i];
   cairo_t *cr = cairo_create(ui_bg[i][k]);
   LockPaintBackground(cr, picture, g->mw, g->mh, g->wx, g->wy);
+  LockPaintGlass(&ui_glass[i], cr, picture, g->mw, g->mh, g->wx, g->wy, w, h);
   cairo_destroy(cr);
   cairo_surface_flush(ui_bg[i][k]);
   ui_bg_frame[i][k] = frame;
   return ui_bg[i][k];
 }
 
-/* The avatar and the name never move or fade; scenes crossfade below them.
+/* The account never moves or fades; scenes crossfade below it.
  * Within a family the shapes stay and only the words swap (out, then in);
  * between families the whole scene fades out, then the new one fades in. */
 static void UiPaint(cairo_t *cr, size_t i, int w, int h, double now) {
   struct UiGeom *g = &ui_geom[i];
   if (!g->valid) {
-    struct UiGeom fallback = {1, w, h, 0, 0, w / 2, h / 2};
+    struct UiGeom fallback = {1, w, h, 0, 0, ANCHOR_X, ANCHOR_Y};
     *g = fallback;
   }
   double until;
@@ -430,11 +443,19 @@ static void UiPaint(cairo_t *cr, size_t i, int w, int h, double now) {
   cairo_paint(cr);
 
   double ax = g->ax, ay = g->ay;
-  LockAvatar(cr, ax, ay + AVATAR_DY, ui_initial);
-  LockAvatarRing(cr, ax, ay + AVATAR_DY, C_LINE, 1, 0, 0);
-  LockText(cr, F_NAME, ui_name, ax, ay + NAME_TOP, C_NAME, 1, 0, 0);
+  LockDrawAccount(cr, &ui_account, ax, ay);
 
   double p = UiClamp((now - ui_fade_t0) / UI_FADE);
+  /* The password scenes have a field of their own; else it is the quiet one. */
+  double own = 0;
+  if (UiFamily(ui_cur.kind) == 2) {
+    own = p >= 1 || UiFamily(ui_prev.kind) == 2 ? 1
+          : ui_prev.kind == UI_NONE             ? UiEase(p)
+                                                : UiEase(p * 2 - 1);
+  } else if (UiFamily(ui_prev.kind) == 2 && p < 1) {
+    own = 1 - UiEase(p * 2);
+  }
+  LockIdleField(cr, ax, ay, 1 - own);
   if (p >= 1 || ui_prev.kind == UI_NONE) {
     UiLayer(cr, &ui_cur, now, ax, ay, UI_SHAPES | UI_WORDS,
             ui_prev.kind == UI_NONE ? UiEase(p) : 1);
@@ -466,7 +487,7 @@ static void UiRender(void) {
   if (per_monitor_windows_dirty || ui_windows_dirty) {
     for (size_t i = 0; i < MAX_WINDOWS; ++i) UiFreePixmap(i);
     UpdatePerMonitorWindows(per_monitor_windows_dirty, UI_W, UI_H, x_offset,
-                            y_offset + UI_Y_SHIFT);
+                            y_offset);
     per_monitor_windows_dirty = 0;
     ui_windows_dirty = 0;
   }
@@ -760,6 +781,10 @@ static int UiWait(int fd, double max_s) {
       FD_SET(fd, &set);
       if (fd > maxfd) maxfd = fd;
     }
+    if (ui_black_fd >= 0) {
+      FD_SET(ui_black_fd, &set);
+      if (ui_black_fd > maxfd) maxfd = ui_black_fd;
+    }
     struct timeval tv;
     tv.tv_sec = (long)step;
     tv.tv_usec = (long)((step - (long)step) * 1e6);
@@ -767,6 +792,10 @@ static int UiWait(int fd, double max_s) {
     if (r < 0) {
       if (errno == EINTR) continue;
       return fd >= 0; /* let the caller's read report the problem */
+    }
+    if (ui_black_fd >= 0 && FD_ISSET(ui_black_fd, &set) &&
+        LockBlackNews(ui_black_fd)) {
+      UiChangeBackground();
     }
     if (fd >= 0 && FD_ISSET(fd, &set)) return 1;
     if (UiNow() >= end) return 0;
@@ -798,22 +827,23 @@ static void UiDiscardTypeahead(void) {
 static void UiInit(void) {
   appearance_load(LOCK_COLORS);
   for (size_t i = 0; i < MAX_WINDOWS; ++i) ui_pix[i] = None;
+  ui_black_fd = LockWatchBlack();
   ui_anim = LockAnimOpen();
   if (!ui_anim) {
     ui_picture = LockLoadPicture(); /* NULL: black, like the screen below */
-  } else {
-    int event, error;
-    XScreenSaverInfo info;
-    if (XScreenSaverQueryExtension(display, &event, &error)) {
-      ui_saver_event = event + ScreenSaverNotify;
-      XScreenSaverSelectInput(display, DefaultRootWindow(display),
-                              ScreenSaverNotifyMask);
-      ui_dark = XScreenSaverQueryInfo(display, DefaultRootWindow(display),
-                                      &info) &&
-                info.state == ScreenSaverOn;
-    }
   }
-  LockAccount(ui_name, sizeof(ui_name), ui_initial, sizeof(ui_initial));
+  /* Always: an animation may come later, when Ultra saver ends. */
+  int event, error;
+  XScreenSaverInfo info;
+  if (XScreenSaverQueryExtension(display, &event, &error)) {
+    ui_saver_event = event + ScreenSaverNotify;
+    XScreenSaverSelectInput(display, DefaultRootWindow(display),
+                            ScreenSaverNotifyMask);
+    ui_dark = XScreenSaverQueryInfo(display, DefaultRootWindow(display),
+                                    &info) &&
+              info.state == ScreenSaverOn;
+  }
+  LockReadAccount(&ui_account);
   ui_fp_timeout = GetIntSetting("XSECURELOCK_FPRINT_TIMEOUT", 10);
 #ifdef HAVE_XKB_EXT
   if (have_xkb_ext) {

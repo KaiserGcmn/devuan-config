@@ -19,8 +19,8 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Colours and corners of everything at once, from quick settings or a terminal | own | `home/.local/bin/appearance` |
 | Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
-| Login screen | greetd, own screen in cage | `system/usr/local/libexec/greetd` |
-| Lock screen | xsecurelock 1.9.0 with its own clock, password field and power buttons | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
+| Login screen: month, battery, list of the sessions, pointer as fast as on the desktop | greetd, own screen in cage | `system/usr/local/libexec/greetd`, `src/cage-pointer` |
+| Lock screen: clock, month, next plan, number of notifications, network, battery, power buttons | xsecurelock 1.9.0 with its own screen and password field | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
 | Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
@@ -100,6 +100,8 @@ Good to know:
   run `./install.sh desktop login` again.
 - With `power`, the modes Auto and Performance run without turbo boost: cooler and quieter, but slower. The mode Turbo
   turns it on. If you always want it on the charger, set `CPU_BOOST_ON_AC=1` in `/etc/tlp.d/90-power-modes.conf`.
+- The mode Ultra saver is for emergencies and only in the quick settings, not with Super+P: the screen gets dim, the light
+  of the keys goes off, wallpaper and lock screen are black. It ends when you connect the charger.
 - The script is for one user of the computer. The rights to change the power mode, the charge limit and the camera
   without a password belong to the user who installed last.
 
