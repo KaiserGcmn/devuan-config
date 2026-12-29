@@ -144,6 +144,14 @@ def full_turbo():
     return not (limit.isdigit() and top.isdigit() and int(limit) < int(top))
 
 
+def in_turbo():
+    """Is the mode Turbo on (power-mode turbo)?"""
+    try:
+        return (TLP_STATE / 'manual_mode').read_text().strip() == '0' and full_turbo()
+    except OSError:
+        return False
+
+
 def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
     """The power mode in effect after a charger change: (text, switched).
 
@@ -280,29 +288,33 @@ class Notifier:
             return None
         return result.stdout.strip()
 
-    def end_ultra(self):
-        """The charger ends Ultra saver, so that nobody has to remember it."""
+    def end_mode(self, online):
+        """The charger ends Ultra saver, unplugging it ends Turbo, so that nobody has to remember
+        them. The name of the mode that ended, or None."""
+        name, is_on = ('Ultra saver', ULTRA.exists) if online else ('Turbo', in_turbo)
+        if not is_on():
+            return None
         try:
-            done = subprocess.run(['power-mode', 'charged'], stdin=subprocess.DEVNULL,
+            done = subprocess.run(['power-mode', 'charged' if online else 'unplugged'], stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=40)
         except (OSError, subprocess.TimeoutExpired) as error:
-            print(f'battery-alerts: Ultra saver did not end: {error}', file=sys.stderr, flush=True)
-            return False
+            print(f'battery-alerts: {name} did not end: {error}', file=sys.stderr, flush=True)
+            return None
         if done.stderr.strip():
             print(f'battery-alerts: {done.stderr.strip()}', file=sys.stderr, flush=True)
-        return done.returncode == 0 and not ULTRA.exists()
+        return name if done.returncode == 0 and not is_on() else None
 
     def show(self, kind, state):
         """Show one notification. False when it did not get through."""
-        mode, ultra = (None, True), ULTRA.exists()
-        ended = kind == 'charge' and ultra and self.end_ultra()
+        mode, ultra, ended = (None, True), ULTRA.exists(), None
         if kind in ('charge', 'discharge'):
+            ended = self.end_mode(kind == 'charge')
             mode = tlp_mode(state['online'])
             if not mode[1]:
                 print(f'battery-alerts: charger {"connected" if state["online"] else "disconnected"}, '
                       f'but TLP did not switch within {TLP_WAIT_SECONDS} s', file=sys.stderr, flush=True)
         if ended and mode[0]:
-            mode = (f'Ultra saver ended, {mode[0]}', mode[1])
+            mode = (f'{ended} ended, {mode[0]}', mode[1])
         urgency, timeout, tag, icon, summary, body = message(
             kind, state, mode, hint=not ultra and shutil.which('power-mode') is not None)
         if kind == 'charge' and self.battery_id:

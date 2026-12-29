@@ -13,6 +13,7 @@
 #                            screen is dimmed, the light of the keys goes off and the wallpaper
 #                            and the lock screen (dwm-lock looks for the file below) are black
 #   power-mode charged       the charger was connected (battery-alerts): ends ultra, prints the mode
+#   power-mode unplugged     the charger was disconnected (battery-alerts): ends turbo, prints the mode
 #   power-mode next          the next everyday mode with a pop-up (Super+P): auto, performance, saver;
 #                            never turbo or ultra, but from these two back to auto
 #   power-mode restore       apply the saved choice again (dwm autostart)
@@ -26,6 +27,9 @@
 # choice is saved in ~/.local/state/power-mode, so 'restore' brings it back after a
 # reboot. /etc/sudoers.d/30-power-mode lets
 # this user run exactly these four TLP commands without a password.
+#
+# Turbo is for one piece of work: unplugging the charger or a restart ends it and Auto comes
+# back, so that a forgotten Turbo does not empty the battery. Chosen on battery, it stays.
 #
 # While Ultra saver is on, ~/.local/state/power-mode-ultra holds the mode before it and how the
 # desktop was; every other mode puts that back. Connecting the charger ends it, so that nobody has
@@ -85,7 +89,9 @@ at_login() {    # the mode for a new session; nothing if none was ever chosen
     local mode
     mode=$(cat "$SAVED" 2>/dev/null)
     case $mode in
-        auto|performance|turbo|saver) ;;
+        auto|performance|saver) ;;
+        turbo)      # still on when only the desktop starts again, over after a restart
+            [ "$(current)" = turbo ] && on_charger || mode=auto ;;
         ultra)      # charged while it was off: the emergency is over
             if on_charger; then
                 mode=$(was mode)
@@ -154,6 +160,7 @@ desktop_down() {    # desktop_down MODE-BEFORE
     if [ -n "${DISPLAY:-}" ] && command -v dwm-wallpaper >/dev/null 2>&1; then
         case $(dwm-wallpaper status) in *'Playing: nothing'*) ;; *) wallpaper=yes ;; esac
     fi
+    [ "$1" != turbo ] || set -- auto    # the end of Ultra saver does not bring Turbo back
     if [ ! -e "$ULTRA" ]; then      # else: a new session, and how it was is known
         printf 'mode=%s\nlight=%s\nkeys=%s\nwallpaper=%s\n' "$1" "$light" "$keys" "$wallpaper" >"$ULTRA.new" &&
             mv "$ULTRA.new" "$ULTRA" || return 1
@@ -229,6 +236,9 @@ case ${1:-} in
             apply "${mode:-auto}"
         fi
         current ;;
+    unplugged)
+        [ "$(current)" != turbo ] || apply auto
+        current ;;
     next)
         case $(current) in
             auto) mode=performance ;;
@@ -247,13 +257,16 @@ case ${1:-} in
     restore)
         mode=$(at_login)
         [ -n "$mode" ] || exit 0
-        [ "$mode" = "$(current)" ] && [ ! -e "$ULTRA" ] && exit 0
+        if [ "$mode" = "$(current)" ] && [ ! -e "$ULTRA" ]; then
+            printf '%s\n' "$mode" >"$SAVED"     # a Turbo that ended with the restart
+            exit 0
+        fi
         if ! err=$(apply "$mode" 2>&1); then
             notice critical "Power mode not restored" "${err#power-mode: }"
             printf '%s\n' "$err" >&2
             exit 1
         fi ;;
     *)
-        printf 'usage: power-mode [auto|performance|turbo|saver|ultra|next|restore|at-login|charged]\n' >&2
+        printf 'usage: power-mode [auto|performance|turbo|saver|ultra|next|restore|at-login|charged|unplugged]\n' >&2
         exit 2 ;;
 esac

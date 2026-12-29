@@ -140,8 +140,8 @@ class PowerPages:
             box.pack_start(lab, False, False, 0)
         self.care_row(box)
         self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
-                  + ' Super+P goes through Auto, Performance and Power saver. Ultra saver ends when the charger '
-                  'is connected. The choice stays after a restart.')
+                  + ' Super+P goes through Auto, Performance and Power saver. Turbo ends when the charger is '
+                  'unplugged and with a restart, Ultra saver when the charger is connected. The other choices stay.')
         self.power_sig = self.power_signature()
         box.show_all()
         self.fit()

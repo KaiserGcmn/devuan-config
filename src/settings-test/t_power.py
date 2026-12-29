@@ -126,6 +126,22 @@ try:
     say(login() == 'wallpaper first', 'login without Ultra saver: the picture')
     put('supply/ADP1/online', '1')
 
+    mode('turbo')
+    say(mode('unplugged')[0] == 'auto' == get('state/power-mode'), 'unplugging ends Turbo')
+    others = [mode(name) and mode('unplugged')[0] for name in ('performance', 'saver', 'auto')]
+    say(others == ['performance', 'saver', 'auto'], 'and no other mode: %s' % others)
+    mode('turbo'), mode('restore')
+    say(mode()[0] == 'turbo', 'Turbo: only the desktop starts again, it stays')
+    os.remove(home + '/manual'), put('no_turbo', '0'), put('clock/scaling_max_freq', '3000000')
+    first = mode('at-login')[0]
+    mode('restore')
+    say(first == mode()[0] == get('state/power-mode') == 'auto', 'Turbo: over after a restart')
+    mode('turbo'), put('supply/ADP1/online', '0'), mode('restore')
+    say(mode()[0] == 'auto', 'Turbo: unplugged at the login screen, over')
+    put('supply/ADP1/online', '1')
+    mode('turbo'), mode('ultra')
+    say(mode('charged')[0] == 'auto', 'Ultra saver does not bring Turbo back')
+
     order = []
     for _ in range(4):
         mode('next')
@@ -187,5 +203,15 @@ try:
     say('Ultra saver ended, Performance' in text and mode()[0] == 'auto' and desk() == normal, 'the charger ends it: %s' % text)
     say(shown('low') == 'Connect the charger or use Ultra saver · 30 min left', 'low battery: Ultra saver is named')
     say(shown('low', online=True) == 'Charger too weak · 30 min left', 'weak charger: as before')
+    alerts.TLP_STATE = Path(home + '/tlp')
+    os.symlink(home + '/manual', home + '/tlp/manual_mode'), put('tlp/last_pwr', '1')
+    mode('turbo')
+    text = shown('discharge')
+    say(text == '30 min left · Turbo ended, Power saver' and mode()[0] == 'auto', 'unplugging ends it: %s' % text)
+    text = shown('discharge')
+    say(text == '30 min left · Power saver', 'Auto: as before: %s' % text)
+    mode('performance')
+    text = shown('discharge')
+    say('Performance (Auto is off)' in text and mode()[0] == 'performance', 'Performance stays: %s' % text)
 finally:
     shutil.rmtree(home)
