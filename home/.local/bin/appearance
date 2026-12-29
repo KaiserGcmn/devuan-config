@@ -6,6 +6,7 @@
   appearance set KEY=VALUE ...    a colour (accent=#6baaee, bar_background=slate, load_high=#ff1a3c;
                                   bar_accent=same goes back), corners= or motion=on|off
   appearance theme NAME           take the colours of a theme
+  appearance match [FILE]         take the colours of the wallpaper on the desktop, or of a picture or video
   appearance save NAME            save the colours as an own theme (replaces one of that name)
   appearance delete NAME          delete an own theme
   appearance undo                 go back to what was chosen before
@@ -36,7 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
-from bar_panels import colors  # noqa: E402
+from bar_panels import colors, picture  # noqa: E402
 
 HOME, FOLDER = colors.HOME, colors.FOLDER
 CONFIG = os.path.dirname(FOLDER)
@@ -412,6 +413,19 @@ def find_theme(name):
     sys.exit('appearance: no theme "%s" (see appearance list)' % name)
 
 
+def match(path):
+    """The theme of the colour that stands out most in a picture."""
+    path = os.path.abspath(path) if path else picture.wallpaper()
+    if path is None:
+        sys.exit('appearance: there is no picture on the desktop; name one')
+    found = picture.known(path) or picture.look(path)
+    if not found:
+        sys.exit('appearance: no colours can be read from %s' % path)
+    name, *others = found
+    print('%s%s' % (name, ' (the page Appearance also offers %s)' % ', '.join(others) if others else ''))
+    return found[name]
+
+
 def change_themes(verb, name):
     """Save the present colours as an own theme, or delete one."""
     own, title = colors.own_themes(), colors.theme_name(name)
@@ -540,7 +554,8 @@ def main():
         wallpaper(args[1])
         return
     named = args[0] in ('set', 'theme', 'save', 'delete')
-    if not named and args[0] not in ('undo', 'default', 'resume') or (len(args) > 1) != named:
+    single = args[0] in ('undo', 'default', 'resume')
+    if not (named and len(args) > 1 or single and len(args) == 1 or args[0] == 'match' and len(args) < 3):
         sys.exit(0 if print(__doc__.strip()) or args[0] in ('-h', '--help') else 2)
     os.makedirs(FOLDER, exist_ok=True)
     lock = os.open(FOLDER, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -549,6 +564,8 @@ def main():
         choose(parse(args[1:]))
     elif args[0] == 'theme':
         choose(colors.with_theme(colors.read(), find_theme(' '.join(args[1:]))))
+    elif args[0] == 'match':
+        choose(colors.with_theme(colors.read(), match(args[1] if len(args) > 1 else None)))
     elif args[0] in ('save', 'delete'):
         change_themes(args[0], ' '.join(args[1:]))
     elif args[0] == 'default':

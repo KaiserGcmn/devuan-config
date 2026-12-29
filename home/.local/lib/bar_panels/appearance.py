@@ -6,14 +6,15 @@ A choice colours only the panel and the small picture at the top at first, so it
 drops the choice. panel.py loads this file when the page is opened.
 """
 import os
+import threading
 
 import gi
 gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Gdk, Gtk, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
-from . import colors, motion  # noqa: E402
+from . import colors, motion, picture  # noqa: E402
 from .common import HERE, run_async, spawn  # noqa: E402
 from .ui import CSS as PANEL_CSS, icon_button, margins, set_class, styled, text_label  # noqa: E402
 
@@ -272,7 +273,9 @@ def make_page(panel):
             self.saved = colors.read()          # what the desktop has now
             self.chosen = dict(self.saved)      # what the panel shows
             self.updating = self.busy = False
-            self.error = None
+            self.error = self.looking = None
+            self.pictured, self.gone = picture.known(picture.wallpaper()) or {}, False
+            self.connect('destroy', lambda *_: setattr(self, 'gone', True))
             self.editors, self.corners, self.titles = {}, {}, {k: 'Everywhere, ' + k for k in colors.GENERAL}
             for part, (label, kinds) in colors.PARTS.items():
                 self.titles.update(('%s_%s' % (part, kind), '%s, %s' % (label, kind)) for kind in kinds)
@@ -360,6 +363,8 @@ def make_page(panel):
             self.stack.set_visible_child_name(name)
             for title, button in self.tabs.items():
                 set_class(button, 'on', title == name)
+            if name == 'Themes':
+                self.see_wallpaper()
             self.show_choice()
 
         def setting(self, tab, key):
@@ -482,11 +487,27 @@ def make_page(panel):
             self.fill_themes()
             return page
 
+        def see_wallpaper(self):
+            """Offer the colours of the wallpaper. One that is new is looked at beside the page, in about 0.2 s."""
+            path = picture.wallpaper()
+            found = picture.known(path) if path else {}
+            if found is None:
+                if self.looking != path:
+                    self.looking = path
+                    threading.Thread(target=lambda: GLib.idle_add(self.offer, path, picture.look(path)), daemon=True).start()
+            elif found != self.pictured:
+                self.offer(path, found)
+
+        def offer(self, path, found):
+            if not self.gone and path == picture.wallpaper():
+                self.pictured = found
+                self.fill_themes()
+
         def fill_themes(self):
             for old in self.cards.get_children():
                 old.destroy()
             own, columns, top = colors.own_themes(), 4 if big else 2, 0
-            for title, themes in (('Yours', own), ('One colour', colors.SIMPLE), ('Known palettes', colors.PALETTES)):
+            for title, themes in (('From the wallpaper', self.pictured), ('Yours', own), ('One colour', colors.SIMPLE), ('Known palettes', colors.PALETTES)):
                 if themes:
                     label = margins(text_label(title, cls='ap-note'), 6 if top else 0, 0, 0, 2)
                     self.cards.attach(label, 0, top, columns, 1)
