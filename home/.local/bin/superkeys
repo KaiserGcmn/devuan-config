@@ -37,7 +37,7 @@ from bar_panels import desktop, ready, touchpad  # noqa: E402
 BINDINGS = {
     'n': ['notif-center'],      # Super+N: notification centre (like Win+N)
     'a': ['quick-settings'],    # Super+A: quick settings (like Win+A)
-    'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, turbo, saver)
+    'p': ['power-mode', 'next'],  # Super+P: next power mode (auto, performance, saver)
     'i': ['settings', 'toggle'],  # Super+I: the window with all settings (like Win+I), and again to close it
 }
 

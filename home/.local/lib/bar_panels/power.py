@@ -15,13 +15,15 @@ ULTRA = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.
                      'power-mode-ultra')     # power-mode keeps it while Ultra saver is on
 NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # Intel: 0 = turbo on
 BOOST = '/sys/devices/system/cpu/cpufreq/boost'              # other CPUs: 1 = turbo on
-POWER_ORDER = ('auto', 'performance', 'turbo', 'saver', 'ultra')
+CLOCK = '/sys/devices/system/cpu/cpu0/cpufreq'               # the limit in effect and the highest clock
+POWER_ORDER = ('auto', 'performance', 'saver', 'turbo', 'ultra')
+EVERYDAY = ('auto', 'performance', 'saver')     # a click on the tile goes through these, like Super+P
 POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode in effect
     'auto': ('Auto', None, 'AC: performance, battery: saver'),
     'performance': ('Performance', 'power-profile-balanced-symbolic',
-                    'Full speed without turbo, always'),
+                    'Fast, and cooler than Turbo'),
     'turbo': ('Turbo', 'power-profile-performance-symbolic',
-              'Turbo boost on: the most speed and heat'),
+              'For heavy work: the most speed and heat'),
     'saver': ('Power saver', 'power-profile-power-saver-symbolic',
               'Long battery life, no turbo'),
     'ultra': ('Ultra saver', 'battery-caution-symbolic',
@@ -137,24 +139,33 @@ def on_charger():
 
 
 def turbo():
-    """Is turbo boost on? None if this computer has no switch for it."""
+    """Is turbo boost on, without a limit for the clock? None if this computer has no switch for it."""
     for path, on in ((NO_TURBO, '0'), (BOOST, '1')):
         try:
             with open(path) as f:
-                return f.read().strip() == on
+                return f.read().strip() == on and not clock_limited()
         except OSError:
             pass
     return None
 
 
+def clock_limited():
+    """Performance may have turbo boost up to a lower clock than the CPU can do."""
+    try:
+        with open(CLOCK + '/scaling_max_freq') as limit, open(CLOCK + '/cpuinfo_max_freq') as top:
+            return int(limit.read()) < int(top.read())
+    except (OSError, ValueError):
+        return False
+
+
 def power_order():
-    """The modes that this computer has, in the order of Super+P, which leaves out ultra."""
+    """The modes that this computer has, in the order of the page."""
     return [mode for mode in POWER_ORDER if mode != 'turbo' or turbo() is not None]
 
 
 def power_mode():
     """TLP's mode, as power-mode sets it: 'auto', 'performance', 'turbo', 'saver' or 'ultra'.
-    Turbo is TLP's AC mode with turbo boost on, told from Performance by the CPU's switch."""
+    Turbo is TLP's AC mode with full turbo boost; Performance has none, or up to a limit."""
     try:
         with open(TLP_MANUAL) as f:
             manual = f.read().strip()

@@ -46,6 +46,8 @@ ULTRA = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') /
 CPU = Path('/sys/devices/system/cpu')
 # The switch for turbo boost and its value when turbo is on: of Intel CPUs, of the others.
 TURBO = ((CPU / 'intel_pstate/no_turbo', '0'), (CPU / 'cpufreq/boost', '1'))
+# Its clock: the limit in effect and the highest it can do.
+CLOCK = CPU / 'cpu0/cpufreq'
 # TLP switches within about a second of the charger event (measured 2026-12-19).
 TLP_WAIT_SECONDS = 5
 
@@ -128,6 +130,20 @@ def duration(minutes):
     return f'{hours} h {minutes:02d} min' if hours else f'{minutes} min'
 
 
+def full_turbo():
+    """Is turbo boost on, without a limit for the clock? Performance may have turbo up to a limit."""
+    def read(path):
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return ''
+    switch = next(((path, on) for path, on in TURBO if path.exists()), None)
+    if not switch or read(switch[0]) != switch[1]:
+        return False
+    limit, top = read(CLOCK / 'scaling_max_freq'), read(CLOCK / 'cpuinfo_max_freq')
+    return not (limit.isdigit() and top.isdigit() and int(limit) < int(top))
+
+
 def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
     """The power mode in effect after a charger change: (text, switched).
 
@@ -145,9 +161,8 @@ def tlp_mode(online, wait=TLP_WAIT_SECONDS, run=TLP_STATE):
     manual = read('manual_mode')
     if manual in names:
         name = names[manual]
-        # Turbo is TLP's AC mode with turbo boost on (power-mode turbo)
-        switch = next(((path, on) for path, on in TURBO if path.exists()), None)
-        if manual == '0' and switch and switch[0].read_text().strip() == switch[1]:
+        # Turbo is TLP's AC mode with full turbo boost (power-mode turbo)
+        if manual == '0' and full_turbo():
             name = 'Turbo'
         if manual == '1' and ULTRA.exists():
             name = 'Ultra saver'

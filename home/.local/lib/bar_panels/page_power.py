@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 from .common import esc, run_async, spawn  # noqa: E402
 from .power import (  # noqa: E402
     CARE_LIMIT, CHARGE_LIMIT, POWER, POWER_MODE, charge_limit, on_charger, power_icon, power_in_effect,
-    power_mode, power_order)
+    EVERYDAY, power_mode, power_order)
 from .ui import margins, text_label  # noqa: E402
 
 SESSION_ACTIONS = (   # key, name, icon, what it does. Lock acts at once, the others ask first.
@@ -44,9 +44,9 @@ class PowerPages:
 
     def cycle_power(self):
         # After a mode that could not be set comes the one behind it, or this would never get past it.
-        # Ultra saver is only on the page: it is for emergencies, not one of the everyday modes.
-        order, mode = [m for m in power_order() if m != 'ultra'], self.power_busy or self.power_failed or power_mode()
-        self.set_power_mode(order[(order.index(mode) + 1) % len(order)] if mode in order else 'auto')
+        # Turbo and Ultra saver are only on the page, so that nobody gets into them by accident.
+        mode = self.power_busy or self.power_failed or power_mode()
+        self.set_power_mode(EVERYDAY[(EVERYDAY.index(mode) + 1) % len(EVERYDAY)] if mode in EVERYDAY else 'auto')
 
     def set_power_mode(self, mode):
         if self.power_busy:
@@ -140,7 +140,7 @@ class PowerPages:
             box.pack_start(lab, False, False, 0)
         self.care_row(box)
         self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
-                  + ' Super+P switches the mode too, except to Ultra saver, which ends when the charger '
+                  + ' Super+P goes through Auto, Performance and Power saver. Ultra saver ends when the charger '
                   'is connected. The choice stays after a restart.')
         self.power_sig = self.power_signature()
         box.show_all()

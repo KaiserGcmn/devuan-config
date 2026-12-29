@@ -18,7 +18,9 @@ STATE = home + '/state'
 os.environ.update(XDG_STATE_HOME=STATE, XDG_CONFIG_HOME=home)
 STANDINS = {
     'sudo': 'shift 2; echo "tlp $*" >>{0}/calls; [ ! -e {0}/broken ] || {{ echo "no way" >&2; exit 1; }}\n'
-            'case $1 in start) rm -f {0}/manual;; ac) echo 0 >{0}/manual;; bat) echo 1 >{0}/manual;; esac',
+            'case $1 in start) rm -f {0}/manual;; ac) echo 0 >{0}/manual;; bat) echo 1 >{0}/manual;; esac\n'
+            '[ -e {0}/stuck ] && exit; case "$*" in ac*9999999) echo 0 >{0}/no_turbo; echo 5100000 >{0}/clock/scaling_max_freq;; bat) echo 1 >{0}/no_turbo;;\n'
+            '*) cat {0}/ac-turbo >{0}/no_turbo; cat {0}/ac-clock >{0}/clock/scaling_max_freq;; esac',
     'brightnessctl': 'f={0}/light; m=1000; for a; do case $a in --device=*) f={0}/leds/x::kbd_backlight/brightness; m=3;; esac; done\n'
                      'for last; do :; done\n'
                      'case "$*" in *" get") cat $f;; *" max") echo $m;; *" set "*) case $last in *%) echo $((m * ${{last%%%}} / 100));; *) echo $last;; esac >$f;; esac',
@@ -74,13 +76,15 @@ try:
     with open(LIB + '/bin/power-mode') as f:
         text = f.read()
     for old, new in (('/run/tlp/manual_mode', home + '/manual'), ('/sys/class/power_supply', home + '/supply'),
-                     ('/sys/class/leds', home + '/leds'), ('/sys/devices/system/cpu/intel_pstate/no_turbo', home + '/no_turbo')):
+                     ('/sys/class/leds', home + '/leds'), ('/sys/devices/system/cpu/intel_pstate/no_turbo', home + '/no_turbo'),
+                     ('/sys/devices/system/cpu/cpu0/cpufreq', home + '/clock')):
         assert old in text
         text = text.replace(old, new)
     put('bin/power-mode', text)
     for name in os.listdir(home + '/bin'):
         os.chmod('%s/bin/%s' % (home, name), 0o755)
     put('light', '900'), put('leds/x::kbd_backlight/brightness', '2'), put('plays', 'Playing: /a.mp4\n'), put('no_turbo', '1')
+    put('clock/cpuinfo_max_freq', '5100000'), put('clock/scaling_max_freq', '3000000'), put('ac-turbo', '0'), put('ac-clock', '3000000')
     put('supply/ADP1/type', 'Mains'), put('supply/ADP1/online', '0')
     normal, low = ('900', '2', 'Playing: /a.mp4'), ('250', '0', 'Playing: nothing')
 
@@ -126,7 +130,18 @@ try:
     for _ in range(4):
         mode('next')
         order.append(mode()[0])
-    say(order == ['performance', 'turbo', 'saver', 'auto'] or order == ['performance', 'saver', 'auto', 'performance'], 'Super+P leaves it out: %s' % order)
+    say(order == ['performance', 'saver', 'auto', 'performance'], 'Super+P leaves out Turbo and Ultra saver: %s' % order)
+    mode('turbo'), mode('next')
+    say(mode()[0] == 'auto', 'Super+P ends Turbo')
+    put('ac-turbo', '1'), put('ac-clock', '5100000')        # another computer: Performance has no turbo at all
+    seen = [mode(name) and mode()[0] for name in ('performance', 'turbo', 'saver', 'performance')]
+    say(seen == ['performance', 'turbo', 'saver', 'performance'], 'the same where Performance has no turbo: %s' % seen)
+    put('ac-turbo', '0'), put('ac-clock', '3000000'), put('stuck', ''), put('no_turbo', '1')
+    out = mode('turbo')
+    say(out[2] == 2 and mode()[0] == 'performance' == get('state/power-mode'), 'turbo that does not turn on is Performance')
+    seen = [mode('next') and mode()[0] for _ in range(2)]
+    say(seen == ['saver', 'auto'], 'and Super+P goes on: %s' % seen)
+    os.remove(home + '/stuck'), mode('auto')
     mode('ultra'), mode('next')
     say(mode()[0] == 'auto' and desk() == normal, 'Super+P ends it')
     put('broken', ''), mode('auto')
@@ -136,16 +151,28 @@ try:
 
     sys.path.insert(0, LIB + '/lib')
     from bar_panels import power
-    power.TLP_MANUAL = home + '/manual'
+    power.TLP_MANUAL, power.NO_TURBO, power.CLOCK = home + '/manual', home + '/no_turbo', home + '/clock'
+    seen = [mode(name) and power.power_mode() for name in ('performance', 'turbo', 'saver', 'auto')]
+    say(seen == ['performance', 'turbo', 'saver', 'auto'], 'the panel tells them apart: %s' % seen)
+    from bar_panels import page_power
+    tile, went = type('Tile', (), {'power_busy': None, 'power_failed': None, 'set_power_mode': lambda self, new: went.append(new)})(), []
+    for name in power.POWER_ORDER:
+        mode(name), page_power.PowerPages.cycle_power(tile)
+    say(went == ['performance', 'saver', 'auto', 'auto', 'auto'], 'a click on the tile does the same: %s' % went)
     mode('ultra')
     say(power.power_mode() == 'ultra' and power.POWER['ultra'][0] == 'Ultra saver', 'the panel knows it')
-    loader = importlib.machinery.SourceFileLoader('alerts', LIB + '/root/battery-alerts' if os.path.exists(LIB + '/root') else '/usr/local/bin/battery-alerts')
+    loader = importlib.machinery.SourceFileLoader('alerts', os.environ.get('ALERTS') or (LIB + '/root/battery-alerts' if os.path.exists(LIB + '/root') else '/usr/local/bin/battery-alerts'))
     alerts = importlib.util.module_from_spec(importlib.util.spec_from_loader('alerts', loader))
     loader.exec_module(alerts)
     os.environ['PATH'] = home + '/bin:' + os.environ['PATH']
     for name, text in (('manual_mode', '1'), ('last_pwr', '0')):
         put('tlp/' + name, text)
     alerts.tlp_mode.__defaults__ = (0, Path(home + '/tlp'))
+    alerts.TURBO, alerts.CLOCK = ((Path(home + '/no_turbo'), '0'),), Path(home + '/clock')
+    put('tlp/manual_mode', '0')
+    seen = [mode(name) and alerts.tlp_mode(True)[0] for name in ('performance', 'turbo')]
+    say(seen == ['Performance (Auto is off)', 'Turbo (Auto is off)'], 'so do the battery notifications: %s' % seen)
+    put('tlp/manual_mode', '1'), mode('auto'), mode('ultra')
     say(alerts.tlp_mode(False)[0] == 'Ultra saver (Auto is off)', 'unplugging names it')
     state = {'percent': 15, 'status': 'Discharging', 'online': False, 'limit': 100, 'now': 600, 'full': 4000, 'rate': 1200}
     show = alerts.Notifier(icons=Path(home))

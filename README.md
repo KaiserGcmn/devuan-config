@@ -99,7 +99,9 @@ Good to know:
   factor), the script sees it in `/etc/pam.d/common-auth` and both screens use that file. If you add such a thing later,
   run `./install.sh desktop login` again.
 - With `power`, the modes Auto and Performance run without turbo boost: cooler and quieter, but slower. The mode Turbo
-  turns it on. If you always want it on the charger, set `CPU_BOOST_ON_AC=1` in `/etc/tlp.d/90-power-modes.conf`.
+  turns it on; it is only in the quick settings, not with Super+P. If you always want turbo on the charger, set
+  `CPU_BOOST_ON_AC=1` in `/etc/tlp.d/90-power-modes.conf`. With `CPU_SCALING_MAX_FREQ_ON_AC=3000000` as well, turbo
+  stops at 3 GHz: this laptop does so (`system/etc/tlp.d`), as full turbo takes the power from the graphics in games.
 - The mode Ultra saver is for emergencies and only in the quick settings, not with Super+P: the screen gets dim, the light
   of the keys goes off, wallpaper and lock screen are black. It ends when you connect the charger.
 - The script is for one user of the computer. The rights to change the power mode, the charge limit and the camera

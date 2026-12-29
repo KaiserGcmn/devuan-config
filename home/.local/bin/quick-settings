@@ -34,8 +34,8 @@ setting uses this backend:
   - Night light: the colour matrix (CTM) of the outputs, through xrandr. Only the button
     turns it on and off; it ends with the X session.
   - Do not disturb: dwm-dnd.
-  - Power mode: TLP, through power-mode (auto, performance, turbo, power saver, ultra saver; Super+P
-    cycles it too).
+  - Power mode: TLP, through power-mode (auto, performance, power saver, turbo, ultra saver; Super+P
+    goes through the first three).
   - Touchpad: properties of the device in the X server, kept in ~/.config/touchpad.json.
     superkeys sets them again at login and does the swipes.
   - Appearance: the appearance command; the page is appearance.py, the colours of all panels
