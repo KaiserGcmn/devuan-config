@@ -15,4 +15,13 @@ case "$*" in
         export DESKTOP_SESSION=dwm XDG_SESSION_DESKTOP=dwm XDG_CURRENT_DESKTOP=dwm
         ;;
 esac
+# The X server writes its version, its files and later messages to the console. That text flashed up
+# between the login screen and the desktop, and again after logging out (2026-12-29). It goes to
+# x-start.log now, and the console is empty with no cursor. startx looks for the console at its
+# input, which stays. If the file cannot be written, everything is as before: a login must not fail.
+state="${XDG_STATE_HOME:-${HOME:-}/.local/state}/dwm-session"
+if mkdir -p "$state" 2>/dev/null && ( : >"$state/x-start.log" ) 2>/dev/null; then
+    printf '\033[H\033[2J\033[?25l'
+    exec >"$state/x-start.log" 2>&1
+fi
 exec /usr/bin/startx /usr/local/libexec/greetd/session-x "$@" -- -nolisten tcp
