@@ -1,8 +1,9 @@
-"""What the lock screen shows besides the time: the next plan, new notifications and the network.
+"""What the lock screen shows besides the time: the next plans, new notifications and the network.
 
 quick-tray knows them anyway and keeps them in $XDG_RUNTIME_DIR/lock-screen/info, so the lock screen has
 them in its first picture and starts nothing for them. Only a change writes the file. The lines are
 described in lock_column.h of the lock screen (~/.local/src/desktop-patches/lock-plain), which reads it."""
+import calendar
 import datetime
 import os
 import time
@@ -14,26 +15,39 @@ from . import choices, desktop, plans
 FOLDER = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), 'lock-screen')
 FILE = os.path.join(FOLDER, 'info')
 DAYS = 7                # a plan is shown at most this many days before
+PLANS = 3               # as many at once
 NM = 'org.freedesktop.NetworkManager'
 
 
-def next_plan(items, now, title=True):
-    """(text, when it is over or reads differently) of the first plan that has not begun; text '' without one.
-    A plan without a time counts for its whole day, after those of that day that have one. Without title it
-    only says when it is."""
-    today = now.date()
+def next_plans(items, now, title=True):
+    """([text], when the first one is over or one reads differently) of the plans that have not begun. A plan without
+    a time counts for its whole day, after those of that day that have one. Without title it only says when it is."""
+    today, texts, until = now.date(), [], datetime.datetime.combine(now.date() + datetime.timedelta(1), datetime.time.min)
     for n in range(DAYS):
         day = today + datetime.timedelta(n)
         coming = [p for p in plans.plans_of(items, day) if p.time is None or n or p.time > now.time()]
-        if not coming:
-            continue
-        plan = min(coming, key=lambda p: (p.time is None, p.time or datetime.time.min))
-        name = ('Today', 'Tomorrow')[n] if n < 2 else day.strftime('%a %-d %b')
-        midnight = datetime.datetime.combine(today + datetime.timedelta(1), datetime.time.min)
-        text = '%s%s, %s' % (name, plan.time.strftime(' %H:%M') if plan.time else '',
-                             ' '.join(plan.title.split()) if title else 'a plan')
-        return text, midnight if n or not plan.time else datetime.datetime.combine(day, plan.time)
-    return '', datetime.datetime.combine(today + datetime.timedelta(1), datetime.time.min)
+        for plan in sorted(coming, key=lambda p: (p.time is None, p.time or datetime.time.min)):
+            if len(texts) == PLANS:
+                return texts, until
+            if not texts and not n and plan.time:
+                until = datetime.datetime.combine(day, plan.time)
+            name = ('Today', 'Tomorrow')[n] if n < 2 else day.strftime('%a %-d %b')
+            texts.append('%s%s, %s' % (name, plan.time.strftime(' %H:%M') if plan.time else '',
+                                       ' '.join(plan.title.split()) if title else 'a plan'))
+    return texts, until
+
+
+def planned(items, today):
+    """"2026-12 24 31": the days of this month that have a plan; '' without one."""
+    days = [n for n in range(1, calendar.monthrange(today.year, today.month)[1] + 1) if plans.plans_of(items, today.replace(day=n))]
+    return ' '.join(['%d-%02d' % (today.year, today.month), *map(str, days)]) if days else ''
+
+
+def senders(apps):
+    """"Discord 3, Thunar 1" from the names of the programs, the last notification first; just "Discord" if it is the only one."""
+    names = [' '.join(app.split()) or 'Unknown' for app in apps]
+    counts = {name[:1].upper() + name[1:]: names.count(name) for name in names}
+    return ', '.join(name + (' %d' % count if len(counts) > 1 else '') for name, count in counts.items())
 
 
 class LockInfo:
@@ -75,7 +89,9 @@ class LockInfo:
     def shown(self):
         """The lines without what the lock screen shall not show. It finds the month and the battery by itself."""
         plan, hidden = self.choice
-        kept = [line for key, line in self.lines.items() if line and key not in hidden and (key != 'plan' or plan != 'off')]
+        if plan == 'off':
+            hidden = [*hidden, 'plan', 'days']
+        kept = [line for key, line in self.lines.items() if line and key not in hidden]
         return kept + ['hide %s' % name for name in ('month', 'battery') if name in hidden]
 
     def write(self):
@@ -95,8 +111,9 @@ class LockInfo:
         if os.path.exists(FILE):
             os.remove(FILE)
 
-    def notifications(self, count):
-        self.set('notifications', 'notifications %d' % count if count else '')
+    def notifications(self, apps):
+        """The names of the programs that sent the new ones, the last one first."""
+        self.set('notifications', 'notifications %d\nfrom %s' % (len(apps), senders(apps)) if apps else '')
 
     # ---- plans
     def on_plans(self, _monitor, *args):
@@ -108,11 +125,15 @@ class LockInfo:
             GLib.source_remove(self.source)
             self.source = 0
         try:
-            text, until = next_plan(plans.read_plans(), datetime.datetime.now(), self.choice[0] == 'all')
+            items, now = plans.read_plans(), datetime.datetime.now()
+            texts, until = next_plans(items, now, self.choice[0] == 'all')
         except plans.Unreadable:                # it has said so
             self.set('plan', '')
+            self.set('days', '')
             return
-        self.set('plan', text and 'plan ' + text)
+        self.set('plan', '\n'.join('plan ' + text for text in texts))
+        days = planned(items, now.date())
+        self.set('days', days and 'days ' + days)
         # At least every hour, in case the system clock is set.
         wait = min(until.timestamp() - time.time(), plans.LOOK_AHEAD)
         self.source = GLib.timeout_add(int(max(wait, 0) * 1000) + 50, self.again)

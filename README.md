@@ -20,7 +20,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen: month, battery, list of the sessions and of the keyboard layouts (F9), pointer as fast as on the desktop | greetd, own screen in cage | `system/usr/local/libexec/greetd`, `src/cage-pointer` |
-| Lock screen: clock, month, next plan, number of notifications, network, battery, power buttons | xsecurelock 1.9.0 with its own screen and password field | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
+| Lock screen: clock, month, next three plans, new notifications and their programs (never what they say), network, battery, power buttons | xsecurelock 1.9.0 with its own screen and password field | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
 | Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |

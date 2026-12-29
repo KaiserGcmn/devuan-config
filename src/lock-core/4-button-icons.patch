@@ -1,0 +1,23 @@
+Room for a symbol before the label of each button: 144 instead of 120 pixels
+wide. The outer edges stay where 3-column.patch puts them (2026-12-30).
+
+--- a/power_button.h
++++ b/power_button.h
+@@ -22,7 +22,7 @@
+ static int power_buttons_active;
+ static int power_button_x, power_button_y, power_horizontal;
+ static int power_local_x[POWER_ACTION_COUNT], power_local_y[POWER_ACTION_COUNT];
+-static const unsigned int power_button_width = 120, power_button_height = 32;
++static const unsigned int power_button_width = 144, power_button_height = 32;
+ static unsigned int power_button_gap = 4;  // between the two, see below
+ static int power_button_pressed = -1, power_pending_action = -1;
+ static int power_button_hover = -1;
+@@ -74,7 +74,7 @@
+   // 548 is 2 * 240 + 12 + 56, from the first button size; kept as it was.
+   const int horizontal = width >= 548;
+   // Side by side they stand at both edges of the column.
+-  power_button_gap = horizontal ? 176 : 4;
++  power_button_gap = horizontal ? 128 : 4;
+   const unsigned int panel_width =
+       horizontal ? 2 * power_button_width + power_button_gap : power_button_width;
+   const unsigned int panel_height =

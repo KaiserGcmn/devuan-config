@@ -1,7 +1,7 @@
 /*
  * saver-lock-plain: XSecureLock saver for the dwm lock screen, in the style of
  * the login screen: the picture, and at the left a frosted column with the clock,
- * the month, the next plan, new notifications, the account, "Press any key to
+ * the month, the next plans, new notifications, the account, "Press any key to
  * unlock", battery, network, keyboard layout and Restart / Shut down. The
  * password panel (auth_x11_plain) draws over the account with the same layout
  * (see lock_common.h; the rest of the column is in lock_column.h).
@@ -163,11 +163,13 @@ static void draw_power(cairo_t *cr) {
      * column's contents, the second key ends at the right one. */
     double x = bx + 12, base = by + power.bh / 2.0 + 5;
     if (i && power.horizontal) {
-      x = bx + power.bw - 12;
-      x -= LockText(cr, F_CAPS, keys[i], x, base, key_rgb, 1, 1, 0) + 8;
-      LockText(cr, F_SMALL, labels[i], x, base, rgb, 1, 1, 0);
-      continue;
+      x = bx + power.bw - 12 - LockTextWidth(cr, F_CAPS, keys[i]) - 8 -
+          LockTextWidth(cr, F_SMALL, labels[i]) - 24;
     }
+    LockIconStart(cr, x, base, rgb);
+    (i ? LockIconPower : LockIconRestart)(cr);
+    cairo_restore(cr);
+    x += 24;
     x += LockText(cr, F_SMALL, labels[i], x, base, rgb, 1, 0, 0) + 8;
     LockText(cr, F_CAPS, keys[i], x, base, key_rgb, 1, 0, 0);
   }
@@ -195,14 +197,14 @@ static int draw_contents(cairo_t *cr) {
   time_t now = time(NULL);
   struct tm tm;
   localtime_r(&now, &tm);
-  char clock[16], date[64];
+  char clock[16], date[32];
   snprintf(clock, sizeof clock, "%02d:%02d", tm.tm_hour, tm.tm_min);
-  snprintf(date, sizeof date, "%d %s %d", tm.tm_mday, MONTHS[tm.tm_mon],
-           tm.tm_year + 1900);
+  snprintf(date, sizeof date, "%d %s", tm.tm_mday, MONTHS[tm.tm_mon]);
 
-  LockText(cr, F_CLOCK, clock, COLUMN_X - 6, CLOCK_BASE, C_NAME, 1, 0, 0);
+  LockEdge(cr, h);
+  LockClock(cr, clock, COLUMN_X, CLOCK_BASE, CONTENT_W);
   LockText(cr, F_DAY, DAYS[tm.tm_wday], COLUMN_X, DATE_BASE, C_NAME, 1, 0, 0);
-  LockText(cr, F_FIELD, date, COLUMN_X + CONTENT_W, DATE_BASE, C_LABEL, 1, 1, 0);
+  LockText(cr, F_DAY, date, COLUMN_X + CONTENT_W, DATE_BASE, C_LABEL, 1, 1, 0);
   LockUpper(cr, &info, &tm, h);
 
   double ax = COLUMN_X, ay = h - ACCOUNT_UP;
@@ -210,13 +212,9 @@ static int draw_contents(cairo_t *cr) {
   LockIdleField(cr, ax, ay, 1);
   LockText(cr, F_FIELD, "Press any key to unlock", ax + FIELD_PAD,
            ay + FIELD_BASE, C_LABEL, 1, 0, 0);
-  cairo_move_to(cr, ax + FIELD_W - 28, ay + FIELD_TOP + FIELD_H / 2.0 - 5.5);
-  cairo_rel_line_to(cr, 5.5, 5.5);
-  cairo_rel_line_to(cr, -5.5, 5.5);
-  cairo_set_line_width(cr, 1.5);
-  LockColor(cr, C_MUTED, 1);
-  cairo_stroke(cr);
-  LockRule(cr, h - RULE_UP);
+  LockIconStart(cr, ax + FIELD_W - 34, ay + FIELD_TOP + FIELD_H / 2.0 + 5, C_SOFT);
+  LockIconGo(cr);
+  cairo_restore(cr);
   LockStatus(cr, &info, h - STATUS_UP);
 
   int bx, by, buttons = power_here(0, &bx, &by);

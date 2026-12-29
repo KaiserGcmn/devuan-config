@@ -1,12 +1,14 @@
 /*
  * lock_column.h: what saver-lock-plain shows in the column besides the account:
- * the month, the next plan, the number of new notifications, the battery, the
+ * the month, the next plans, the number of new notifications, the battery, the
  * network and the keyboard layout. Everything is real or left out.
  *
  * Plans, notifications and the network come from quick-tray, which knows them
  * anyway: it keeps $XDG_RUNTIME_DIR/lock-screen/info up to date
- * (bar_panels/lock_info.py). Lines, each at most once:
- *   plan TEXT            notifications NUMBER
+ * (bar_panels/lock_info.py). Lines, each at most once except plan:
+ *   plan TEXT            (up to PLANS of them, the next one first)
+ *   days YEAR-MONTH DAY...   the days of that month that have a plan
+ *   notifications NUMBER     from TEXT   (the programs they come from)
  *   wifi NAME            wired NAME             offline
  *   hide month           hide battery           (chosen in the Settings window)
  * The battery is read from /sys here; the kernel tells when it changes.
@@ -24,11 +26,15 @@
 
 #include "lock_common.h"
 
+#define PLANS 3
+
 enum { NET_UNKNOWN, NET_WIFI, NET_WIRED, NET_OFFLINE };
 
 struct LockInfo {
-  char plan[256], network_name[128];
-  int notifications, network;
+  char plan[PLANS][256], from[256], network_name[128];
+  int plans, notifications, network;
+  int days_year, days_month; /* the month of days */
+  unsigned days;             /* bit n: day n has a plan */
   int battery; /* per cent, -1: this computer has none */
   int charging, plugged;
   int no_month, no_battery;
@@ -95,9 +101,12 @@ static void LockCopy(char *to, size_t size, const char *from) {
 }
 
 static void LockReadInfo(struct LockInfo *info) {
-  char path[300], file[312], buf[1024];
-  info->plan[0] = info->network_name[0] = 0;
-  info->notifications = 0;
+  char path[300], file[312], buf[2048];
+  memset(info->plan, 0, sizeof info->plan); /* infos are compared as a whole */
+  memset(info->from, 0, sizeof info->from);
+  memset(info->network_name, 0, sizeof info->network_name);
+  info->plans = info->notifications = 0;
+  info->days_year = info->days_month = info->days = 0;
   info->network = NET_UNKNOWN;
   info->no_month = info->no_battery = 0;
   LockInfoFolder(path, sizeof path);
@@ -107,7 +116,20 @@ static void LockReadInfo(struct LockInfo *info) {
   for (char *line = strtok_r(buf, "\n", &save); line;
        line = strtok_r(NULL, "\n", &save)) {
     if (strncmp(line, "plan ", 5) == 0) {
-      LockCopy(info->plan, sizeof info->plan, line + 5);
+      if (info->plans < PLANS) {
+        LockCopy(info->plan[info->plans++], sizeof *info->plan, line + 5);
+      }
+    } else if (strncmp(line, "days ", 5) == 0) {
+      int at = 0;
+      if (sscanf(line + 5, "%d-%d%n", &info->days_year, &info->days_month, &at) == 2) {
+        for (char *p = line + 5 + at, *end;; p = end) {
+          long day = strtol(p, &end, 10);
+          if (end == p) break;
+          if (day >= 1 && day <= 31) info->days |= 1u << day;
+        }
+      }
+    } else if (strncmp(line, "from ", 5) == 0) {
+      LockCopy(info->from, sizeof info->from, line + 5);
     } else if (strncmp(line, "notifications ", 14) == 0) {
       info->notifications = atoi(line + 14);
     } else if (strncmp(line, "wifi ", 5) == 0) {
@@ -280,10 +302,31 @@ static void LockIconBell(cairo_t *cr) {
   cairo_fill(cr);
 }
 
-static void LockRule(cairo_t *cr, double y) {
-  cairo_rectangle(cr, COLUMN_X, y, CONTENT_W, 1);
-  LockColor(cr, C_NAME, 0.11);
-  cairo_fill(cr);
+static void LockIconRestart(cairo_t *cr) {
+  cairo_new_sub_path(cr);
+  cairo_arc(cr, 8, 8.5, 5.75, -M_PI * 0.15, M_PI * 1.55);
+  cairo_new_sub_path(cr);
+  cairo_move_to(cr, 13.9, 2.4);
+  cairo_line_to(cr, 13.4, 6.2);
+  cairo_line_to(cr, 9.7, 5.6);
+  cairo_stroke(cr);
+}
+
+static void LockIconPower(cairo_t *cr) {
+  cairo_new_sub_path(cr);
+  cairo_arc(cr, 8, 8.5, 5.75, -M_PI * 0.3, M_PI * 1.3);
+  cairo_move_to(cr, 8, 1.5);
+  cairo_line_to(cr, 8, 7.5);
+  cairo_stroke(cr);
+}
+
+static void LockIconGo(cairo_t *cr) {
+  cairo_move_to(cr, 2, 8);
+  cairo_line_to(cr, 13, 8);
+  cairo_move_to(cr, 8.5, 3.5);
+  cairo_line_to(cr, 13, 8);
+  cairo_line_to(cr, 8.5, 12.5);
+  cairo_stroke(cr);
 }
 
 /* The first day shown for the month of tm (a Monday) and the number of weeks. */
@@ -302,12 +345,16 @@ static struct tm LockMonthStart(const struct tm *tm, int *weeks) {
   return first;
 }
 
-/* The days that are over step back, today has a short line below it. */
-static void LockMonth(cairo_t *cr, const struct tm *tm, double row) {
+/* The days that are over step back, today is on a field of the accent colour, and
+ * a dot marks the days that have a plan. */
+static void LockMonth(cairo_t *cr, const struct LockInfo *info,
+                      const struct tm *tm, double row) {
   static const char *names[] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
   /* Two digits, 17 pixels wide, end on both edges of the column's contents. */
   const double cell = (CONTENT_W - 17) / 6.0, x0 = COLUMN_X + 8.5;
-  int weeks;
+  const double size = fmin(30, row);
+  int weeks, planned = info->days_year == tm->tm_year + 1900 &&
+                       info->days_month == tm->tm_mon + 1;
   struct tm day = LockMonthStart(tm, &weeks);
   for (int i = 0; i < 7; ++i) {
     LockText(cr, F_CAPS, names[i], x0 + cell * i, MONTH_BASE, C_MUTED, 1, 0.5, 0);
@@ -316,13 +363,20 @@ static void LockMonth(cairo_t *cr, const struct tm *tm, double row) {
     double cx = x0 + cell * (i % 7), base = MONTH_BASE + 6 + row * (i / 7 + 1);
     if (day.tm_mon == tm->tm_mon) {
       int left = day.tm_mday - tm->tm_mday;
+      unsigned rgb = left < 0 ? C_MUTED : left ? C_TEXT : LockOnAccent();
       char text[12];
       snprintf(text, sizeof text, "%d", day.tm_mday);
-      LockText(cr, left ? F_LOGIN : F_TODAY, text, cx, base,
-               left < 0 ? C_MUTED : left ? C_TEXT : C_NAME, 1, 0.5, 0);
       if (!left) {
-        cairo_rectangle(cr, round(cx - 9), base + 8, 18, 2);
+        LockRoundRect(cr, round(cx - size / 2), round(base - 5 - size / 2), size,
+                      size, LockRadius(8));
         LockColor(cr, C_ACCENT, 1);
+        cairo_fill(cr);
+      }
+      LockText(cr, left ? F_LOGIN : F_TODAY, text, cx, base, rgb, 1, 0.5, 0);
+      if (planned && info->days >> day.tm_mday & 1) {
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, cx, base + 6, 1.5, 0, 2 * M_PI);
+        LockColor(cr, left > 0 ? C_ACCENT : rgb, 1);
         cairo_fill(cr);
       }
     }
@@ -335,39 +389,45 @@ static void LockMonth(cairo_t *cr, const struct tm *tm, double row) {
 /* The month and the lines below it, in the space down to the account. */
 static void LockUpper(cairo_t *cr, const struct LockInfo *info,
                       const struct tm *tm, int h) {
-  char bell[64];
-  int lines = (info->plan[0] != 0) + (info->notifications > 0);
-  int bottom = h - ACCOUNT_UP - AVATAR_R - 30;
-  int below = lines ? 48 + 32 * lines : 12; /* the rule and the lines */
-  int weeks, row = 34;
+  const int bottom = h - ACCOUNT_UP + NAME_TOP - 30, line = 30, apart = 14;
+  const int bell = info->notifications > 0 ? line + (info->from[0] ? 24 : 0) : 0;
+  int weeks, row, plans = info->plans, below;
   LockMonthStart(tm, &weeks);
-  while (row >= 28 && MONTH_BASE + 6 + row * weeks + below > bottom) row -= 2;
-  double y = RULE_TOP - 34; /* without the month the lines take its place */
+  for (;; --plans) { /* the later plans give way first */
+    below = line * plans + bell + (plans && bell ? apart : 0);
+    below += below ? 30 : 12;
+    for (row = 36; row >= 28 && MONTH_BASE + 6 + row * weeks + below > bottom;) row -= 2;
+    if (row >= 28 || plans < 2) break;
+  }
+  double y = MONTH_BASE - 60; /* without the month the lines take its place */
   if (row >= 28 && !info->no_month) {
-    LockRule(cr, RULE_TOP);
-    LockMonth(cr, tm, row);
+    LockMonth(cr, info, tm, row);
     y = MONTH_BASE + 6 + row * weeks;
   } else if (y + below > bottom) { /* a very low screen */
     return;
   }
-  if (!lines) return;
-  LockRule(cr, y + 34);
-  y += 70;
-  if (info->plan[0]) {
-    LockIconStart(cr, COLUMN_X, y, C_LABEL);
-    LockIconCalendar(cr);
-    cairo_restore(cr);
-    LockText(cr, F_LOGIN, info->plan, COLUMN_X + 28, y, C_TEXT, 1, 0,
-             CONTENT_W - 28);
-    y += 32;
+  y += 30;
+  for (int i = 0; i < plans; ++i) {
+    y += line;
+    if (!i) {
+      LockIconStart(cr, COLUMN_X, y, C_LABEL);
+      LockIconCalendar(cr);
+      cairo_restore(cr);
+    }
+    LockText(cr, F_LOGIN, info->plan[i], COLUMN_X + 28, y, i ? C_LABEL : C_TEXT,
+             1, 0, CONTENT_W - 28);
   }
-  if (info->notifications > 0) {
-    snprintf(bell, sizeof bell, "%d new notification%s", info->notifications,
+  if (bell) {
+    char text[64];
+    snprintf(text, sizeof text, "%d new notification%s", info->notifications,
              info->notifications == 1 ? "" : "s");
+    y += line + (plans ? apart : 0);
     LockIconStart(cr, COLUMN_X, y, C_LABEL);
     LockIconBell(cr);
     cairo_restore(cr);
-    LockText(cr, F_LOGIN, bell, COLUMN_X + 28, y, C_TEXT, 1, 0, 0);
+    LockText(cr, F_LOGIN, text, COLUMN_X + 28, y, C_TEXT, 1, 0, 0);
+    LockText(cr, F_SMALL, info->from, COLUMN_X + 28, y + 24, C_LABEL, 1, 0,
+             CONTENT_W - 28);
   }
 }
 

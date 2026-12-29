@@ -285,9 +285,9 @@ def run_tray():
                 items = json.load(f)
         except (OSError, ValueError):
             items = []
-        st['unseen'] = 0 if seen is None else sum(
-            1 for e in items if isinstance(e, dict) and isinstance(e.get('t'), (int, float)) and e['t'] > seen)
-        lock.notifications(st['unseen'])
+        new = [e for e in items if seen is not None and isinstance(e, dict) and isinstance(e.get('t'), (int, float)) and e['t'] > seen]
+        st['unseen'] = len(new)
+        lock.notifications([str(e.get('app') or '') for e in sorted(new, key=lambda e: -e['t'])])
         redraw()
         return False
 

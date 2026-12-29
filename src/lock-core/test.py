@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 W, H = 1280, 800
-BW, BH, GAP, LOW_GAP, LEFT, BOTTOM = 120, 32, 176, 4, 72, 45      # the buttons, see 2-button-size.patch and 3-column.patch
+BW, BH, GAP, LOW_GAP, LEFT, BOTTOM = 144, 32, 128, 4, 72, 45      # the buttons, see 3-column.patch and 4-button-icons.patch
 UI, SHOWN = '_SKYNET_POWER_UI', '_SKYNET_POWER_UI_SHOWN'
 CARDINAL, ATOM, STRING = 6, 4, 31
 

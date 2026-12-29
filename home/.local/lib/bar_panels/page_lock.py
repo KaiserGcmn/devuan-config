@@ -5,7 +5,7 @@ from .power import battery
 
 LOCK_AFTER = ((0, 'Never'), (2, '2 min'), (5, '5 min'), (10, '10 min'), (15, '15 min'), (30, '30 min'))
 PARTS = {'month': ('x-office-calendar-symbolic', 'The days of this month below the clock'),
-         'notifications': ('preferences-system-notifications-symbolic', 'Only how many there are, never what they say'),
+         'notifications': ('preferences-system-notifications-symbolic', 'How many, and from which programs; never what they say'),
          'battery': ('battery-good-symbolic', 'Its level, and whether it charges'),
          'network': ('network-wireless-symbolic', 'The name of the network in use')}
 
@@ -23,7 +23,7 @@ class LockPage:
         self.note(box, 'After this time without a key or the pointer. Players in full screen can hold it off. The lid and the '
                        'power button always lock.')
         box.pack_start(self.part('What the lock screen shows'), False, False, 0)
-        self.setting_chips(box, 'alarm-symbolic', 'Next plan', 'From the calendar of the bar',
+        self.setting_chips(box, 'alarm-symbolic', 'Next plans', 'From the calendar of the bar; a dot marks their days',
                            [('all', 'Show it'), ('time', 'Only when'), ('off', 'Off')], now['lock_plan'],
                            lambda v: (desktop.save(lock_plan=v), self.rebuild_lock()))
         for name, (icon, about) in PARTS.items():

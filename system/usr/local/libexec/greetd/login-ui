@@ -39,8 +39,9 @@ window { background-color: #000000; }
 button.card { background: none; background-image: none; border: none;
               box-shadow: none; padding: 0; outline: none; }
 button.card label { color: #a9bbc5; font-size: 14px; }
-button.card label.name { color: #c0c6cb; font-size: 19px; }
-button.card.selected label.name { color: #e2e4e8; }
+button.card label.name { color: #e2e4e8; font-size: 22px; font-weight: 500; }
+button.card.other { opacity: 0.5; }
+button.card.other:hover { opacity: 0.8; }
 entry { background: rgba(0, 0, 0, 0.30); background-image: none; color: #dcdfe3;
         border: 1px solid rgba(226, 228, 232, 0.16); border-radius: 10px; box-shadow: none;
         padding: 10px 48px 10px 16px; min-height: 30px; caret-color: #6baaee; font-size: 15px; }
@@ -99,6 +100,18 @@ def chosen(value):
     return tuple(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
 
+def pixel(v):
+    """The nearest whole one; a half goes up, as on the lock screen."""
+    return math.floor(v + 0.5)
+
+
+def on_accent():
+    """What is written on a field of the accent colour: white, or black on a light one."""
+    light = sum(share * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
+                for share, v in zip((0.2126, 0.7152, 0.0722), chosen('6baaee')))
+    return 'ffffff' if 1.05 / (light + 0.05) >= 3 else '000000'
+
+
 def radius(pixels):
     return round(pixels * CORNERS / 10)
 
@@ -119,15 +132,16 @@ CSS = chosen_css(CSS)                 # here, so that the preview of dwm-wallpap
 # Layout, as in lock_common.h of the lock screen. Baselines from the top of the screen:
 COLUMN = 560
 LEFT, WIDTH = 84, 392       # the contents of the column
-CLOCK, DATE, TOP_RULE, MONTH = 188, 242, 274, 314
+CLOCK, DATE, MONTH = 192, 244, 316
 # and distances from its bottom:
 FIELD_END = 208             # lower edge of the password field
 MESSAGE_TOP = 196
+BELOW = 140                 # up to three lines of a message end there
 OTHER_END = 165
-RULE = 138
 STATUS = 98
 STATUS_END = 87             # lower edge of the button on that line
 POWER_END = 45
+EDGE_SHADOW = 32            # of the column, on the picture beside it
 SESSION_CHARS = 12      # longer names of sessions are cut in the button
 # The first ones in the list of keyboard layouts, as in the settings of the desktop (bar_panels/layout.py).
 LAYOUTS = {'tr': 'Turkish Q', 'tr(f)': 'Turkish F', 'us': 'English US', 'gb': 'English UK', 'de': 'German',
@@ -560,7 +574,7 @@ class Pen:
             layout.set_ellipsize(Pango.EllipsizeMode.END)
         width = layout.get_pixel_extents()[1].width
         self.colour(colour)
-        self.cr.move_to(round(x - width * align), base - layout.get_baseline() / Pango.SCALE)
+        self.cr.move_to(pixel(x - width * align), base - layout.get_baseline() / Pango.SCALE)
         PangoCairo.show_layout(self.cr, layout)
         return width
 
@@ -573,10 +587,95 @@ class Pen:
         cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
         cr.close_path()
 
-    def rule(self, y):
-        self.cr.rectangle(LEFT, y, WIDTH, 1)
-        self.colour('e2e4e8', 0.11)
-        self.cr.fill()
+    def figure(self, figure):
+        """One figure of the clock as a path, its ink from x = 0 on the baseline y = 0; returns the width and the height
+        of the ink. A stroke or a dot inside the zero is left out: large and thin it is only in the way."""
+        cr = self.cr
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription(f'{FONT} ExtraLight 160px'))
+        layout.set_text(figure, -1)
+        cr.new_path()
+        cr.move_to(0, -layout.get_baseline() / Pango.SCALE)
+        PangoCairo.layout_path(cr, layout)
+        outlines = []
+        for kind, points in cr.copy_path():
+            if kind == cairo.PATH_MOVE_TO:
+                outlines.append([])
+            outlines[-1].append((kind, points))
+        outlines = [outline for outline in outlines if len(outline) > 1]
+        cr.new_path()
+        if not outlines:                        # a font without this figure
+            return 0, 0
+        boxes = []
+        for outline in outlines:
+            xs, ys = ([v for _, points in outline for v in points[i::2]] for i in (0, 1))
+            boxes.append((min(xs), min(ys), max(xs), max(ys)))
+        outer = max(range(len(boxes)), key=lambda i: boxes[i][2] - boxes[i][0])
+        x0, y0, x1, y1 = boxes[outer]
+        w, h = x1 - x0, y1 - y0
+
+        def add(outline):
+            for kind, points in outline:
+                {cairo.PATH_MOVE_TO: cr.move_to, cairo.PATH_LINE_TO: cr.line_to, cairo.PATH_CURVE_TO: cr.curve_to,
+                 cairo.PATH_CLOSE_PATH: cr.close_path}[kind](*points)
+        zero = figure == '0' and len(outlines) > 2
+        cr.save()
+        cr.translate(-x0, 0)
+        if zero:
+            # The outer line, and the same smaller for the hole.
+            left, top = (min(box[i] for box in boxes if box is not boxes[outer]) for i in (0, 1))
+            add(outlines[outer])
+            cr.translate(x0 + w / 2, y0 + h / 2)
+            cr.scale(1 - 2 * (left - x0) / w, 1 - 2 * (top - y0) / h)
+            cr.translate(-x0 - w / 2, -y0 - h / 2)
+            add(outlines[outer])
+        else:
+            for outline in outlines:
+                add(outline)
+        cr.restore()
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD if zero else cairo.FILL_RULE_WINDING)
+        return w, h
+
+    def clock(self, text, x, base, width):
+        """"21:48" from x to x + width. Every figure has the room of a zero, so nothing moves when the minute changes."""
+        cr = self.cr
+        cell, high = self.figure('0')
+        r = high * 0.044
+        gap = (width - 4 * cell - 2 * r) / 4
+        for figure in text:
+            if figure == ':':
+                cr.new_path()
+                for part in (0.3, 0.7):
+                    cr.new_sub_path()
+                    cr.arc(x + r, base - high * part, r, 0, 2 * math.pi)
+                self.colour('c0c6cb')
+                cr.fill()
+                x += 2 * r + gap
+                continue
+            w, _ = self.figure(figure)          # only measured
+            cr.save()
+            cr.translate(x + (cell - w) / 2, base)
+            self.figure(figure)
+            self.colour('e2e4e8')
+            cr.fill()
+            cr.restore()
+            x += cell + gap
+
+    def edge(self, height):
+        """The edge of the glass: light falls on it, and it throws a soft shadow on the picture."""
+        cr = self.cr
+        shadow = cairo.LinearGradient(COLUMN, 0, COLUMN + EDGE_SHADOW, 0)
+        for i in range(9):
+            shadow.add_color_stop_rgba(i / 8, 0, 0, 0, 0.36 * (1 - i / 8) ** 2)
+        cr.rectangle(COLUMN, 0, EDGE_SHADOW, height)
+        cr.set_source(shadow)
+        cr.fill()
+        light = cairo.LinearGradient(0, 0, 0, height)
+        for at, alpha in ((0, 0.07), (0.35, 0.28), (1, 0.07)):
+            light.add_color_stop_rgba(at, *chosen('e2e4e8'), alpha)
+        cr.rectangle(COLUMN - 1, 0, 1, height)
+        cr.set_source(light)
+        cr.fill()
 
     def icon(self, draw, x, base, colour, *args):
         cr = self.cr
@@ -627,13 +726,31 @@ class Pen:
         self.cr.rectangle(4.5, 9.25, 7, 1.5)
         self.cr.fill()
 
+    def restart(self):
+        cr = self.cr
+        cr.new_sub_path()
+        cr.arc(8, 8.5, 5.75, -math.pi * 0.15, math.pi * 1.55)
+        cr.new_sub_path()
+        cr.move_to(13.9, 2.4)
+        cr.line_to(13.4, 6.2)
+        cr.line_to(9.7, 5.6)
+        cr.stroke()
+
+    def power(self):
+        cr = self.cr
+        cr.new_sub_path()
+        cr.arc(8, 8.5, 5.75, -math.pi * 0.3, math.pi * 1.3)
+        cr.move_to(8, 1.5)
+        cr.line_to(8, 7.5)
+        cr.stroke()
+
     def month(self, today, bottom):
-        """The month of today, if there is room for it above bottom. The days that are over step back."""
+        """The month of today, if there is room for it above bottom. The days that are over step back, today is on a field
+        of the accent colour."""
         weeks = calendar.Calendar(0).monthdatescalendar(today.year, today.month)
-        row = min(34, (bottom - 18 - MONTH) // len(weeks) // 2 * 2)
+        row = min(36, (bottom - 18 - MONTH) // len(weeks) // 2 * 2)
         if row < 28:
             return
-        self.rule(TOP_RULE)
         # Two digits, 17 pixels wide, end on both edges of the column's contents.
         cell = (WIDTH - 17) / 6
         for i, name in enumerate(('Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su')):
@@ -644,12 +761,13 @@ class Pen:
                 if day.month != today.month:
                     continue
                 x = LEFT + 8.5 + cell * i
-                self.text(str(day.day), 14, x, base, 'e2e4e8' if day == today else 'dcdfe3' if day > today else '8a959d',
-                          0.5, weight='SemiBold' if day == today else '')
                 if day == today:
-                    self.cr.rectangle(round(x - 9), base + 8, 18, 2)
+                    size = min(30, row)
+                    self.box(pixel(x - size / 2), pixel(base - 5 - size / 2), size, size, radius(8))
                     self.colour('6baaee')
                     self.cr.fill()
+                self.text(str(day.day), 14, x, base, on_accent() if day == today else 'dcdfe3' if day > today else '8a959d',
+                          0.5, weight='SemiBold' if day == today else '')
 
     def status(self, battery, network, taken, base):
         """Battery and network from the left; what is not known is left out. The keyboard layout is at the right, a
@@ -670,6 +788,7 @@ class Glass:
     """The column: the picture behind it blurred like frosted glass and darkened, as lock_glass.h does
     it for the lock screen. The blur is made on a small copy, one pixel for CELL pixels of the screen."""
     CELL, EDGE = 16, 6          # EDGE: cells around the column whose colours reach into it
+    COLOUR = 1.35
     # Dark colours keep their proportions; bright ones are held back, so that text stays readable.
     TONE = bytes(round(110 * (1 - math.exp(-v * 0.34 / 110)) / 0.34) for v in range(256))
     DARK = bytes(round(6 + v * 0.34) for v in TONE)
@@ -701,7 +820,9 @@ class Glass:
             scale = max(width / pw, height / ph) / cell
             sw, sh = max(1, round(pw * scale)), max(1, round(ph * scale))
             cr = cairo.Context(small)
-            Gdk.cairo_set_source_pixbuf(cr, picture.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR),
+            little = picture.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+            little.saturate_and_pixelate(little, self.COLOUR, False)    # the blur mixes the colours to grey
+            Gdk.cairo_set_source_pixbuf(cr, little,
                                         edge + (width / cell - sw) / 2, edge + (height / cell - sh) / 2)
             cr.get_source().set_extend(cairo.EXTEND_PAD)
             cr.paint()
@@ -714,6 +835,12 @@ class Glass:
             data = small.get_data()
             data[:] = bytes(data).translate(self.DARK if moving else self.TONE)
             small.mark_dirty()
+            shade = cairo.LinearGradient(0, edge, 0, edge + height / cell)      # a little darker towards the bottom
+            shade.add_color_stop_rgba(0, 0, 0, 0, 0)
+            shade.add_color_stop_rgba(1, 0, 0, 0, 0.22)
+            cr = cairo.Context(small)
+            cr.set_source(shade)
+            cr.paint()
         glass = cairo.ImageSurface(cairo.FORMAT_RGB24, COLUMN, height)
         cr = cairo.Context(glass)
         cr.save()
@@ -734,49 +861,7 @@ class Glass:
             cr.set_source_rgb(6 / 255, 6 / 255, 6 / 255)
             cr.paint()
             cr.set_operator(cairo.OPERATOR_OVER)
-        cr.rectangle(COLUMN - 1, 0, 1, height)          # the edge of the glass
-        cr.set_source_rgba(*chosen('e2e4e8'), 0.13)
-        cr.fill()
         return glass
-
-
-class Avatar(Gtk.DrawingArea):
-    SIZE = 58
-
-    def __init__(self, text):
-        super().__init__()
-        self.text = text
-        self.selected = False       # one of several
-        self.hover = False
-        self.set_size_request(self.SIZE, self.SIZE)
-        self.connect('draw', self.on_draw)
-
-    def on_draw(self, _widget, cr):
-        cx = cy = self.SIZE / 2
-        cr.arc(cx, cy, 28, 0, 2 * math.pi)
-        cr.set_source_rgba(*chosen('e2e4e8'), 0.15 if self.hover else 0.09)
-        cr.fill_preserve()
-        if self.selected:
-            cr.set_source_rgb(*chosen('6baaee'))
-            cr.set_line_width(2)
-            cr.stroke()
-        cr.new_path()
-        cr.set_source_rgb(*chosen('e2e4e8'))
-        if self.text:
-            layout = PangoCairo.create_layout(cr)
-            layout.set_font_description(Pango.FontDescription(f'{FONT} 25px'))
-            layout.set_text(self.text, -1)
-            ink, _ = layout.get_pixel_extents()
-            cr.move_to(cx - ink.width / 2 - ink.x, cy - ink.height / 2 - ink.y)
-            PangoCairo.show_layout(cr, layout)
-        else:
-            # Plain person outline for "Other user".
-            cr.set_line_width(2)
-            cr.arc(cx, cy - 7, 8, 0, 2 * math.pi)
-            cr.stroke()
-            cr.arc(cx, cy + 20, 15, math.pi * 1.15, math.pi * 1.85)
-            cr.stroke()
-        return False
 
 
 class Card(Gtk.Button):
@@ -789,8 +874,6 @@ class Card(Gtk.Button):
         self.get_style_context().add_class('card')
         self.set_can_focus(False)
         self.set_halign(Gtk.Align.START)
-        initial = name[:1].upper() if login else ''
-        self.avatar = Avatar(initial)
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         names.set_valign(Gtk.Align.CENTER)
         for text, style in ((name, 'name'), (login, 'login')):
@@ -802,25 +885,13 @@ class Card(Gtk.Button):
             label.set_ellipsize(Pango.EllipsizeMode.END)
             label.set_xalign(0)
             names.pack_start(label, False, False, 0)
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=19)
-        box.pack_start(self.avatar, False, False, 0)
-        box.pack_start(names, False, False, 0)
-        self.add(box)
-        self.connect('enter-notify-event', self.on_hover, True)
-        self.connect('leave-notify-event', self.on_hover, False)
-
-    def on_hover(self, _widget, _event, inside):
-        self.avatar.hover = inside
-        self.avatar.queue_draw()
+        self.add(names)
 
     def set_selected(self, selected, several):
-        self.avatar.selected = selected and several
+        """Among several accounts the others step back."""
         context = self.get_style_context()
-        if selected:
-            context.add_class('selected')
-        else:
-            context.remove_class('selected')
-        self.avatar.queue_draw()
+        for name, on in (('selected', selected), ('other', several and not selected)):
+            (context.add_class if on else context.remove_class)(name)
 
 
 class LoginScreen(Gtk.Window):
@@ -876,7 +947,7 @@ class LoginScreen(Gtk.Window):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         column.set_halign(Gtk.Align.START)
         column.set_valign(Gtk.Align.END)
-        column.set_margin_start(LEFT - 1)       # the ring of the avatar starts there
+        column.set_margin_start(LEFT)
         column.set_margin_bottom(FIELD_END)
         overlay.add_overlay(column)
 
@@ -884,7 +955,7 @@ class LoginScreen(Gtk.Window):
         # its card shows only while a name is being typed.
         self.cards = []
         row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        row.set_margin_bottom(11)
+        row.set_margin_bottom(10)
         for login, name in accounts():
             self.add_card(row, login, name)
         self.other_card = self.add_card(row, None, 'Other user')
@@ -917,8 +988,8 @@ class LoginScreen(Gtk.Window):
         below.set_halign(Gtk.Align.START)
         below.set_valign(Gtk.Align.END)
         below.set_margin_start(LEFT)
-        below.set_margin_bottom(RULE + 2)
-        below.set_size_request(WIDTH, MESSAGE_TOP - RULE - 2)
+        below.set_margin_bottom(BELOW)
+        below.set_size_request(WIDTH, MESSAGE_TOP - BELOW)
         overlay.add_overlay(below)
         overlay.set_overlay_pass_through(below, True)
         self.message = Gtk.Label(name='message')
@@ -943,12 +1014,12 @@ class LoginScreen(Gtk.Window):
         corner.set_size_request(WIDTH + 24, -1)         # one at each edge of the column's contents
         self.power_buttons = []
         self.power_keys = {}
-        for label, action, key, keyval in (('Restart', 'reboot', 'F11', Gdk.KEY_F11),
-                                           ('Shut down', 'poweroff', 'F12', Gdk.KEY_F12)):
+        for label, action, key, keyval, symbol in (('Restart', 'reboot', 'F11', Gdk.KEY_F11, Pen.restart),
+                                                   ('Shut down', 'poweroff', 'F12', Gdk.KEY_F12, Pen.power)):
             button = Gtk.Button()
             short = Gtk.Label(label=key)
             short.get_style_context().add_class('key')
-            self.flat(button, Gtk.Label(label=label), short)
+            self.with_symbol(self.flat(button, Gtk.Label(label=label), short), symbol)
             button.connect('clicked', self.on_power, action, label)
             (corner.pack_end if self.power_buttons else corner.pack_start)(button, False, False, 0)
             self.power_buttons.append(button)
@@ -1018,6 +1089,21 @@ class LoginScreen(Gtk.Window):
         button.add(content)
         return content
 
+    @staticmethod
+    def with_symbol(content, symbol):
+        """The symbol, a method of Pen, before the labels of a flat button."""
+        area = Gtk.DrawingArea()
+        area.set_size_request(16, 16)
+        area.set_valign(Gtk.Align.CENTER)
+
+        def draw(area, cr):
+            pen, colour = Pen(cr), area.get_style_context().get_color(area.get_state_flags())
+            pen.colour = lambda _value: Gdk.cairo_set_source_rgba(cr, colour)
+            pen.icon(lambda: symbol(pen), 0, 13, None)
+        area.connect('draw', draw)
+        content.pack_start(area, False, False, 0)
+        content.reorder_child(area, 0)
+
     def session_picker(self):
         """A button with the name of the chosen session; it opens the list, as F10 does."""
         self.session_label = Gtk.Label()
@@ -1060,7 +1146,7 @@ class LoginScreen(Gtk.Window):
 
     def layout_picker(self):
         """The layout of the keys; it opens the list of them, as F9 does. For the password here, not for the desktop."""
-        self.layout_label, icon = Gtk.Label(), Gtk.DrawingArea()
+        self.layout_label = Gtk.Label()
         rows, scroller = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroller.set_propagate_natural_height(True)
@@ -1069,12 +1155,7 @@ class LoginScreen(Gtk.Window):
         rows.set_focus_vadjustment(scroller.get_vadjustment())      # the arrow keys scroll too
         scroller.show_all()
         button, listing = self.drop_down(self.layout_label, 'Keyboard layout (F9)', scroller)
-        icon.set_size_request(16, 16)
-        icon.set_valign(Gtk.Align.CENTER)
-        icon.connect('draw', lambda _icon, cr: Pen(cr).icon(Pen(cr).keyboard, 0, 13, 'a9bbc5'))
-        content = button.get_child()
-        content.pack_start(icon, False, False, 0)
-        content.reorder_child(icon, 0)
+        self.with_symbol(button.get_child(), Pen.keyboard)
         self.layout_rows = {}
         listing.connect('show', self.list_layouts, rows, scroller)
         self.show_layout(self.first_layout)
@@ -1207,7 +1288,8 @@ class LoginScreen(Gtk.Window):
         cr.set_source_surface(self.column[3], 0, 0)
         cr.paint()
         if self.layer is None or self.layer[0] != height:
-            surface = widget.get_window().create_similar_surface(cairo.CONTENT_COLOR_ALPHA, COLUMN, max(1, height))
+            surface = widget.get_window().create_similar_surface(cairo.CONTENT_COLOR_ALPHA, COLUMN + EDGE_SHADOW,
+                                                                 max(1, height))
             self.draw_column(cairo.Context(surface), height)
             self.layer = height, surface
         cr.set_source_surface(self.layer[1], 0, 0)
@@ -1232,11 +1314,11 @@ class LoginScreen(Gtk.Window):
     def draw_column(self, cr, height):
         """Everything in the column that cannot be clicked."""
         pen, now = Pen(cr), datetime.datetime.now()
-        pen.text(f'{now:%H:%M}', 132, LEFT - 6, CLOCK, 'e2e4e8', weight='ExtraLight')
+        pen.edge(height)
+        pen.clock(f'{now:%H:%M}', LEFT, CLOCK, WIDTH)
         pen.text(f'{now:%A}', 22, LEFT, DATE, 'e2e4e8')
-        pen.text(f'{now.day} {now:%B %Y}', 15, LEFT + WIDTH, DATE, 'a9bbc5', 1)
+        pen.text(f'{now.day} {now:%B}', 22, LEFT + WIDTH, DATE, 'a9bbc5', 1)
         pen.month(now.date(), height - FIELD_END - 52 - 23 - self.accounts.get_allocated_height() - 30)
-        pen.rule(height - RULE)
         pen.status(self.battery.now, self.network.now, self.layout_taken, height - STATUS)
 
     def redraw_column(self):
@@ -1450,7 +1532,6 @@ class LoginScreen(Gtk.Window):
         for signal in ('changed', 'show', 'hide'):
             entry.connect(signal, self.update_hint)
         field = Gtk.Overlay()
-        field.set_margin_start(1)
         field.add(entry)
         field.add_overlay(hint)
         field.set_overlay_pass_through(hint, True)
@@ -1463,7 +1544,7 @@ class LoginScreen(Gtk.Window):
         go.set_margin_end(6)
         go.set_margin_bottom(6)
         arrow = Gtk.DrawingArea()
-        arrow.connect('draw', self.draw_mark, ((-2.5, -5.5), (3, 0), (-2.5, 5.5)))
+        arrow.connect('draw', self.draw_mark, ((-5.5, 0), (5.5, 0), (1, -4.5), (5.5, 0), (1, 4.5)))
         go.add(arrow)
         go.connect('clicked', lambda _button: entry.activate())
         field.add_overlay(go)
@@ -1481,6 +1562,8 @@ class LoginScreen(Gtk.Window):
         for point in points:
             cr.line_to(*point)
         cr.set_line_width(1.5)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
         Gdk.cairo_set_source_rgba(cr, widget.get_style_context().get_color(widget.get_state_flags()))
         cr.stroke()
         return False

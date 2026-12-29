@@ -32,7 +32,7 @@ class Desk:
             os.makedirs(os.path.join(self.home, d), 0o700)
         shutil.copytree(REAL + '/.themes', self.home + '/.themes', symlinks=True)     # not a link: appearance writes there
         self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
-                    'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config',
+                    'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config', 'LOGIN_SCREEN_FOLDER': self.home,
                     'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'CHIP': CHIP, 'GDK_BACKEND': 'x11', 'REAL_USER': getpass.getuser()}
         if CHIP:                # Xephyr has no DRI3, so the graphics chip could not draw by itself there
             env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}

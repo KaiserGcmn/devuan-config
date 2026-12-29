@@ -9,9 +9,9 @@
  * The panel lies in the column of saver-lock-plain and repeats what is there:
  * the background, the account and the field (layout in lock_common.h). In the
  * field it shows one of these scenes:
- *   fingerprint: "Touch the fingerprint sensor", the avatar ring empties
- *                over XSECURELOCK_FPRINT_TIMEOUT seconds; not recognised;
- *                adjust finger;
+ *   fingerprint: "Touch the fingerprint sensor"; the field is a gauge that
+ *                empties over XSECURELOCK_FPRINT_TIMEOUT seconds; not
+ *                recognised; adjust finger;
  *   password:    a field with one dot per character, then "Checking…" and,
  *                when PAM rejects a typed password, "Wrong password", which
  *                stays below the empty field until the next key;
@@ -79,7 +79,7 @@ static struct UiView ui_cur, ui_prev;
 static double ui_fade_t0 = -100;
 static double ui_fp_timeout = 10;
 static double ui_fp_deadline = 0;
-static double ui_ring_from = 1, ui_ring_t0 = -100;
+static double ui_gauge_from = 1, ui_gauge_t0 = -100;
 static int ui_fp_seen = 0;
 static int ui_caps = 0;
 static int ui_need_redraw = 0;
@@ -157,14 +157,14 @@ static void UiNoteGeometry(size_t i, const Monitor *monitor, int x, int y,
   }
 }
 
-static double UiRingFraction(double now) {
+static double UiGaugeFraction(double now) {
   double frac = 1;
   if (ui_fp_timeout > 0) {
     frac = UiClamp((ui_fp_deadline - now) / ui_fp_timeout);
   }
-  /* A new attempt refills the ring smoothly instead of jumping. */
-  double k = UiEase((now - ui_ring_t0) / 0.45);
-  return ui_ring_from + (frac - ui_ring_from) * k;
+  /* A new attempt refills the gauge smoothly instead of jumping. */
+  double k = UiEase((now - ui_gauge_t0) / 0.45);
+  return ui_gauge_from + (frac - ui_gauge_from) * k;
 }
 
 /* Parts of a scene, so a transition can keep shapes and swap words. */
@@ -181,32 +181,77 @@ static double UiShake(const struct UiView *v, double now, double amount) {
 
 /* ---- fingerprint family ------------------------------------------------- */
 
+/* The lines of a finger, 22 pixels wide and 24 high, in the current colour. */
+static void UiFingerprint(cairo_t *cr, double x, double y) {
+  cairo_save(cr);
+  cairo_translate(cr, x + 11, y + 11);
+  cairo_set_line_width(cr, 1.6);
+  cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+  cairo_new_path(cr);
+  /* from the inside: how far each line comes down at the left and the right */
+  static const struct { double r, left, right; } lines[] = {
+      {1.8, 4.5, 9.5}, {5, 9.5, 5.5}, {8.2, 4, 8.5}};
+  for (size_t i = 0; i < sizeof lines / sizeof *lines; ++i) {
+    double r = lines[i].r, left = lines[i].left, right = lines[i].right;
+    cairo_move_to(cr, -r - left * 0.12, left);
+    cairo_curve_to(cr, -r, left * 0.6, -r, left * 0.3, -r, 0);
+    cairo_arc(cr, 0, 0, r, M_PI, 2 * M_PI);
+    cairo_curve_to(cr, r, right * 0.3, r, right * 0.6, r - right * 0.12, right);
+  }
+  cairo_new_sub_path(cr);
+  cairo_arc(cr, 0, 0.4, 11, -M_PI * 0.80, -M_PI * 0.20);
+  cairo_stroke(cr);
+  cairo_restore(cr);
+}
+
+/* The field as a gauge: filled between these two shares of its width. The
+ * filling is neutral and only red after a wrong finger, as the accent colour of
+ * the line below it may be red itself. */
+static void UiGauge(cairo_t *cr, double x, double y, double from, double to,
+                    unsigned rgb, unsigned line) {
+  if (to - from < 0.001) return;
+  double x0 = x + FIELD_W * from, x1 = x + FIELD_W * to;
+  double r = ((rgb >> 16) & 255) / 255.0, g = ((rgb >> 8) & 255) / 255.0, b = (rgb & 255) / 255.0;
+  cairo_save(cr);
+  LockRoundRect(cr, x, y, FIELD_W, FIELD_H, LockRadius(10));
+  cairo_clip(cr);
+  cairo_pattern_t *p = cairo_pattern_create_linear(x, 0, x1, 0);
+  cairo_pattern_add_color_stop_rgba(p, 0, r, g, b, 0.05);
+  cairo_pattern_add_color_stop_rgba(p, 1, r, g, b, 0.20);
+  cairo_rectangle(cr, x0, y, x1 - x0, FIELD_H);
+  cairo_set_source(cr, p);
+  cairo_fill(cr);
+  cairo_pattern_destroy(p);
+  cairo_rectangle(cr, x0, y + FIELD_H - 2, x1 - x0, 2);
+  LockColor(cr, line, 1);
+  cairo_fill(cr);
+  cairo_restore(cr);
+}
+
 static void UiDrawFinger(cairo_t *cr, const struct UiView *v, double now,
                          double ax, double ay, int parts) {
   double t = now - v->t0;
+  double shake = UiShake(v, now, 8);
+  double fy = ay + FIELD_TOP;
   if (parts & UI_SHAPES) {
-    unsigned ring = v->kind == UI_NOMATCH
-                        ? UiMix(C_ERROR, C_ACCENT, (t - 0.9) / 0.5)
-                        : C_ACCENT;
-    double a0 = -M_PI / 2, a1;
+    double calm = v->kind == UI_NOMATCH ? (t - 0.9) / 0.5 : 1;
+    unsigned rgb = UiMix(C_ERROR, C_NAME, calm);
+    unsigned line = UiMix(C_ERROR, C_ACCENT, calm);
     if (ui_fp_timeout > 0) {
-      a1 = a0 + 2 * M_PI * UiRingFraction(now);
-    } else { /* no known timeout: a slowly turning arc */
-      a0 += fmod(now * 0.5, 1.0) * 2 * M_PI;
-      a1 = a0 + 1.2;
+      UiGauge(cr, ax, fy, 0, UiGaugeFraction(now), rgb, line);
+    } else { /* no known timeout: a part that goes to and fro */
+      double at = 0.4 - 0.4 * cos(2 * M_PI * fmod(now * 0.25, 1.0));
+      UiGauge(cr, ax, fy, at, at + 0.2, rgb, line);
     }
-    LockAvatarRing(cr, ax + AVATAR_R, ay, C_NAME, 0.14, 0, 0);
-    if (a1 > a0 + 0.01) {
-      LockAvatarRing(cr, ax + AVATAR_R, ay, ring, 1, a0, a1);
-    }
+    LockColor(cr, rgb, 1);
+    UiFingerprint(cr, ax + FIELD_PAD + shake, fy + 14);
   }
   if (parts & UI_WORDS) {
-    double shake = UiShake(v, now, 8);
     unsigned rgb = v->kind == UI_NOMATCH
                        ? UiMix(C_ERROR, C_TEXT, (t - 0.9) / 0.6)
                        : C_TEXT;
-    LockText(cr, F_FIELD, v->title, ax + FIELD_PAD + shake, ay + FIELD_BASE,
-             rgb, 1, 0, FIELD_W - 2 * FIELD_PAD);
+    LockText(cr, F_FIELD, v->title, ax + FIELD_PAD + 36 + shake, ay + FIELD_BASE,
+             rgb, 1, 0, FIELD_W - 2 * FIELD_PAD - 36);
     char sub[64];
     if (v->kind == UI_NOMATCH) {
       snprintf(sub, sizeof(sub), "Try again");
@@ -221,7 +266,7 @@ static void UiDrawFinger(cairo_t *cr, const struct UiView *v, double now,
         snprintf(sub, sizeof(sub), "Switching to password");
       }
     }
-    LockText(cr, F_SMALL, sub, ax, ay + MESSAGE_BASE, C_MUTED, 1, 0, 0);
+    LockText(cr, F_SMALL, sub, ax, ay + MESSAGE_BASE, C_LABEL, 1, 0, 0);
   }
 }
 
@@ -589,9 +634,9 @@ static void UiShowMessage(const char *str, int is_warning) {
   enum UiKind kind = UI_MESSAGE;
   const char *title = str;
   if (UiContains(str, "timed out") && UiFamily(ui_cur.kind) == 1) {
-    /* The fingerprint wait is over: drain the ring, the password follows. */
-    ui_ring_from = UiRingFraction(now);
-    ui_ring_t0 = now;
+    /* The fingerprint wait is over: empty the gauge, the password follows. */
+    ui_gauge_from = UiGaugeFraction(now);
+    ui_gauge_t0 = now;
     ui_fp_deadline = now;
     if (ui_cur.kind != UI_FINGER) {
       UiSetScene(UI_FINGER);
@@ -623,10 +668,10 @@ static void UiShowMessage(const char *str, int is_warning) {
     kind = UI_FINGER;
     title = "Touch the fingerprint sensor";
     /* Each attempt has its own timeout in pam_fprintd. */
-    double before = ui_cur.kind == UI_NONE ? 0 : UiRingFraction(now);
+    double before = ui_cur.kind == UI_NONE ? 0 : UiGaugeFraction(now);
     ui_fp_deadline = now + ui_fp_timeout;
-    ui_ring_from = ui_fp_seen ? before : 1;
-    ui_ring_t0 = now;
+    ui_gauge_from = ui_fp_seen ? before : 1;
+    ui_gauge_t0 = now;
     ui_fp_seen = 1;
   }
   if (kind == ui_cur.kind && kind == UI_MESSAGE &&

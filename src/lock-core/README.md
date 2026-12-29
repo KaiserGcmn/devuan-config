@@ -1,6 +1,6 @@
 # lock-core: source of /usr/local/bin/xsecurelock-power
 
-The screen locker core: xsecurelock 1.9.0 (Debian 1.9.0-1, which has no patches of its own) plus three
+The screen locker core: xsecurelock 1.9.0 (Debian 1.9.0-1, which has no patches of its own) plus four
 patches. The helper programs (authproto_pam, saver_multiplex) stay those of the Debian package; the
 screen and the password panel are in `../lock-plain/`.
 
@@ -9,6 +9,7 @@ screen and the password panel are in `../lock-plain/`.
 | `1-power-buttons.patch` | the local changes, new file `power_button.h` and hooks in `main.c` |
 | `2-button-size.patch` | buttons 120x32 instead of 240x54 |
 | `3-column.patch` | buttons at the bottom left, in the column of the lock screen |
+| `4-button-icons.patch` | buttons 144 wide, room for a symbol before the label |
 | `build.sh` | `./build.sh` builds, `./build.sh install` also installs, `./build.sh check` compares with the lost build |
 | `test.py` | `./test.py OLD NEW` does the same things in both and compares; only hidden displays, no PAM, nothing can restart the computer |
 | `test-start.py` | `./test-start.py [DWM-LOCK]` does the screen really lock while a menu, dmenu or another program holds the keyboard; 15 s, hidden displays 140 to 148, so only one run at a time |
@@ -46,7 +47,7 @@ To test another build of the panel or the screen: `LOCK_PANEL=/path/auth_x11_pla
 ## What the patches change
 
 - Restart and Shut down buttons at the bottom left of the primary monitor, at both edges of the column (72 px from the left, 45 px from the bottom,
-  176 px between them; below each other with 4 px on a screen narrower than 548 px). The locker publishes them in the
+  128 px between them; below each other with 4 px on a screen narrower than 548 px). The locker publishes them in the
   root property `_SKYNET_POWER_UI` (count, x, y, width, height, gap, horizontal, pressed+1, status 0,
   status 1, hover+1); the saver draws them and sets `_SKYNET_POWER_UI_SHOWN` to 1. Both names are a
   protocol with `../lock-plain/saver-lock-plain.c`: do not rename them.

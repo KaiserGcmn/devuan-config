@@ -63,18 +63,20 @@ class Plan:
 plans.plans_of = lambda items, day: [Plan] if day == datetime.date(*%r) else []
 plans.read_plans = lambda: []
 info = lock_info.LockInfo()
-info.notifications(3)
+info.notifications(['discord', 'Thunar', 'discord'])
 GLib.MainLoop().run()
 ''' % (room.LIB + '/lib', (tomorrow.year, tomorrow.month, tomorrow.day))], stderr=r.errors)
     r.say(r.until(lambda: 'plan Tomorrow 09:30, Secret meeting' in info() and 'notifications 3' in info()), 'all is told: %s' % [w.split()[0] for w in info()])
+    r.say('from Discord 2, Thunar 1' in info() and (tomorrow.day == 1 or 'days %s %d' % (tomorrow.strftime('%Y-%m'), tomorrow.day) in info()),
+          'the programs of the notifications, and the days that have a plan')
     r.press('row', 'Lock, shut down')
     r.press('button', 'Only when')
     r.say(r.until(lambda: 'plan Tomorrow 09:30, a plan' in info()) and 'Secret' not in ' '.join(info()), 'the plan without its name')
     for switch in ('New notifications', 'Month', 'Battery'):
         r.press('switch', switch)
-    r.say(r.until(lambda: 'hide month' in info() and 'hide battery' in info()) and 'notifications 3' not in info(), 'the rest is left out')
+    r.say(r.until(lambda: 'hide month' in info() and 'hide battery' in info()) and not [line for line in info() if line.startswith(('notifications', 'from'))], 'the rest is left out')
     r.press('button', 'Off')
-    r.say(r.until(lambda: not [line for line in info() if line.startswith('plan')]), 'no plan')
+    r.say(r.until(lambda: not [line for line in info() if line.startswith(('plan', 'days'))]), 'no plan')
 
     def ink(box, picture=None):
         """How many bright points there are in this part of the lock screen."""

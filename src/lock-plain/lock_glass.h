@@ -24,6 +24,7 @@
 #define GLASS_NODES (COLUMN_W / GLASS_CELL + 1)
 #define GLASS_REACH 6     /* of the blur, in cells */
 #define GLASS_SIGMA 2.375 /* 38 pixels */
+#define GLASS_COLOUR 1.35
 
 struct LockGlass {
   int x, y, w, h, mw, mh; /* the part shown, and its monitor */
@@ -63,8 +64,13 @@ static inline void LockGlassSamples(int *at, int cells, int monitor,
 static inline int LockGlassFrame(int i) { return i & ~1; }
 
 /* A level in 1/256, rounded to halves. */
-static inline uint16_t LockGlassNode(double v) {
-  return (uint16_t)(LockGlassTone(v) * 2 + 0.5) * 128;
+static inline uint16_t LockGlassNode(double v, double shade) {
+  return (uint16_t)(LockGlassTone(v) * shade * 2 + 0.5) * 128;
+}
+
+/* The glass is a little darker towards the bottom. */
+static inline double LockGlassShade(const struct LockGlass *g, int row) {
+  return 1 - 0.22 * CLAMP((double)row * GLASS_CELL / g->mh, 0, 1);
 }
 
 /* The nodes for this picture, into g->fresh. */
@@ -85,7 +91,7 @@ static inline void LockGlassNodes(struct LockGlass *g, cairo_surface_t *img) {
   }
   if (!pixels || pw < 1 || ph < 1) {
     for (int i = 0; i < g->rows * GLASS_NODES * 3; ++i) {
-      g->fresh[i] = LockGlassNode(0);
+      g->fresh[i] = LockGlassNode(0, LockGlassShade(g, i / (GLASS_NODES * 3)));
     }
     return;
   }
@@ -128,12 +134,20 @@ static inline void LockGlassNodes(struct LockGlass *g, cairo_surface_t *img) {
     }
   }
   for (int j = 0; j < g->rows; ++j) {
-    for (int i = 0; i < GLASS_NODES * 3; ++i) {
-      float v = 0;
+    double shade = LockGlassShade(g, j);
+    for (int i = 0; i < GLASS_NODES; ++i) {
+      float v[3] = {0, 0, 0};
       for (int k = 0; k <= 2 * GLASS_REACH; ++k) {
-        v += kernel[k] * across[(j + k) * GLASS_NODES * 3 + i];
+        for (int c = 0; c < 3; ++c) {
+          v[c] += kernel[k] * across[((j + k) * GLASS_NODES + i) * 3 + c];
+        }
       }
-      g->fresh[j * GLASS_NODES * 3 + i] = LockGlassNode(v / sum);
+      /* The blur mixes the colours to grey; this gives some of them back. */
+      double grey = (v[0] + v[1] + v[2]) / 3;
+      for (int c = 0; c < 3; ++c) {
+        double full = (grey + (v[c] - grey) * GLASS_COLOUR) / sum;
+        g->fresh[(j * GLASS_NODES + i) * 3 + c] = LockGlassNode(CLAMP(full, 0, 255), shade);
+      }
     }
   }
 }
@@ -231,9 +245,6 @@ static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
   }
   cairo_set_source_surface(cr, g->server, 0, 0);
   cairo_rectangle(cr, 0, 0, w, h);
-  cairo_fill(cr);
-  cairo_rectangle(cr, COLUMN_W - 1 - ox, -oy, 1, mh); /* the edge of the glass */
-  LockColor(cr, C_NAME, 0.13);
   cairo_fill(cr);
 }
 
