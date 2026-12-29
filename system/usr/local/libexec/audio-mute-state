@@ -161,10 +161,14 @@ def restore(path, timeout=12):
     contacted = False
     last_error = None
     pending = {(kind, name) for kind in KINDS for name in saved[kind]} if saved else set()
-    # Give WirePlumber's initial routing policy a chance to finish first.
-    time.sleep(1)
+    pipewire = None
     while time.monotonic() < deadline:
         try:
+            # Only PipeWire: give WirePlumber's routing policy a chance to finish first.
+            # PulseAudio has set up a device when it is in the list.
+            if pipewire is None:
+                pipewire = "PipeWire" in pactl("info")
+                time.sleep(1 if pipewire else 0)
             current = snapshot()
             contacted = True
             if saved is None:
@@ -187,8 +191,8 @@ def restore(path, timeout=12):
                         continue
                     pactl(f"set-{kind[:-1]}-mute", name, "1" if saved[kind][name] else "0")
                 if available:
-                    time.sleep(0.3)
-                    checked = snapshot()
+                    time.sleep(0.3 if pipewire else 0)
+                    checked = snapshot()    # what is not as saved is set again
                     for kind, name in available:
                         if checked[kind].get(name) is saved[kind][name]:
                             pending.remove((kind, name))
