@@ -54,7 +54,7 @@ SWIPE = {'quick-settings': ['quick-settings'], 'notifications': ['notif-center']
          'screenshot': ['flameshot', 'gui']}
 SWIPE_REST = 0.15               # seconds: the fingers left after one was lifted go on within 0.05
 SWIPE_TIME = 0.7                # seconds to get that far; else the fingers only rest there
-WORKSPACES = 6                  # tags in dwm's config.h, on Alt+1 and so on
+WORKSPACES = 9                  # tags in dwm's config.h, on Alt+1 and so on
 ONE_WINDOW = 2                  # the place of its layout there, on Alt+M; Alt+space goes back
 
 Mod4Mask, LockMask, Mod2Mask, Mod1Mask, ShiftMask = 1 << 6, 1 << 1, 1 << 4, 1 << 3, 1 << 0
