@@ -145,6 +145,7 @@ struct Monitor {
 	Monitor *next;
 	Window barwin;
 	const Layout *lt[2];
+	struct TagViews *views; /* what the other workspaces use, see pertag.h */
 };
 
 typedef struct {
@@ -267,6 +268,10 @@ static int xerrordummy(Display *dpy, XErrorEvent *ee);
 static int xerrorstart(Display *dpy, XErrorEvent *ee);
 static void zoom(const Arg *arg);
 
+/* function declarations: pertag.h */
+static void changeview(Monitor *m);
+static void makeviews(Monitor *m);
+
 /* function declarations: panels.h */
 static void loadrampfree(void);
 static void loadrampinit(void);
@@ -321,7 +326,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 	[UnmapNotify] = unmapnotify
 };
 static Atom wmatom[WMLast], netatom[NetLast], xatom[XLast];
-static Atom recoveratom;
+static Atom recoveratom, viewsatom;
 static KeySym keymeaning[256]; /* by keycode, see readkeys() */
 static Atom appearanceatom, barcoloratom; /* colours changed; the bar's background */
 static int running = 1;
@@ -562,6 +567,7 @@ cleanup(void)
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
 	XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 	XDeleteProperty(dpy, root, recoveratom);
+	XDeleteProperty(dpy, root, viewsatom);
 	XDeleteProperty(dpy, root, barcoloratom);
 }
 
@@ -578,6 +584,7 @@ cleanupmon(Monitor *mon)
 	}
 	XUnmapWindow(dpy, mon->barwin);
 	XDestroyWindow(dpy, mon->barwin);
+	free(mon->views);
 	free(mon);
 }
 
@@ -720,6 +727,7 @@ createmon(void)
 	m->lt[0] = &layouts[0];
 	m->lt[1] = &layouts[1 % LENGTH(layouts)];
 	strncpy(m->ltsymbol, layouts[0].symbol, sizeof m->ltsymbol);
+	makeviews(m);
 	return m;
 }
 
@@ -775,6 +783,7 @@ dirtomon(int dir)
 	return m;
 }
 
+#include "pertag.h"
 #include "panels.h"
 #include "systray.h"
 #include "recover.h"
@@ -2005,6 +2014,7 @@ toggleview(const Arg *arg)
 
 	if (newtagset) {
 		selmon->tagset[selmon->seltags] = newtagset;
+		changeview(selmon);
 		focus(NULL);
 		arrange(selmon);
 	}
@@ -2321,6 +2331,7 @@ view(const Arg *arg)
 	selmon->seltags ^= 1; /* toggle sel tagset */
 	if (arg->ui & TAGMASK)
 		selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
+	changeview(selmon);
 	focus(NULL);
 	arrange(selmon);
 }

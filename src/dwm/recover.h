@@ -3,21 +3,23 @@
  * what each monitor shows. dwm.c includes this file.
  *
  * The _DWM_RECOVER property is only there while dwm manages a window or the screen. After a
- * normal end there is none, and the next dwm starts fresh.
+ * normal end there is none, and the next dwm starts fresh. _DWM_RECOVER_VIEWS of the root
+ * window holds the layouts of all workspaces (pertag.h).
  */
 
 #define SAVEDVIEW 5     /* numbers per monitor */
+#define SAVEDTAGS (5 * (LENGTH(tags) + 1))
 
-/* Reads n numbers of the property of w; 0 if it is not there or too short. */
+/* Reads n numbers of the property prop of w; 0 if it is not there or too short. */
 static int
-getsaved(Window w, long *v, unsigned long n)
+getsaved(Window w, Atom prop, long *v, unsigned long n)
 {
 	Atom type;
 	int format, ok;
 	unsigned long count, rest;
 	unsigned char *p = NULL;
 
-	if (XGetWindowProperty(dpy, w, recoveratom, 0L, n, False, XA_CARDINAL, &type,
+	if (XGetWindowProperty(dpy, w, prop, 0L, n, False, XA_CARDINAL, &type,
 	    &format, &count, &rest, &p) != Success)
 		return 0;
 	if ((ok = p && format == 32 && count == n))
@@ -25,6 +27,53 @@ getsaved(Window w, long *v, unsigned long n)
 	if (p)
 		XFree(p);
 	return ok;
+}
+
+static void
+saveviews(void)
+{
+	static long last[SAVEDTAGS * 8];
+	long v[LENGTH(last)] = {0};
+	struct TagView *t;
+	Monitor *m;
+	int i, n;
+
+	for (m = mons, i = 0; m && i < LENGTH(v); m = m->next) {
+		putviewaway(m);
+		for (n = 0, t = m->views->of; n <= LENGTH(tags); n++, t++) {
+			v[i++] = t->lt[0] - layouts;
+			v[i++] = t->lt[1] - layouts;
+			v[i++] = t->sellt;
+			v[i++] = t->nmaster;
+			v[i++] = t->mfact * 10000 + 0.5;
+		}
+	}
+	if (memcmp(v, last, sizeof(v))) {
+		memcpy(last, v, sizeof(v));
+		XChangeProperty(dpy, root, viewsatom, XA_CARDINAL, 32, PropModeReplace,
+			(unsigned char *)v, LENGTH(v));
+	}
+}
+
+/* Before the other values are restored: m shows the workspace that dwm starts with. */
+static void
+restoretagviews(void)
+{
+	long v[SAVEDTAGS * 8], *p;
+	struct TagView *t;
+	Monitor *m;
+	int i, n;
+
+	if (!getsaved(root, viewsatom, v, LENGTH(v)))
+		return;
+	for (m = mons, i = 0; m && i < LENGTH(v); m = m->next)
+		for (n = 0, t = m->views->of; n <= LENGTH(tags); n++, t++, i += 5) {
+			p = v + i;
+			if (p[0] < 0 || p[0] >= LENGTH(layouts) || p[1] < 0 || p[1] >= LENGTH(layouts)
+			|| (p[2] != 0 && p[2] != 1) || p[3] < 0 || p[4] < 500 || p[4] > 9500)
+				continue;
+			*t = (struct TagView){ { &layouts[p[0]], &layouts[p[1]] }, p[2], p[3], p[4] / 10000.0 };
+		}
 }
 
 /* Called by arrange(), so after every change; writes only what is different. */
@@ -57,6 +106,7 @@ savestate(void)
 				(unsigned char *)w, LENGTH(w));
 		}
 	}
+	saveviews();
 	if (memcmp(v, last, sizeof(v))) {
 		memcpy(last, v, sizeof(v));
 		XChangeProperty(dpy, root, recoveratom, XA_CARDINAL, 32, PropModeReplace,
@@ -74,12 +124,18 @@ restoreviews(void)
 	int i;
 
 	recoveratom = XInternAtom(dpy, "_DWM_RECOVER", False);
-	if (!getsaved(root, v, LENGTH(v)))
+	viewsatom = XInternAtom(dpy, "_DWM_RECOVER_VIEWS", False);
+	if (!getsaved(root, recoveratom, v, LENGTH(v)))
 		return 0;
+	restoretagviews();
 	for (m = mons, i = 0; m && i < LENGTH(v); m = m->next, i += SAVEDVIEW) {
 		if (!(v[i] & TAGMASK) || v[i + 1] < 0 || v[i + 1] >= LENGTH(layouts))
 			continue;
 		m->tagset[m->seltags] = v[i] & TAGMASK;
+		m->views->now = viewnumber(m);
+		m->lt[0] = m->views->of[m->views->now].lt[0];
+		m->lt[1] = m->views->of[m->views->now].lt[1];
+		m->sellt = m->views->of[m->views->now].sellt;
 		m->lt[m->sellt] = &layouts[v[i + 1]];
 		strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, sizeof m->ltsymbol);
 		m->nmaster = MAX(v[i + 2], 0);
@@ -101,7 +157,7 @@ restorewindow(Client *c)
 	long v[LENGTH(c->saved)];
 	Monitor *m;
 
-	if (!getsaved(c->win, v, LENGTH(v)) || !(v[0] & TAGMASK))
+	if (!getsaved(c->win, recoveratom, v, LENGTH(v)) || !(v[0] & TAGMASK))
 		return;
 	for (m = mons; m && m->num != v[1]; m = m->next);
 	if (m)

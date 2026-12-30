@@ -9,6 +9,7 @@ status panels. Before that day the installed binary had no source and was change
 | appearance_colors.h | reads the colour table; the same file is in ../dmenu and ../lock-plain |
 | panels.h | CPU, RAM, battery, date and time panels: drawing, symbols (cairo), colour by load |
 | systray.h | system tray: place, order, showing and hiding of icons |
+| pertag.h | a layout, a share of the master area and a number of windows there for every workspace |
 | recover.h | keeps tags, order, floating places and views on the X server (_DWM_RECOVER), so a dwm started after a crash restores them |
 | dwm.c | the window manager. Differs from upstream in drawbar, the calls to the two files above, `autostart`, and a few fixes from upstream's git |
 | drw.c, drw.h, util.c, util.h | unchanged from dwm 6.8 |
