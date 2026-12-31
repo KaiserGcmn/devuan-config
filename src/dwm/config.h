@@ -29,7 +29,7 @@ static const char *colors[][3]      = {
 	[SchemeNorm]          = { col_steel,  col_bar,      "#262C36" },
 	[SchemeSel]           = { "#E2E4E8",  col_selected, col_accent },
 	[SchemeTitle]         = { col_text,   col_bar,      col_line },
-	[SchemeTagSel]        = { col_bright, col_selected, col_accent },  /* also the DND badge */
+	[SchemeTagSel]        = { col_bright, col_selected, col_accent },
 	/* status panels */
 	[SchemePanel]         = { col_text,   col_panel,    col_line },
 	[SchemePanelDim]      = { col_steel,  col_panel,    col_line },    /* also the layout label */

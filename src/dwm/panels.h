@@ -586,6 +586,32 @@ panelgap(int x)
 	fillrect(x + statusgap / 2, 7, 1, MAX(1, bh - 15), &scheme[SchemePanel][ColBorder]);
 }
 
+/* ---- do not disturb ---- */
+
+/* A disc with a bar across it, the usual sign for it (a crescent looked like the night light).
+ * dwm-dnd holds the notifications while it is there. */
+static int
+quietpanel(int x, int render)
+{
+	const int w = ICON + 2 * (statuspadding + 2);
+	cairo_t *cr;
+
+	if (!render)
+		return w;
+	fillrect(x, 0, w, bh, &scheme[SchemePanel][ColBg]);
+	cr = pen(x + statuspadding + 2);
+	ink(cr, &scheme[SchemePanelAccent][ColFg]);
+	cairo_arc(cr, 8, 8, 8, 0, FULLTURN);
+	cairo_fill(cr);
+	ink(cr, &scheme[SchemePanel][ColBg]);
+	cairo_set_line_width(cr, 2); /* on whole pixels */
+	cairo_move_to(cr, 5, 8);
+	cairo_line_to(cr, 11, 8);
+	cairo_stroke(cr);
+	penup(cr);
+	return w;
+}
+
 /* Width of the status text; it is also drawn at x if render is set. */
 int
 statusbar(int x, int render)
@@ -614,7 +640,7 @@ statusbar(int x, int render)
 		else if (!strncmp(part, "DATE ", 5) || !strncmp(part, "TIME ", 5))
 			width += datetimepanel(x + width, part, render);
 		else if (!strcmp(part, "DND")) /* dwm-dnd holds the notifications */
-			width += textpanel(x + width, part, SchemeTagSel, render);
+			width += quietpanel(x + width, render);
 		else
 			width += textpanel(x + width, part, SchemeNorm, render);
 		if (render)
