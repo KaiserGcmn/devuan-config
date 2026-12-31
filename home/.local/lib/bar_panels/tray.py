@@ -11,7 +11,7 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import colors, ready  # noqa: E402
+from . import colors, desktop, ready, signs  # noqa: E402
 from .clock import TimerAlarm  # noqa: E402
 from .plans import PlanAlarm  # noqa: E402
 from .common import DND_LEVEL, DWM_DND, FRESH, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
@@ -110,7 +110,7 @@ def run_tray():
     st = {'hover': None, 'soon': 0.0, 'tries': 0, 'plug': None, 'home': None, 'redocked': 0.0,
           'open': dict.fromkeys(SLOTS, False), 'closed': dict.fromkeys(SLOTS, 0.0),
           'last': dict.fromkeys(SLOTS, 0.0), 'unseen': 0, 'dnd': False, 'queued': False,
-          'fade': 0, 'then': 0.0}
+          'fade': 0, 'then': 0.0, 'signs': None}
     # How far each button is lit, blue and dotted, from 0 to 1; fade() moves them.
     look = {slot: {'lit': 0.0, 'blue': 0.0, 'dot': 0.0} for slot in SLOTS}
     FADE = 0.13                                # seconds from one state to the other
@@ -118,39 +118,27 @@ def run_tray():
     def slot_at(x):
         return SLOTS[0] if x < H + GAP / 2 else SLOTS[1]
 
-    # The symbols of dwm's panels (panels.h) and these two are one family: 16 pixels high at
-    # the usual bar height, with lines of 1.5.
-    def power(cr):
-        cr.arc(8, 8.75, 6.5, -0.95, 4.09)      # open at the top
+    def slash(cr):
+        """Over the symbol while do not disturb is on, with a cut-out edge."""
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.set_line_width(3.2)
+        cr.move_to(2.0, 1.2)
+        cr.line_to(14.0, 14.8)
         cr.stroke()
-        cr.set_line_width(2)                   # on whole pixels
-        cr.move_to(8, 2)
-        cr.line_to(8, 7)
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.set_line_width(1.4)
+        cr.move_to(2.0, 1.2)
+        cr.line_to(14.0, 14.8)
         cr.stroke()
 
-    def bell(cr):
-        cr.move_to(3.25, 11.75)
-        cr.line_to(3.25, 7.25)
-        cr.curve_to(3.25, 4.4, 5.3, 2.25, 8.0, 2.25)
-        cr.curve_to(10.7, 2.25, 12.75, 4.4, 12.75, 7.25)
-        cr.line_to(12.75, 11.75)
-        cr.stroke()
-        cr.move_to(1.75, 11.75)
-        cr.line_to(14.25, 11.75)
-        cr.stroke()
-        cr.arc(8.0, 13.2, 1.9, 0, 3.1416)      # the clapper
-        cr.fill()
-        if st['dnd']:                          # slash with a cut-out edge
-            cr.set_operator(cairo.OPERATOR_CLEAR)
-            cr.set_line_width(3.2)
-            cr.move_to(2.0, 1.2)
-            cr.line_to(14.0, 14.8)
-            cr.stroke()
-            cr.set_operator(cairo.OPERATOR_OVER)
-            cr.set_line_width(1.4)
-            cr.move_to(2.0, 1.2)
-            cr.line_to(14.0, 14.8)
-            cr.stroke()
+    def read_signs(*_):
+        """Which symbols the buttons have; the settings window changes them."""
+        wish = desktop.load()
+        wish = {slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS]
+        if wish != st['signs']:
+            st['signs'] = wish
+            if st['plug'] is not None:
+                st['plug'].queue_draw()
 
     def wanted(slot):
         is_open = st['open'][slot]
@@ -198,15 +186,14 @@ def run_tray():
             cr.push_group()
             cr.save()
             cr.translate(6, 6)
-            cr.set_line_width(1.5)
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            cr.set_line_join(cairo.LINE_JOIN_ROUND)
-            if slot == 'quick':
-                cr.set_source_rgb(*mix(WHITE, COBALT, now['blue']))
-                power(cr)
-            else:
-                cr.set_source_rgb(*mix(STEEL if st['dnd'] else WHITE, COBALT, now['blue']))
-                bell(cr)
+            quiet = slot == 'notif' and st['dnd']
+            colour = mix(STEEL if quiet else WHITE, COBALT, now['blue'])
+            names, one_colour, _ = st['signs']
+            signs.draw(cr, slot, names[slot], colour, one_colour, H / 28.0)
+            if quiet:
+                cr.set_source_rgb(*colour)
+                slash(cr)
             cr.restore()
             if now['dot']:                     # it grows and shrinks
                 cr.set_operator(cairo.OPERATOR_CLEAR)
@@ -404,7 +391,10 @@ def run_tray():
     os.makedirs(NOTIF_STATE, mode=0o700, exist_ok=True)
     state_mon = Gio.File.new_for_path(NOTIF_STATE).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
     state_mon.connect('changed', queue_bell)
+    choice_mon = Gio.File.new_for_path(desktop.FILE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+    choice_mon.connect('changed', read_signs)
     lock = LockInfo()
+    read_signs()
     refresh_bell()
     redock()
     restore_camera()
@@ -414,6 +404,6 @@ def run_tray():
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
     lock.close()
-    del watches, state_mon, agent, alarms
+    del watches, state_mon, choice_mon, agent, alarms
     if st.get('failed'):
         sys.exit(1)

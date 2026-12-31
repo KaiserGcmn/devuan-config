@@ -14,7 +14,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
-| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance; all of it in a large window too, with the size of letters and pointer, the contents of the bar, the lock screen, fingerprints, own IP addresses and the keyboard layout | own | `home/.local/bin/quick-settings`, `settings` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance; all of it in a large window too, with the size of letters and pointer, the contents of the bar and the symbols of its buttons, the lock screen, fingerprints, own IP addresses and the keyboard layout | own | `home/.local/bin/quick-settings`, `settings` |
 | What these panels share: pages, tray buttons, round corners without a compositor, one process kept ready so that they open at once | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal; also taken from the wallpaper | own | `home/.local/bin/appearance` |
 | Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |

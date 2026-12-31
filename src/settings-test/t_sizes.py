@@ -47,7 +47,7 @@ try:
           r.read('.config/xsettingsd/xsettingsd.conf'), 'larger letters are kept')
     r.say(r.until(lambda: high() > before + 4), 'and the open window has them at once: rows %d -> %d' % (before, high()))
     form = lambda: [int(v) for v in re.findall(r'(?:X|Y|WIDTH|HEIGHT)=(\d+)', r.do('xdotool', 'getwindowgeometry', '--shell', r.windows('settings')[0]).stdout)]
-    r.say(r.until(lambda: form() == [335, 150, 1250, 900]), 'the window grows around its middle: %s' % form())
+    r.say(r.until(lambda: form() in ([335, 112, 1250, 975], [335, 113, 1250, 975])), 'the window grows around its middle: %s' % form())
     room.time.sleep(0.4)
     last = r.ask('row', 'Lock, shut down')
     r.say(last and last[1] + last[3] <= 1050, 'and its whole list is seen')

@@ -4,9 +4,10 @@ them. They are in ~/.config/desktop.json. battery-alerts reads battery_low from 
 needs no GTK."""
 import ctypes as C
 import os
+import re
 import sys
 
-from . import barline, choices, layout, lettering, popups, screens
+from . import barline, choices, layout, lettering, popups, screens, tagline
 from .touchpad import Devices, tell_login_screen
 
 FILE = os.path.join(choices.CONFIG, 'desktop.json')
@@ -23,6 +24,8 @@ DEFAULTS = {
     'screens': {},                              # name and number of the screen: [size, rate]
     'text_scale': 100, 'terminal_size': 0, 'pointer_size': 0,      # %, points, pixels; 0 is what ~/.Xresources says
     'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True,
+    'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
+    'sign_quick': 'power', 'sign_notif': 'bell', 'sign_tint': True,     # the two buttons in the bar (signs.py)
     'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
 }
 LIMITS = {'repeat_delay': (150, 1000), 'repeat_rate': (5, 60), 'mouse_speed': (-1, 1), 'lock_after': (0, 240),
@@ -30,6 +33,8 @@ LIMITS = {'repeat_delay': (150, 1000), 'repeat_rate': (5, 60), 'mouse_speed': (-
 LOCK_PARTS = {'month': 'Month', 'notifications': 'New notifications', 'battery': 'Battery', 'network': 'Network'}
 KEYBOARD, MOUSE, POPUPS, BAR = ('repeat_delay', 'repeat_rate'), *(tuple(k for k in DEFAULTS if k.startswith(word))
                                                                   for word in ('mouse', 'popup', 'bar_'))
+SIGNS = {'sign_quick': ('power', 'menu', 'tiles', 'dots', 'sliders', 'gear', 'system'),      # as in signs.py
+         'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag')}
 LETTERS = 'text_scale', 'terminal_size', 'pointer_size'
 KEYS = 'key_layout', 'key_caps'
 
@@ -78,6 +83,10 @@ def valid(key, value):
     if key in LIMITS:
         low, high = LIMITS[key]
         return type(value) in (int, float) and low <= value <= high
+    if key == 'tag_colours':
+        return tagline.valid(value)
+    if key in SIGNS:
+        return value in SIGNS[key] or isinstance(value, str) and re.fullmatch('own(-[0-9a-f]{8})?', value) is not None
     if key == 'popup_place':
         return value in popups.PLACES
     if key == 'popup_quiet':
@@ -122,6 +131,8 @@ def save(**changes):
     if set(changes) & set(BAR):
         wish = load()
         barline.use(wish['bar_hide'], wish['bar_date'], wish['bar_seconds'])
+    if 'tag_colours' in changes:
+        tagline.use(load()['tag_colours'])
     if set(changes) & set(LETTERS):
         wish = load()
         lettering.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in LETTERS),

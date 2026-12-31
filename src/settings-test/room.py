@@ -226,14 +226,14 @@ class Room(desk.Desk):
         return spot[4] if isinstance(spot, list) else None
 
     def picture(self, name):
-        """The settings window, 1000x720 in the middle of the screen; a place in it is a place for tap()."""
-        image = self.screen(name).crop((460, 240, 1460, 960))
+        """The settings window, 1000x780 in the middle of the screen; a place in it is a place for tap()."""
+        image = self.screen(name).crop((460, 210, 1460, 990))
         if os.environ.get('SHOTS'):
             image.save('%s/%s.png' % (os.environ['SHOTS'], name))
         return image
 
     def tap(self, x, y):
-        self.click(460 + x, 240 + y)
+        self.click(460 + x, 210 + y)
         time.sleep(0.25)
 
     def say(self, good, text):

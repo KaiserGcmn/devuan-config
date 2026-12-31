@@ -31,27 +31,33 @@ from .touchpad import Touchpads  # noqa: E402
 from .ui import icon_button, margins, set_class, styled, text_label  # noqa: E402
 
 APP = 'local.settings'
-SIZE = 1000, 720
+SIZE = 1000, 780
 WIDEST = 780            # of a page: longer lines are hard to follow
 NARROW = 720            # below this width the list shows only its icons
-PAGES = (               # name for the command, title, icon
-    ('main', 'Overview', 'go-home-symbolic'),
-    ('wifi', 'Wi-Fi, cable', 'network-wireless-symbolic'),
-    ('bluetooth', 'Bluetooth', 'bluetooth-active-symbolic'),
-    ('sound', 'Sound', 'audio-volume-high-symbolic'),
-    ('display', 'Display', 'video-display-symbolic'),
-    ('bar', 'Bar', 'bottom-bar-symbolic'),
-    ('notifications', 'Notifications', 'preferences-system-notifications-symbolic'),
-    ('power', 'Power and battery', 'battery-good-symbolic'),
-    ('privacy', 'Camera, microphone', 'camera-web-symbolic'),
-    ('keyboard', 'Keyboard and mouse', 'input-keyboard-symbolic'),
-    ('touchpad', 'Touchpad', 'input-touchpad-symbolic'),
-    ('appearance', 'Appearance', 'applications-graphics-symbolic'),
-    ('programs', 'Default programs', 'preferences-desktop-apps-symbolic'),
-    ('storage', 'Storage', 'drive-harddisk-symbolic'),
-    ('about', 'About', 'help-about-symbolic'),
-    ('session', 'Lock, shut down', 'system-shutdown-symbolic'),
+GROUPS = (              # title of the group, and its pages: name for the command, title, icon
+    ('', (('main', 'Overview', 'go-home-symbolic'),)),
+    ('Connections', (
+        ('wifi', 'Wi-Fi, cable', 'network-wireless-symbolic'),
+        ('bluetooth', 'Bluetooth', 'bluetooth-active-symbolic'))),
+    ('Screen and sound', (
+        ('display', 'Display', 'video-display-symbolic'),
+        ('sound', 'Sound', 'audio-volume-high-symbolic'))),
+    ('Desktop', (
+        ('appearance', 'Appearance', 'applications-graphics-symbolic'),
+        ('bar', 'Bar', 'bottom-bar-symbolic'),
+        ('notifications', 'Notifications', 'preferences-system-notifications-symbolic'))),
+    ('Devices', (
+        ('keyboard', 'Keyboard and mouse', 'input-keyboard-symbolic'),
+        ('touchpad', 'Touchpad', 'input-touchpad-symbolic'),
+        ('privacy', 'Camera, microphone', 'camera-web-symbolic'))),
+    ('System', (
+        ('power', 'Power and battery', 'battery-good-symbolic'),
+        ('programs', 'Default programs', 'preferences-desktop-apps-symbolic'),
+        ('storage', 'Storage', 'drive-harddisk-symbolic'),
+        ('session', 'Lock, shut down', 'system-shutdown-symbolic'),
+        ('about', 'About', 'help-about-symbolic'))),
 )
+PAGES = tuple(page for _, pages in GROUPS for page in pages)
 FIND = (                # page, what is on it, other words for it
     ('wifi', 'Networks', 'internet wireless connect password'), ('wifi', 'IP address, router', 'dns speed signal mac details'),
     ('wifi', 'Own address, name servers', 'fixed static ip dns router'), ('wifi', 'Cable', 'ethernet wired lan'),
@@ -66,7 +72,7 @@ FIND = (                # page, what is on it, other words for it
     ('display', 'Second screen', 'monitor projector hdmi mirror extend'),
     ('display', 'Size of the text', 'letters font bigger scale zoom'), ('display', 'Text in the terminal', 'letters font size'),
     ('display', 'Size of the pointer', 'mouse cursor bigger'),
-    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide'), ('bar', 'Date and clock', 'seconds time format'),
+    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide'), ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),
     ('notifications', 'How long notifications stay', 'time seconds'), ('notifications', 'Quiet programs', 'mute block'),
     ('power', 'Power mode', 'performance turbo ultra saver emergency auto speed fan'), ('power', 'Battery care', 'charge limit 80'),
@@ -92,7 +98,7 @@ CSS = b"""
 .qs .st-frame { border: 1px solid #3a4045; }      /* a border of the window itself would lie under the list */
 .qs .st-side { background-color: #0e1115; border-right: 1px solid #1a1e22; }
 .qs .st-side list { background-color: transparent; }
-.qs .st-side row { background-color: transparent; border-radius: 6px; padding: 8px 12px; margin: 1px 0; outline: none;
+.qs .st-side row { background-color: transparent; border-radius: 6px; padding: 6px 12px; margin: 1px 0; outline: none;
   box-shadow: none; border: none; color: #8a959d; }
 .qs .st-side row label { color: #c0c6cb; }
 .qs .st-side row:hover { background-color: #14181d; }
@@ -101,6 +107,13 @@ CSS = b"""
 .qs .st-side entry { background-color: #14181d; border: 1px solid #262c32; border-radius: 6px; padding: 4px 8px;
   min-height: 22px; }
 .qs .st-side row label.st-where { color: #8a959d; font-size: small; }
+.qs .st-side label.st-group { color: #8a959d; font-size: small; }
+.qs .st-side separator { background-color: #262c32; min-height: 1px; }
+button.st-pick { background-image: none; background-color: transparent; border: 1px solid transparent; border-radius: 6px;
+  box-shadow: none; padding: 0; min-width: 0; min-height: 0; }
+button.st-pick:hover { background-color: #14181d; }
+button.st-pick.on { background-color: #1e2430; border-color: #6baaee; }
+.qs entry.error { color: #e5646e; }
 .qs label.st-title { font-size: 16pt; font-weight: bold; color: #dcdfe3; }
 .qs label.st-part { font-weight: bold; color: #dcdfe3; }
 .qs label.st-key { color: #8a959d; }
@@ -295,8 +308,9 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         box.pack_start(self.find, False, False, 0)
         self.list = margins(Gtk.ListBox(), 0, 12, 12, 12)
         self.list.set_selection_mode(Gtk.SelectionMode.BROWSE)
-        self.rows, self.row_names = {}, []
-        for name, title, icon in PAGES:
+        self.rows, self.row_names, self.group_names = {}, [], []
+        self.list.set_header_func(self.group_header)
+        for group, (name, title, icon) in ((group, page) for group, pages in GROUPS for page in pages):
             if name == 'touchpad' and not has_pad:
                 continue
             row = Gtk.ListBoxRow()
@@ -308,7 +322,7 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
             line.pack_start(img, False, False, 0)
             line.pack_start(label, True, True, 0)
             row.add(line)
-            row.page, row.about = name, title
+            row.page, row.about, row.group = name, title, group
             self.rows[name] = row
             self.row_names.append(label)
             self.list.add(row)
@@ -324,6 +338,21 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         scroll.add(both)
         box.pack_start(scroll, True, True, 0)
         return box
+
+    def group_header(self, row, before):
+        """The title above the first page of a group; a line instead where the list shows only its icons."""
+        if not before or before.group == row.group or row.get_header():
+            return
+        label, line = margins(text_label(row.group, cls='st-group'), 11, 12, 3, 12), margins(Gtk.Separator(), 6, 10, 6, 10)
+        box = Gtk.Box(orientation=VERTICAL)
+        for part in (label, line):
+            part.set_no_show_all(True)
+            box.pack_start(part, False, False, 0)
+        label.set_visible(not self.narrow)
+        line.set_visible(bool(self.narrow))
+        self.group_names.append((label, line))
+        box.show()
+        row.set_header(box)
 
     # ---------------------------------------------------------------- search
     def show_found(self):
@@ -377,6 +406,9 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         for label, row in zip(self.row_names, self.rows.values()):
             label.set_visible(wanted)
             row.set_tooltip_text(None if wanted else row.about)
+        for label, line in self.group_names:
+            label.set_visible(wanted)
+            line.set_visible(not wanted)
         return False
 
     def frame(self, name, title, *parts, on_switch=None, more=None):

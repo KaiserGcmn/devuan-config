@@ -272,6 +272,9 @@ static void zoom(const Arg *arg);
 static void changeview(Monitor *m);
 static void makeviews(Monitor *m);
 
+/* function declarations: tagcolors.h */
+static void tagcolorsload(void);
+
 /* function declarations: panels.h */
 static void loadrampfree(void);
 static void loadrampinit(void);
@@ -784,6 +787,7 @@ dirtomon(int dir)
 }
 
 #include "pertag.h"
+#include "tagcolors.h"
 #include "panels.h"
 #include "systray.h"
 #include "recover.h"
@@ -794,6 +798,7 @@ drawbar(Monitor *m)
 	int x, w, tw = 0, stw = 0;
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
+	Clr *own;
 
 	if (!m->showbar)
 		return;
@@ -815,14 +820,14 @@ drawbar(Monitor *m)
 	for (i = 0; i < LENGTH(tags); i++) {
 		w = TEXTW(tags[i]);
 		if (m->tagset[m->seltags] & 1 << i) {
-			drw_setscheme(drw, scheme[SchemeTagSel]);
+			drw_setscheme(drw, own = tagscheme(i, SchemeTagSel));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-			fillrect(x + 4, 0, w - 8, 2, &scheme[SchemeTagSel][ColBorder]);
+			fillrect(x + 4, 0, w - 8, 2, &own[ColBorder]);
 		} else {
-			drw_setscheme(drw, scheme[SchemeNorm]);
+			drw_setscheme(drw, own = tagscheme(i, SchemeNorm));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
 			if (occ & ~urg & 1 << i) /* it has windows */
-				fillrect(x + (w - 6) / 2, bh - 5, 6, 2, &scheme[SchemeNorm][ColFg]);
+				fillrect(x + (w - 6) / 2, bh - 5, 6, 2, &own[ColFg]);
 		}
 		x += w;
 	}
@@ -1456,6 +1461,7 @@ reloadcolors(void)
 	appearance_load_user("bar");
 	schemesfree();
 	schemesinit();
+	tagcolorsload();
 	for (m = mons; m; m = m->next) {
 		for (c = m->clients; c; c = c->next)
 			XSetWindowBorder(dpy, c->win,
@@ -1834,6 +1840,7 @@ setup(void)
 	scheme = ecalloc(LENGTH(colors), sizeof(Clr *));
 	appearance_load_user("bar");
 	schemesinit();
+	tagcolorsload();
 	publishbarcolor();
 	/* init bars */
 	updatebars();

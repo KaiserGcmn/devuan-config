@@ -1,0 +1,161 @@
+"""The symbols of the two buttons in the bar: chosen on the Bar page, drawn by quick-tray at once, the logo of the system, a
+picture of the user, and what happens when that is gone or none."""
+import os
+import subprocess
+import sys
+
+from PIL import Image, ImageDraw
+
+import room
+
+sys.path.insert(0, room.LIB + '/lib')
+r = room.Room(293)
+os.environ.update({key: r.env[key] for key in ('HOME', 'XDG_CONFIG_HOME')})
+from bar_panels import desktop, signs  # noqa: E402
+
+notes = open(r.home + '/notes', 'w')
+buttons = lambda: r.screen('buttons').crop((0, 1172, 62, 1200))
+quick, notif = (lambda: buttons().crop((2, 0, 30, 28)).tobytes()), (lambda: buttons().crop((32, 0, 60, 28)).tobytes())
+FILES = r.home + '/files'
+os.mkdir(FILES)
+with open(r.config + '/user-dirs.dirs', 'w') as f:
+    f.write('XDG_PICTURES_DIR="$HOME/Pictures"\n')
+
+
+def paint(name, mode, ground, *shapes):
+    image = Image.new(mode, (300, 200), ground)
+    for place, colour in shapes:
+        ImageDraw.Draw(image).ellipse(place, fill=colour)
+    image.save('%s/%s' % (FILES, name))
+    return '%s/%s' % (FILES, name)
+
+
+def use(slot, path):
+    """What the page does after the file was chosen."""
+    return subprocess.run(['/usr/bin/python3', '-c', '''
+import sys
+sys.path.insert(0, %r)
+from bar_panels import desktop, signs
+from gi.repository import GLib
+try:
+    desktop.save(**{"sign_" + sys.argv[1]: signs.keep(sys.argv[1], sys.argv[2])})
+except GLib.Error as e:
+    sys.exit(e.message)''' % (room.LIB + '/lib'), slot, path], env=r.env, capture_output=True, text=True)
+
+
+def pixel(slot):
+    """The colour in the middle of a button."""
+    return buttons().getpixel((16 if slot == 'quick' else 46, 14))
+
+
+try:
+    r.say({'sign_' + slot: (*signs.DRAWN[slot], *signs.PICTURES[slot]) for slot in signs.DRAWN} == desktop.SIGNS
+          and set(signs.NAMES) == {name for names in desktop.SIGNS.values() for name in names} | {'own'}, 'both files know the same symbols')
+    r.page('bar')               # before quick-tray, which would open it in a process of its own
+    # It must not become the pairing agent here.
+    tray = r.start([room.LIB + '/bin/quick-tray'], env=dict(r.env, DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent'), stderr=notes)
+    r.until(lambda: len(set(quick())) > 4 and len(set(notif())) > 4)
+    r.do('xdotool', 'mousemove', '900', '500')
+    room.time.sleep(1)
+    first = quick(), notif()
+    r.say(r.shows('Buttons') and r.shows('Power') and r.shows('Bell'), 'the page shows them')
+    r.picture('signs')
+    seen = {first[0]}
+    for name in signs.names('quick')[1:]:
+        desktop.save(sign_quick=name)
+        r.until(lambda: quick() not in seen, 2)
+        seen.add(quick())
+    r.say(len(seen) == len(signs.names('quick')) and notif() == first[1], '%d symbols for quick settings, each at once' % len(seen))
+    seen = {first[1]}
+    for name in signs.names('notif')[1:]:
+        desktop.save(sign_notif=name)
+        r.until(lambda: notif() not in seen, 2)
+        seen.add(notif())
+    r.say(len(seen) == len(signs.names('notif')), '%d for the notifications' % len(seen))
+    desktop.save(sign_quick='power', sign_notif='bell')
+    r.say(r.until(lambda: (quick(), notif()) == first) and r.chosen() == {}, 'and back')
+    r.tap(732, 583)
+    r.say(r.until(lambda: r.chosen() == {'sign_quick': 'dots'}) and r.until(lambda: quick() != first[0]) and r.shows('Dots'), 'a click on the page')
+    r.tap(576, 583)
+    r.say(r.until(lambda: quick() == first[0]) and r.chosen() == {}, 'and on the usual one')
+
+    shape = paint('../Pictures/shape.png', 'RGBA', (0, 0, 0, 0), ((100, 50, 200, 150), (255, 0, 0, 255)))
+    r.tap(938, 583)
+    dialog = lambda: r.do('xdotool', 'search', '--onlyvisible', '--name', '^Picture for the button$').stdout.split()
+    r.until(dialog)
+    room.time.sleep(0.6)
+    r.screen('dialog')
+    r.key('Down')               # the only picture in the folder
+    r.key('Return')
+    r.say(r.until(lambda: not dialog()) and r.until(lambda: quick() != first[0]) and r.chosen() == {'sign_quick': signs.own('quick')[0]} and r.shows('Own picture'),
+          'a picture of the user, chosen in the window for it')
+    r.picture('signs-own')
+    size = Image.open(signs.file_of('quick', signs.own('quick')[0])).size
+    r.say(abs(size[0] - size[1]) < 3 and size[0] > 60, 'without its empty edge: %dx%d' % size)
+    r.say(pixel('quick') == buttons().getpixel((16, 10)) and max(pixel('quick')) - min(pixel('quick')) < 30, 'a shape has the colour of the bar: %s' % (pixel('quick'),))
+    desktop.save(sign_tint=False)
+    r.say(r.until(lambda: pixel('quick')[0] > 200 and pixel('quick')[1] < 60), 'or its own: %s' % (pixel('quick'),))
+    photo = paint('photo.png', 'RGB', (0, 200, 0), ((0, 0, 60, 60), (0, 0, 255)))
+    desktop.save(sign_tint=True)
+    use('notif', photo)
+    r.say(r.until(lambda: pixel('notif')[1] > 150 and pixel('notif')[0] < 60), 'a picture without a shape always has its own: %s' % (pixel('notif'),))
+    r.until(lambda: pixel('quick') == buttons().getpixel((16, 10)))
+    before = quick()
+    use('quick', paint('other.png', 'RGBA', (0, 0, 0, 0), ((0, 90, 300, 110), (255, 255, 255, 255))))
+    r.say(r.until(lambda: quick() != before) and (use('quick', shape), True)[1] and r.until(lambda: quick() == before), 'another picture in its place is seen at once')
+    with open(FILES + '/broken.png', 'wb') as f:
+        f.write(b'\x89PNG nothing')
+    now = quick()
+    empty = paint('empty.png', 'RGBA', (0, 0, 0, 0))
+    said = [use('quick', path) for path in (FILES + '/broken.png', empty, FILES + '/none.png')]
+    r.say(all(s.returncode and s.stderr for s in said) and quick() == now, 'none of a damaged, empty or missing file: %s' % [s.stderr.strip()[:50] for s in said])
+    os.remove(signs.file_of('quick', desktop.load()['sign_quick']))
+    desktop.save(sign_tint=False)
+    r.say(r.until(lambda: quick() == first[0]), 'when the picture is gone the usual symbol is back')
+    desktop.save(sign_quick='power', sign_notif='bell', sign_tint=True)
+
+    # several pictures, and taking them away again on the page
+    for path in signs.own('quick') + signs.own('notif'):
+        for slot in signs.USUAL:
+            signs.remove(slot, path)
+    r.say(not os.listdir(signs.FOLDER) and os.path.exists(shape), 'removed: only the copies are gone')
+    reds = [paint('red%d.png' % i, 'RGBA', (0, 0, 0, 0), ((100, 50, 140 + 60 * i, 150), (255, 0, 0, 255))) for i in range(3)]
+    for path in reds + reds[:1]:
+        use('quick', path)
+    mine = signs.own('quick')
+    r.say(len(mine) == 3 and r.chosen()['sign_quick'] == mine[0] and 'own' not in ''.join(signs.names('notif')), 'three pictures, the same one twice is one: %s' % mine)
+    r.press('row', 'Form of the date')          # the page is made anew
+    r.press('row', 'Form of the date')
+    r.picture('signs-three')
+    r.tap(938, 583)
+    r.say(not dialog(), 'no fourth one')
+    drawn = quick()
+    r.tap(899, 570)                             # the cross of the last one
+    r.say(r.until(lambda: signs.own('quick') == mine[:2]) and r.chosen()['sign_quick'] == mine[0] and quick() == drawn, 'the cross removes one that is not used')
+    r.tap(847, 570)
+    r.say(r.until(lambda: signs.own('quick') == mine[1:2]) and r.until(lambda: quick() == first[0]) and r.chosen() == {},
+          'and the one in use: the usual symbol is back')
+    r.tap(899, 570)
+    r.say(r.until(lambda: signs.own('quick') == []) and r.chosen() == {}, 'and the last one')
+    r.picture('signs-none')
+    os.makedirs(signs.FOLDER, exist_ok=True)
+    os.rename(use('notif', shape) and signs.file_of('notif', signs.own('notif')[0]), signs.FOLDER + '/notif.png')
+    desktop.save(sign_notif='own')
+    r.say(signs.names('notif')[-1] == 'own' and r.until(lambda: notif() != first[1]), 'one from the first version is known too')
+    signs.remove('notif', 'own')
+    desktop.save(sign_notif='bell')
+
+    r.do('dunstctl', 'set-pause-level', '60')
+    bell = r.until(lambda: notif() != first[1], 2) and notif()
+    desktop.save(sign_notif='letter')
+    r.say(bell and r.until(lambda: notif() not in (bell, first[1]), 2), 'crossed out while do not disturb is on')
+    r.do('dunstctl', 'set-pause-level', '0')
+    desktop.save(sign_notif='bell')
+    r.say(r.until(lambda: notif() == first[1]), 'and not after it')
+    with open(r.config + '/desktop.json', 'w') as f:
+        f.write('{"sign_quick": "nonsense", "sign_notif": 7}')
+    room.time.sleep(0.4)
+    r.say((quick(), notif()) == first and tray.poll() is None, 'nonsense in the file does no harm')
+    tray.terminate()
+finally:
+    r.close()

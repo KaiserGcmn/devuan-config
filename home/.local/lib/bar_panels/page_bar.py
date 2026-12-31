@@ -1,8 +1,15 @@
-"""The Bar page of the settings window: what the bar at the edge of the screen shows."""
+"""The Bar page of the settings window: what the bar at the edge of the screen shows, and the symbols of its two buttons."""
+import os
 import time
 
-from . import barline, desktop
-from .power import battery
+import gi
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import GLib, Gtk, Pango, PangoCairo     # noqa: E402
+
+from . import barline, colors, desktop, signs, tagline   # noqa: E402
+from .common import esc     # noqa: E402
+from .power import battery  # noqa: E402
+from .ui import icon_button, margins, set_class, styled, text_label     # noqa: E402
 
 ABOUT = {'cpu': ('applications-system-symbolic', 'A click on it lists the busiest programs'),
          'ram': ('media-flash-symbolic', 'A click on it lists the biggest programs'),
@@ -27,7 +34,194 @@ class BarPage:
                                 lambda form: desktop.save(bar_date=form), self.rebuild_bar)
         self.setting_switch(box, 'preferences-system-time-symbolic', 'Seconds', 'The clock itself always stays', now['bar_seconds'],
                             lambda on: desktop.save(bar_seconds=on))
+        box.pack_start(self.part('Numbers of the workspaces'), False, False, 0)
+        self.setting_numbers(box, now['tag_colours'])
+        box.pack_start(self.part('Buttons'), False, False, 0)
+        self.setting_sign(box, 'quick', 'Quick settings', now)
+        self.setting_sign(box, 'notif', 'Notifications', now)
+        if any(signs.is_shape(slot, now['sign_' + slot]) for slot in signs.USUAL):
+            self.setting_switch(box, 'applications-graphics-symbolic', 'Logos in one colour',
+                                'Like the other symbols of the bar; off: in their own colours', now['sign_tint'],
+                                lambda on: desktop.save(sign_tint=on))
         box.show_all()
+
+    # -------- the colours of the numbers
+    number = '1'            # the one that gets a colour
+
+    def setting_numbers(self, box, wish):
+        """The numbers as they are in the bar; below them the colours for the one that is marked."""
+        line = margins(Gtk.Box(spacing=6), 8, 12, 4, 12)
+        for number in map(str, range(1, tagline.COUNT + 1)):
+            b = styled(Gtk.Button(), 'st-pick')
+            set_class(b, 'on', number == self.number)
+            b.set_tooltip_text('Workspace %s' % number)
+            area = Gtk.DrawingArea()
+            area.set_size_request(30, 28)
+            area.connect('draw', self.draw_number, number, wish.get(number))
+            b.add(area)
+            b.connect('clicked', lambda *_a, n=number: self.pick_number(n))
+            line.pack_start(b, False, False, 0)
+        for label, act, wanted in (('Reset', lambda: self.set_numbers({}), bool(wish)),
+                                   ('Use for all', lambda: self.set_numbers(dict.fromkeys(
+                                       map(str, range(1, tagline.COUNT + 1)), wish[self.number])), self.number in wish)):
+            b = styled(Gtk.Button(label=label), 'qs-link')
+            b.set_sensitive(wanted)
+            b.connect('clicked', lambda *_a, act=act: act())
+            line.pack_end(b, False, False, 0)
+        box.pack_start(line, False, False, 0)
+
+        line = margins(Gtk.Box(spacing=6), 2, 12, 8, 12)
+        now = wish.get(self.number)
+        for name, colour in (('As the bar', None), *tagline.COLOURS):
+            b = styled(Gtk.Button(), 'st-pick')
+            set_class(b, 'on', colour == now)
+            b.set_tooltip_text(name)
+            area = Gtk.DrawingArea()
+            area.set_size_request(30, 28)
+            area.connect('draw', self.draw_colour, colour)
+            b.add(area)
+            b.connect('clicked', lambda *_a, c=colour: self.set_number(c))
+            line.pack_start(b, False, False, 0)
+        code = Gtk.Entry()
+        code.set_width_chars(8)
+        code.set_max_length(7)
+        code.set_placeholder_text('#rrggbb')
+        code.set_tooltip_text('Any colour as #rrggbb, then Return')
+        code.set_text(now or '')
+        code.connect('activate', self.on_number_code)
+        line.pack_end(code, False, False, 0)
+        box.pack_start(line, False, False, 0)
+
+    def draw_number(self, area, cr, number, colour):
+        layout = area.create_pango_layout(number)
+        layout.set_font_description(Pango.FontDescription.from_string('Maple Mono SemiBold 12'))
+        w, h = layout.get_pixel_size()
+        cr.set_source_rgb(*(tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)) if colour else colors.LOOK.rgb('#a9bbc5')))
+        cr.move_to((area.get_allocated_width() - w) // 2, (area.get_allocated_height() - h) // 2)
+        PangoCairo.show_layout(cr, layout)
+
+    def draw_colour(self, area, cr, colour):
+        x, y = area.get_allocated_width() / 2, area.get_allocated_height() / 2
+        cr.arc(x, y, 8, 0, 6.2832)
+        if colour:
+            cr.set_source_rgb(*(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+            cr.fill()
+        else:                   # a ring with a line through it: none of its own
+            cr.set_source_rgb(*colors.LOOK.rgb('#8a959d'))
+            cr.set_line_width(1.5)
+            cr.stroke()
+            cr.move_to(x - 5.3, y + 5.3)
+            cr.line_to(x + 5.3, y - 5.3)
+            cr.stroke()
+
+    def pick_number(self, number):
+        self.number = number
+        self.after_click(self.rebuild_bar)
+
+    def set_number(self, colour):
+        wish = {**desktop.load()['tag_colours'], self.number: colour}
+        self.set_numbers({number: c for number, c in wish.items() if c})
+
+    def set_numbers(self, wish):
+        desktop.save(tag_colours=wish)
+        self.after_click(self.rebuild_bar)
+
+    def on_number_code(self, entry):
+        text = entry.get_text().strip()
+        text = text if text.startswith('#') or not text else '#' + text
+        if not text or colors.is_colour(text):
+            self.set_number(tagline.fit(text) if text else None)
+        else:
+            set_class(entry, 'error', True)
+
+    # -------- the symbols of the buttons
+    sign_error = None
+
+    def setting_sign(self, box, slot, name, now):
+        """A line with a button for each symbol, and one to choose a picture."""
+        line = margins(Gtk.Box(spacing=6), 8, 12, 8, 12)
+        failed = self.sign_error and self.sign_error[0] == slot
+        title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        title.set_valign(Gtk.Align.CENTER)
+        title.pack_start(text_label("<span foreground='#dcdfe3'>%s</span>" % esc(name)), False, False, 0)
+        title.pack_start(text_label("<span foreground='%s' size='small'>%s</span>" % (
+            ('#e5646e', esc(self.sign_error[1])) if failed else ('#8a959d', signs.title(now['sign_' + slot])))), False, False, 0)
+        line.pack_start(title, True, True, 0)
+        for sign in signs.names(slot):
+            chosen = sign == now['sign_' + slot]
+            b = styled(Gtk.Button(), 'qs-btn')
+            set_class(b, 'primary', chosen)
+            b.set_tooltip_text(signs.title(sign))
+            area = Gtk.DrawingArea()
+            area.set_size_request(20, 26)
+            area.connect('draw', self.draw_sign, slot, sign, now['sign_tint'])
+            b.add(area)
+            b.connect('clicked', lambda *_a, s=sign: self.set_sign(slot, s))
+            if sign.startswith('own'):
+                delete = icon_button('window-close-symbolic', tip='Remove this picture')
+                delete.image.set_pixel_size(10)
+                delete.set_halign(Gtk.Align.END)
+                delete.set_valign(Gtk.Align.START)
+                delete.connect('clicked', lambda *_a, s=sign: self.remove_sign(slot, s))
+                picture, b = b, Gtk.Overlay()
+                b.add(picture)
+                b.add_overlay(delete)
+            line.pack_start(b, False, False, 0)
+        room = len(signs.own(slot)) < signs.MOST
+        more = icon_button('list-add-symbolic', 'qs-btn', 'Add a picture…' if room else
+                           'Only %d pictures: remove one first' % signs.MOST)
+        more.set_sensitive(room)
+        more.set_opacity(1 if room else 0.4)
+        more.connect('clicked', lambda *_: self.choose_sign(slot))
+        line.pack_start(more, False, False, 0)
+        box.pack_start(line, False, False, 0)
+
+    def draw_sign(self, area, cr, slot, sign, one_colour):
+        w, h, scale = area.get_allocated_width(), area.get_allocated_height(), 1.25
+        cr.translate(round((w - signs.SIZE * scale) / 2), round((h - signs.SIZE * scale) / 2))
+        cr.scale(scale, scale)
+        signs.draw(cr, slot, sign, colors.LOOK.rgb('#e2e4e8'), one_colour, scale)
+
+    def set_sign(self, slot, sign):
+        self.sign_error = None
+        desktop.save(**{'sign_' + slot: sign})
+        self.after_click(self.rebuild_bar)
+
+    def remove_sign(self, slot, sign):
+        signs.remove(slot, sign)
+        if desktop.load()['sign_' + slot] == sign:
+            desktop.save(**{'sign_' + slot: signs.USUAL[slot]})
+        self.sign_error = None
+        self.after_click(self.rebuild_bar)
+
+    def choose_sign(self, slot):
+        dialog = Gtk.FileChooserDialog(title='Picture for the button', transient_for=self, modal=True,
+                                       action=Gtk.FileChooserAction.OPEN)
+        dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Use', Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+        dialog.set_default_size(960, 640)
+        kinds = Gtk.FileFilter()
+        kinds.set_name('Pictures')
+        kinds.add_pixbuf_formats()
+        dialog.add_filter(kinds)
+        folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        if folder and os.path.isdir(folder):
+            dialog.set_current_folder(folder)
+
+        def answered(_dialog, answer):
+            path = dialog.get_filename() if answer == Gtk.ResponseType.ACCEPT else None
+            dialog.destroy()
+            if path:
+                self.use_picture(slot, path)
+        dialog.connect('response', answered)
+        dialog.show()
+
+    def use_picture(self, slot, path):
+        try:
+            self.set_sign(slot, signs.keep(slot, path))
+        except (GLib.Error, OSError) as e:
+            self.sign_error = slot, getattr(e, 'message', None) or str(e)
+            self.rebuild_bar()
 
     def set_bar(self, name, on):
         self.set_hidden('bar_hide', name, not on)
