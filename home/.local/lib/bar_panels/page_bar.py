@@ -14,7 +14,8 @@ from .ui import icon_button, margins, set_class, styled, text_label     # noqa: 
 ABOUT = {'cpu': ('applications-system-symbolic', 'A click on it lists the busiest programs'),
          'ram': ('media-flash-symbolic', 'A click on it lists the biggest programs'),
          'battery': ('battery-good-symbolic', 'The warnings come without it too'),
-         'date': ('x-office-calendar-symbolic', 'A click on it opens the calendar with your plans')}
+         'date': ('x-office-calendar-symbolic', 'A click on it opens the calendar with your plans'),
+         'time': ('preferences-system-time-symbolic', 'It always stays')}
 
 
 class BarPage:
@@ -23,16 +24,18 @@ class BarPage:
     def rebuild_bar(self):
         box, now = self.bar_box, desktop.load()
         self.clear(box)
-        for name, (icon, about) in ABOUT.items():
-            if name != 'battery' or battery() is not None:
-                self.setting_switch(box, icon, barline.PANELS[name], about, name not in now['bar_hide'],
-                                    lambda on, n=name: self.set_bar(n, on))
+        self.setting_chips(box, 'bottom-bar-symbolic', 'Place of the bar', 'At which edge of the screen',
+                           [(False, 'Bottom'), (True, 'Top')], now['bar_top'], self.set_bar_place)
+        box.pack_start(self.part('Panels, from left to right'), False, False, 0)
+        shown = [name for name in barline.in_order(now['bar_order']) if name != 'battery' or battery() is not None]
+        for i, name in enumerate(shown):
+            self.setting_panel(box, name, i, shown, now)
         box.pack_start(self.part('Date and time'), False, False, 0)
         if 'date' not in now['bar_hide']:
             forms = [(form, time.strftime(form)) for form in barline.DATES]
             self.setting_choice(box, 'bar date', 'x-office-calendar-symbolic', 'Form of the date', forms, now['bar_date'],
                                 lambda form: desktop.save(bar_date=form), self.rebuild_bar)
-        self.setting_switch(box, 'preferences-system-time-symbolic', 'Seconds', 'The clock itself always stays', now['bar_seconds'],
+        self.setting_switch(box, 'preferences-system-time-symbolic', 'Seconds', 'In the clock', now['bar_seconds'],
                             lambda on: desktop.save(bar_seconds=on))
         box.pack_start(self.part('Numbers of the workspaces'), False, False, 0)
         self.setting_numbers(box, now['tag_colours'])
@@ -222,6 +225,42 @@ class BarPage:
         except (GLib.Error, OSError) as e:
             self.sign_error = slot, getattr(e, 'message', None) or str(e)
             self.rebuild_bar()
+
+    def setting_panel(self, box, name, place, shown, now):
+        """A line for a panel: two arrows for its place, and a switch."""
+        icon, about = ABOUT[name]
+        line = self.setting_line(box, icon)
+        line.pack_start(self.setting_texts(barline.PANELS.get(name, 'Clock'), about), True, True, 0)
+        arrows = Gtk.Box(spacing=2)
+        for step, arrow, tip in ((-1, 'go-up-symbolic', 'Further to the left'), (1, 'go-down-symbolic', 'Further to the right')):
+            b = icon_button(arrow, tip=tip)
+            b.set_valign(Gtk.Align.CENTER)
+            b.set_sensitive(0 <= place + step < len(shown))
+            b.set_opacity(1 if b.get_sensitive() else 0.3)
+            b.connect('clicked', lambda *_a, s=step: self.move_panel(name, shown[place + s]))
+            arrows.pack_start(b, False, False, 0)
+        line.pack_start(arrows, False, False, 0)
+        switch = Gtk.Switch()
+        switch.set_valign(Gtk.Align.CENTER)
+        switch.set_can_focus(False)
+        switch.set_active(name not in now['bar_hide'])
+        if name == 'time':
+            switch.set_sensitive(False)
+            switch.set_opacity(0.3)
+        switch.connect('notify::active', lambda s, _p: self.set_bar(name, s.get_active()))
+        line.pack_end(switch, False, False, 0)
+
+    def move_panel(self, name, other):
+        """These two change places; one that is not there now, such as a battery, keeps its own."""
+        order = barline.in_order(desktop.load()['bar_order'])
+        a, b = order.index(name), order.index(other)
+        order[a], order[b] = order[b], order[a]
+        desktop.save(bar_order=[] if order == list(barline.ORDER) else order)
+        self.after_click(self.rebuild_bar)
+
+    def set_bar_place(self, top):
+        desktop.save(bar_top=top)
+        self.after_click(self.rebuild_bar)
 
     def set_bar(self, name, on):
         self.set_hidden('bar_hide', name, not on)

@@ -38,16 +38,16 @@ try:
     before = numbers()
     r.page('bar')
     r.say(r.shows('Numbers of the workspaces'), 'the page shows them')
-    r.tap(434, 502)                 # green, for number 1
+    r.beside('Numbers of the workspaces', 434, 81)                 # green, for number 1
     r.say(r.until(lambda: wish() == {'1': GREEN}) and r.until(lambda: near(numbers()[0][0], GREEN)) and near(numbers()[0][2], GREEN),
           'the number and the line above it: %s' % (numbers()[0],))
     r.say(numbers()[1:] == before[1:], 'all others are as before')
-    r.tap(358, 465)
-    r.tap(472, 502)                 # amber, for number 3
+    r.beside('Numbers of the workspaces', 358, 43)
+    r.beside('Numbers of the workspaces', 472, 81)                 # amber, for number 3
     r.say(r.until(lambda: wish() == {'1': GREEN, '3': AMBER}) and r.until(lambda: near(numbers()[2][0], AMBER)) and near(numbers()[2][1], AMBER),
           'the mark of one with a window: %s' % (numbers()[2],))
     r.picture('tags')
-    r.tap(918, 502)
+    r.beside('Numbers of the workspaces', 918, 81)
     r.key('ctrl+a')
     r.do('xdotool', 'type', '101080')
     r.key('Return')
@@ -57,12 +57,12 @@ try:
     now = wish()
     r.key('Return')
     r.say(wish() == now, 'nonsense is not taken')
-    r.tap(472, 502)
+    r.beside('Numbers of the workspaces', 472, 81)
     r.press('button', 'Use for all')
     r.say(r.until(lambda: wish() == {str(n): AMBER for n in range(1, 10)}) and r.until(lambda: all(near(n[0], AMBER) for n in numbers())), 'the same for all')
     dwm()
     r.say(all(near(n[0], AMBER) for n in numbers()), 'they are there when dwm starts')
-    r.tap(282, 502)                 # none, for number 3
+    r.beside('Numbers of the workspaces', 282, 81)                 # none, for number 3
     r.say(r.until(lambda: '3' not in wish()) and r.until(lambda: numbers()[2][0] == before[2][0]), 'one goes back to that of the bar')
     r.press('button', 'Reset')
     r.say(r.until(lambda: r.chosen() == {}) and r.until(lambda: numbers() == before), 'and all')

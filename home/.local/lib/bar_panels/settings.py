@@ -72,7 +72,7 @@ FIND = (                # page, what is on it, other words for it
     ('display', 'Second screen', 'monitor projector hdmi mirror extend'),
     ('display', 'Size of the text', 'letters font bigger scale zoom'), ('display', 'Text in the terminal', 'letters font size'),
     ('display', 'Size of the pointer', 'mouse cursor bigger'),
-    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide'), ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
+    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'), ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),
     ('notifications', 'How long notifications stay', 'time seconds'), ('notifications', 'Quiet programs', 'mute block'),
     ('power', 'Power mode', 'performance turbo ultra saver emergency auto speed fan'), ('power', 'Battery care', 'charge limit 80'),

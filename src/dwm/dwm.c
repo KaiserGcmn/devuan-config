@@ -274,6 +274,7 @@ static void makeviews(Monitor *m);
 
 /* function declarations: tagcolors.h */
 static void tagcolorsload(void);
+static void placebars(void);
 
 /* function declarations: panels.h */
 static void loadrampfree(void);
@@ -822,12 +823,12 @@ drawbar(Monitor *m)
 		if (m->tagset[m->seltags] & 1 << i) {
 			drw_setscheme(drw, own = tagscheme(i, SchemeTagSel));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-			fillrect(x + 4, 0, w - 8, 2, &own[ColBorder]);
+			fillrect(x + 4, m->topbar ? bh - 2 : 0, w - 8, 2, &own[ColBorder]); /* towards the windows */
 		} else {
 			drw_setscheme(drw, own = tagscheme(i, SchemeNorm));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
 			if (occ & ~urg & 1 << i) /* it has windows */
-				fillrect(x + (w - 6) / 2, bh - 5, 6, 2, &own[ColFg]);
+				fillrect(x + (w - 6) / 2, m->topbar ? 3 : bh - 5, 6, 2, &own[ColFg]);
 		}
 		x += w;
 	}
@@ -1470,6 +1471,7 @@ reloadcolors(void)
 	}
 	systraycolors();
 	publishbarcolor();
+	placebars();
 	drawbars();
 }
 
@@ -1807,6 +1809,7 @@ setup(void)
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;
 	bh = drw->fonts->h + barpadding;
+	tagcolorsload(); /* also the place of the bar */
 	updategeom();
 	/* init atoms */
 	utf8string = XInternAtom(dpy, "UTF8_STRING", False);
@@ -1840,7 +1843,6 @@ setup(void)
 	scheme = ecalloc(LENGTH(colors), sizeof(Clr *));
 	appearance_load_user("bar");
 	schemesinit();
-	tagcolorsload();
 	publishbarcolor();
 	/* init bars */
 	updatebars();

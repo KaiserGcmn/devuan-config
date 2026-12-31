@@ -2,6 +2,7 @@
 
 /* choice.c */
 void choice_read(void);
+int choice_place(const char *name);
 int choice_hidden(const char *name);
 const char *choice_format(const char *name, const char *usual);
 

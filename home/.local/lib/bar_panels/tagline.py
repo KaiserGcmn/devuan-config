@@ -1,4 +1,4 @@
-"""Colours of their own for the numbers of the workspaces in the bar. dwm reads them from a small file
+"""Colours of their own for the numbers of the workspaces, and the place of the bar. dwm reads them from a small file
 (~/.local/src/desktop-patches/dwm/tagcolors.h) when it starts and when it is told. This module needs no GTK."""
 import os
 import subprocess
@@ -22,11 +22,12 @@ def fit(colour):
     return colors.fit('load_normal', colour.lower())
 
 
-def use(wish):
-    if wish:
+def use(wish, top=False):
+    if wish or top:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
         with open(FILE + '.new', 'w') as f:
-            f.write('# Written by the Settings window.\n' + ''.join('%s %s\n' % item for item in sorted(wish.items())))
+            f.write('# Written by the Settings window.\n' + 'bar top\n' * top
+                    + ''.join('%s %s\n' % item for item in sorted(wish.items())))
         os.replace(FILE + '.new', FILE)
     elif os.path.exists(FILE):
         os.remove(FILE)

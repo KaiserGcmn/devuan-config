@@ -47,12 +47,32 @@ usage(void)
 	die("usage: %s [-v] [-s] [-1]", argv0);
 }
 
+/* The panels from left to right: those without a name first, then the ones that were put in an
+ * order, then the others as in config.h. */
+static void
+put_in_order(size_t *order)
+{
+	int place[LEN(args)], here;
+	size_t i, j;
+
+	for (i = 0; i < LEN(args); i++) {
+		here = !args[i].name ? -1 : choice_place(args[i].name) >= 0 ?
+			choice_place(args[i].name) : 1000 + (int)i;
+		for (j = i; j > 0 && place[j - 1] > here; j--) {
+			place[j] = place[j - 1];
+			order[j] = order[j - 1];
+		}
+		place[j] = here;
+		order[j] = i;
+	}
+}
+
 int
 main(int argc, char *argv[])
 {
 	struct sigaction act;
 	struct timespec start, current, diff, intspec, wait;
-	size_t i, len;
+	size_t i, n, len, begin, start_of, order[LEN(args)];
 	int sflag, ret;
 	char status[MAXLEN];
 	const char *res;
@@ -86,27 +106,40 @@ main(int argc, char *argv[])
 		die("XOpenDisplay: Failed to open display");
 
 	choice_read();
+	put_in_order(order);
 	do {
 		if (changed) {
 			changed = 0;
 			choice_read();
+			put_in_order(order);
 		}
 		if (clock_gettime(CLOCK_MONOTONIC, &start) < 0)
 			die("clock_gettime:");
 
 		status[0] = '\0';
-		for (i = len = 0; i < LEN(args); i++) {
+		for (n = len = 0; n < LEN(args); n++) {
+			i = order[n];
 			if (choice_hidden(args[i].name))
 				continue;
 			if (!(res = args[i].func(args[i].func == datetime ?
 			                         choice_format(args[i].name, args[i].args) : args[i].args)))
 				res = unknown_str;
 
+			/* '|' stands between the panels, whatever their order is */
+			start_of = len;
+			if (len && len + 1 < sizeof(status))
+				status[len++] = '|';
+			begin = len;
 			if ((ret = esnprintf(status + len, sizeof(status) - len,
 			                     args[i].fmt, res)) < 0)
 				break;
 
 			len += ret;
+			while (len > begin && status[len - 1] == '|')
+				len--;
+			if (len == begin)
+				len = start_of;
+			status[len] = '\0';
 		}
 
 		if (sflag) {

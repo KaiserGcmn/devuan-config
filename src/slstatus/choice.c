@@ -4,6 +4,7 @@
  *   hide cpu
  *   date %a %d %b
  *   time %H:%M
+ *   order time date battery ram cpu
  * The names are those in config.h. Without the file everything is as in config.h. It is read at the
  * start and at every SIGUSR1. */
 #include <stdio.h>
@@ -18,6 +19,7 @@ static struct {
 	char word[8], name[16], value[64];      /* "hide" and a name, or "" and a name with its format */
 } choice[CHOICES];
 static size_t choices;
+static char order[64];                          /* " time date ": the names from left to right */
 
 void
 choice_read(void)
@@ -28,6 +30,7 @@ choice_read(void)
 	int n;
 
 	choices = 0;
+	order[0] = '\0';
 	if (config && *config)
 		n = snprintf(path, sizeof(path), "%s/slstatus.conf", config);
 	else
@@ -40,7 +43,9 @@ choice_read(void)
 		if (line[0] == '#' || !(value = strchr(line, ' ')) || !value[1] || strchr(line, '|'))
 			continue;
 		*value++ = '\0';
-		if (!strcmp(line, "hide")) {
+		if (!strcmp(line, "order")) {
+			snprintf(order, sizeof(order), " %.60s ", value);
+		} else if (!strcmp(line, "hide")) {
 			snprintf(choice[choices].word, sizeof(choice->word), "hide");
 			snprintf(choice[choices].name, sizeof(choice->name), "%.15s", value);
 			choice[choices++].value[0] = '\0';
@@ -51,6 +56,17 @@ choice_read(void)
 		}
 	}
 	fclose(f);
+}
+
+/* The place of a panel in the order that was chosen; -1 if it is not named there. */
+int
+choice_place(const char *name)
+{
+	char word[20];
+	const char *found;
+
+	snprintf(word, sizeof(word), " %.15s ", name);
+	return (found = strstr(order, word)) ? (int)(found - order) : -1;
 }
 
 int

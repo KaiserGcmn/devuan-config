@@ -54,6 +54,8 @@ def look(kind, text):
                 return place(top, label)
             if not isinstance(label, Gtk.Label) or label.get_text() != text:
                 continue
+            if kind == 'text':
+                return place(top, label)
             w = label
             while w is not None:
                 if kind == 'row' and (isinstance(w, Gtk.ListBoxRow) or w.get_style_context().has_class('qs-row')):
@@ -234,6 +236,13 @@ class Room(desk.Desk):
 
     def tap(self, x, y):
         self.click(460 + x, 210 + y)
+        time.sleep(0.25)
+
+    def beside(self, text, x, y):
+        """A click at x of the window, y below the upper edge of this text; the page scrolls to it."""
+        self.ask('text', text)
+        time.sleep(0.15)
+        self.click(460 + x, self.ask('text', text)[1] + y)
         time.sleep(0.25)
 
     def say(self, good, text):

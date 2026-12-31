@@ -5,7 +5,7 @@
 static const unsigned int borderpx  = 0;        /* no window borders */
 static const unsigned int snap      = 32;       /* snap pixel */
 static const int showbar            = 1;        /* 0 means no bar */
-static const int topbar             = 0;        /* 0 means bottom bar */
+static int topbar                   = 0;        /* 0 means bottom bar; the settings window can change it, see tagcolors.h */
 static const int barpadding         = 6;        /* bar height: font height plus this */
 static const int statuspadding      = 6;        /* left and right of every panel */
 static const int statusgap          = 3;        /* between two panels */

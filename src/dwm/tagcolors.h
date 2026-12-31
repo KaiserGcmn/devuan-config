@@ -1,7 +1,8 @@
-/* Colours of their own for the numbers of the workspaces (2026-12-31), chosen on the Bar page of the
- * settings window. dwm.c includes this file.
+/* What is chosen on the Bar page of the settings window: colours of their own for the numbers of the
+ * workspaces (2026-12-31) and the place of the bar (2027-01-01). dwm.c includes this file.
  *
  *   3 #dba94f     number 3, in $XDG_CONFIG_HOME/dwm-tags.conf, else below ~/.config
+ *   bar top       the bar is at the upper edge of the screen
  *
  * The number, the mark below it while it has windows, and the line above the one that is shown
  * have the colour. Any other line is ignored; without the file all are as the rest of the bar.
@@ -18,7 +19,11 @@ tagcolorsload(void)
 	char path[4096], line[64], name[8];
 	FILE *f;
 	int i, n;
+	static int usual = -1;
 
+	if (usual < 0)
+		usual = topbar;
+	topbar = usual;
 	for (i = 0; i < LENGTH(tags); i++) {
 		if (tagcolored[i])
 			drw_clr_free(drw, &tagcolor[i]);
@@ -31,6 +36,8 @@ tagcolorsload(void)
 	if (n < 0 || (size_t)n >= sizeof(path) || !(f = fopen(path, "re")))
 		return;
 	for (n = 0; n < 100 && fgets(line, sizeof(line), f); n++) {
+		if (!strncmp(line, "bar top", 7))
+			topbar = 1;
 		if (sscanf(line, "%d %7s", &i, name) != 2 || i < 1 || i > LENGTH(tags)
 		|| strlen(name) != 7 || appearance_parse(name) < 0)
 			continue;
@@ -40,6 +47,27 @@ tagcolorsload(void)
 		tagcolored[i] = 1;
 	}
 	fclose(f);
+}
+
+/* Puts the bars where they are wanted now. */
+void
+placebars(void)
+{
+	Monitor *m;
+	int moved = 0;
+
+	for (m = mons; m; m = m->next) {
+		if (m->topbar == topbar)
+			continue;
+		m->topbar = topbar;
+		updatebarpos(m);
+		resizebarwin(m);
+		moved = 1;
+	}
+	if (moved) {
+		updatesystray();
+		arrange(NULL);
+	}
 }
 
 /* The colours for number i, in the scheme that it would have otherwise. */

@@ -23,7 +23,7 @@ DEFAULTS = {
     'popup_place': 'top-right', 'popup_time': 8, 'popup_quiet': [],
     'screens': {},                              # name and number of the screen: [size, rate]
     'text_scale': 100, 'terminal_size': 0, 'pointer_size': 0,      # %, points, pixels; 0 is what ~/.Xresources says
-    'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True,
+    'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True, 'bar_order': [], 'bar_top': False,
     'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
     'sign_quick': 'power', 'sign_notif': 'bell', 'sign_tint': True,     # the two buttons in the bar (signs.py)
     'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
@@ -93,6 +93,8 @@ def valid(key, value):
         return isinstance(value, list) and all(isinstance(name, str) for name in value)
     if key in ('bar_hide', 'lock_hide'):
         return isinstance(value, list) and set(value) <= set(barline.PANELS if key == 'bar_hide' else LOCK_PARTS)
+    if key == 'bar_order':
+        return isinstance(value, list) and set(map(str, value)) <= set(barline.ORDER) and len(set(map(str, value))) == len(value)
     if key == 'bar_date':
         return value in barline.DATES
     if key == 'lock_plan':
@@ -124,15 +126,16 @@ def save(**changes):
         tell_login_screen()
     if 'lock_after' in changes:
         set_lock(changes['lock_after'])
-    if set(changes) & set(POPUPS):
+    if set(changes) & {*POPUPS, 'bar_top'}:
         wish = load()
         popups.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in ('popup_place', 'popup_time')),
-                   wish['popup_quiet'])
+                   wish['popup_quiet'], wish['bar_top'])
     if set(changes) & set(BAR):
         wish = load()
-        barline.use(wish['bar_hide'], wish['bar_date'], wish['bar_seconds'])
-    if 'tag_colours' in changes:
-        tagline.use(load()['tag_colours'])
+        barline.use(wish['bar_hide'], wish['bar_date'], wish['bar_seconds'], wish['bar_order'])
+    if set(changes) & {'tag_colours', 'bar_top'}:
+        wish = load()
+        tagline.use(wish['tag_colours'], wish['bar_top'])
     if set(changes) & set(LETTERS):
         wish = load()
         lettering.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in LETTERS),

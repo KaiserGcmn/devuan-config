@@ -74,13 +74,13 @@ try:
     r.say(len(seen) == len(signs.names('notif')), '%d for the notifications' % len(seen))
     desktop.save(sign_quick='power', sign_notif='bell')
     r.say(r.until(lambda: (quick(), notif()) == first) and r.chosen() == {}, 'and back')
-    r.tap(732, 583)
+    r.beside('Quick settings', 732, 17)
     r.say(r.until(lambda: r.chosen() == {'sign_quick': 'dots'}) and r.until(lambda: quick() != first[0]) and r.shows('Dots'), 'a click on the page')
-    r.tap(576, 583)
+    r.beside('Quick settings', 576, 17)
     r.say(r.until(lambda: quick() == first[0]) and r.chosen() == {}, 'and on the usual one')
 
     shape = paint('../Pictures/shape.png', 'RGBA', (0, 0, 0, 0), ((100, 50, 200, 150), (255, 0, 0, 255)))
-    r.tap(938, 583)
+    r.beside('Quick settings', 938, 17)
     dialog = lambda: r.do('xdotool', 'search', '--onlyvisible', '--name', '^Picture for the button$').stdout.split()
     r.until(dialog)
     room.time.sleep(0.6)
@@ -127,15 +127,15 @@ try:
     r.press('row', 'Form of the date')          # the page is made anew
     r.press('row', 'Form of the date')
     r.picture('signs-three')
-    r.tap(938, 583)
+    r.beside('Quick settings', 938, 17)
     r.say(not dialog(), 'no fourth one')
     drawn = quick()
-    r.tap(899, 570)                             # the cross of the last one
+    r.beside('Quick settings', 899, 4)                             # the cross of the last one
     r.say(r.until(lambda: signs.own('quick') == mine[:2]) and r.chosen()['sign_quick'] == mine[0] and quick() == drawn, 'the cross removes one that is not used')
-    r.tap(847, 570)
+    r.beside('Quick settings', 847, 4)
     r.say(r.until(lambda: signs.own('quick') == mine[1:2]) and r.until(lambda: quick() == first[0]) and r.chosen() == {},
           'and the one in use: the usual symbol is back')
-    r.tap(899, 570)
+    r.beside('Quick settings', 899, 4)
     r.say(r.until(lambda: signs.own('quick') == []) and r.chosen() == {}, 'and the last one')
     r.picture('signs-none')
     os.makedirs(signs.FOLDER, exist_ok=True)
