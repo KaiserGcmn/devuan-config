@@ -49,6 +49,14 @@ def look(kind, text):
         shown = [w for w in all_widgets(top) if w.get_mapped() and w.get_child_visible()]
         if kind == 'texts':
             return [w.get_text() for w in shown if isinstance(w, Gtk.Label)]
+        if kind == 'below':             # how much of the page that is seen lies below the end that it can be moved to
+            below = 0
+            for w in shown:
+                if isinstance(w, Gtk.ScrolledWindow):
+                    inside = w.get_child().get_child()
+                    ends = [c.translate_coordinates(inside, 0, c.get_allocated_height())[1] for c in all_widgets(inside) if c.get_mapped()]
+                    below = max([below] + [end - round(w.get_vadjustment().get_upper()) for end in ends])
+            return below
         if kind == 'cut':               # texts that have less room than they need, on the page that is seen
             return [w.get_text() for w in shown if isinstance(w, Gtk.Label) and w.get_line_wrap() and (
                 w.get_layout().is_ellipsized() or w.get_layout().get_pixel_size()[1] > w.get_allocated_height())]

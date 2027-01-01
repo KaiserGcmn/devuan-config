@@ -202,6 +202,11 @@ class Clamp(Gtk.Bin):
     """Its content is not wider than WIDEST and stands in the middle."""
     __gtype_name__ = 'SettingsClamp'
 
+    def do_get_request_mode(self):
+        """GTK asks only once, for a page that is not seen yet before it is filled. Left to GTK the answer is then
+        that the height never changes, and the end of a page with texts that wrap is cut off."""
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
     def do_get_preferred_height_for_width(self, width):
         """Text that wraps needs more lines in the width that it gets than in the one of the window."""
         child = self.get_child()
