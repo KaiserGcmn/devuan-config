@@ -1,0 +1,26 @@
+### PulseAudio startup script: the distribution defaults plus two changes.
+.include /etc/pulse/default.pa
+
+### Keep sinks open when idle, but let the built-in microphones close.
+### Waking the SOF speaker sink from suspend costs about 110 ms, so notification,
+### volume and USB sounds after a quiet moment started late. An open microphone,
+### on the other hand, keeps the capture hardware running all the time.
+### module-suspend-on-idle is reloaded with a one-year default timeout (in effect
+### never) and a 5 s timeout on the two built-in microphones only. The module
+### reads that property when it first sees a device, so it is set before loading.
+### Sources created later (USB/Bluetooth mics, a card profile change) stay open,
+### as before. A failure here must not stop the sound server from starting.
+.nofail
+unload-module module-suspend-on-idle
+update-source-proplist alsa_input.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Mic1__source module-suspend-on-idle.timeout=5
+update-source-proplist alsa_input.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Mic2__source module-suspend-on-idle.timeout=5
+load-module module-suspend-on-idle timeout=31536000
+.fail
+
+### Headphones that are connected get the sound at once (Bluetooth, USB).
+### PulseAudio does that by itself only as long as no output was ever chosen by
+### hand; after that it stays with the chosen one. Choosing another output while
+### they are connected still works. Screens (HDMI) do not take the sound.
+.ifexists module-switch-on-connect.so
+load-module module-switch-on-connect
+.endif

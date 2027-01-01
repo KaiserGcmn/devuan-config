@@ -23,6 +23,7 @@
 ~/.config/gtk-3.0/settings.ini
 ~/.config/gtk-4.0/settings.ini
 ~/.config/mimeapps.list
+~/.config/pulse/default.pa
 ~/.config/qimgv/qimgv.conf
 ~/.config/qimgv/theme.conf
 ~/.config/qt5ct

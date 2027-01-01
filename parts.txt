@@ -17,6 +17,7 @@ home/.config/flameshot
 home/.config/fontconfig
 home/.config/gtk-3.0
 home/.config/gtk-4.0
+home/.config/pulse
 home/.config/qt5ct
 home/.config/xsettingsd
 home/.local/bin/appearance
