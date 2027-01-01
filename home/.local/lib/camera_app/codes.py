@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 import gi
 
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import GdkPixbuf, GLib, Gst
+from gi.repository import GdkPixbuf, Gst
 
 Gst.init(None)
 LARGEST = 2400          # pixels; a larger picture is made smaller first

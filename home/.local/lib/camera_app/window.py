@@ -22,11 +22,11 @@ from .preview import Preview
 from .recorder import HARDWARE, Recorder, prepare
 from .zoom import Zoom
 try:
-    from . import clean, document
+    from . import clean, document, light
     from .page import Editor
-except ImportError as e:            # no Pillow: no documents, and a photo is one picture of the camera
+except ImportError as e:            # no Pillow: no documents, no light for a spot, and a photo is one picture of the camera
     print('camera: %s' % e, file=sys.stderr)
-    clean = document = None
+    clean = document = light = None
 
 CHOICES = os.path.join(STATE, 'camera-window.json')
 MODES = (('photo', 'Photo'), ('video', 'Video'), ('qr', 'QR code')) + ((('doc', 'Document'),) if document else ())
@@ -36,6 +36,7 @@ SCANS = 3               # pictures a second that are searched for a QR code
 REST = 1500             # ms; then the camera rests if the window cannot be seen
 STEP = 1.15             # zoom of one click of the wheel
 PAD_STEP = 1.05         # the same for a touchpad: two fingers make about six steps on 10 mm
+STILL = 6               # pixels that the pointer may move during a click
 
 CSS = b"""
 window.camera { background-color: #0a0c0f; }
@@ -153,6 +154,9 @@ class Window(Gtk.ApplicationWindow):
         self.sleeping = self.fitting = 0
         self.room = 1280, 720           # of the preview
         self.zoom, self.dragged = Zoom(), None      # dragged: where the pointer was
+        self.pressed = None             # where a click began
+        self.worth = None               # what it has learned about the light of the room
+        self.light = self.spot_box = None       # sets the light for the spot that was clicked; the spot, also while the camera rests
         self.taking = False             # the pictures for one photo are on their way
         self.cleaning = 0               # photos that are being put together
         self.pinched = None             # the zoom when two fingers began to move apart or together
@@ -197,6 +201,10 @@ class Window(Gtk.ApplicationWindow):
         self.zoomed = button('', lambda: self.set_zoom(1), 'cam-zoom')
         self.zoomed.set_tooltip_text('Show the whole picture (0)')
         self.zoomed.set_can_focus(False)
+        self.lit = button('Light: spot', self.end_light, 'cam-zoom')
+        self.lit.set_tooltip_text('The light is set for the spot that you clicked. Click here to let the camera choose again (L)')
+        self.lit.set_can_focus(False)
+        self.lit.connect('enter-notify-event', lambda *_: self.light and self.preview.show_spot(self.spot_box, self.light.done))
         self.blank = ui.text_label('Nothing to see: the cover of the camera may be closed, or it is too dark.', 0.5, 'cam-hint')
         self.face = Gtk.Overlay()
         self.face.add(self.pages)
@@ -205,8 +213,16 @@ class Window(Gtk.ApplicationWindow):
                         (self.hint, middle, end), (self.blank, middle, end)):
             self.lay_over(w, x, y)
             self.face.set_overlay_pass_through(w, True)
-        self.lay_over(self.zoomed, start, start)
-        ui.margins(self.zoomed, 14, 0, 0, 14)
+        signs = Gtk.Box(spacing=8)
+        for w in (self.zoomed, self.lit):
+            w.show_all()
+            w.hide()
+            w.set_no_show_all(True)
+            signs.pack_start(w, False, False, 0)
+        signs.set_halign(start)
+        signs.set_valign(start)
+        self.face.add_overlay(signs)
+        ui.margins(signs, 14, 0, 0, 14)
         ui.margins(self.time, 14, 0, 0, 0)
         ui.margins(self.hint, 0, 0, 14, 0)
         ui.margins(self.blank, 0, 0, 56, 0)
@@ -286,7 +302,7 @@ class Window(Gtk.ApplicationWindow):
                                              ((True, 'Smooth'), (False, 'Bright')), lambda on: self.choose(smooth=on))
         lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for w in (ui.text_label('Picture', 0.0, 'cam-title'), self.sliders, mains, dark, *((photos,) if clean else ()),
-                  button('Back to normal', lambda: self.choose(picture={}), 'qs-btn')):
+                  button('Back to normal', lambda: (self.end_light(), self.choose(picture={})), 'qs-btn')):
             lines.pack_start(w, False, False, 0)
         page = Gtk.ScrolledWindow()         # in a small window it is higher than the picture
         page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -421,6 +437,9 @@ class Window(Gtk.ApplicationWindow):
         if not values:
             return
         self.choice.update(values)
+        if 'mains' in values and self.light:    # it counts in flickers of the lamp
+            self.light = None
+            self.set_light(self.spot_box)
         if not self.writing:                    # a slider that is moved asks for this very often
             self.writing = GLib.timeout_add(400, self.write_choices)
         if self.controls and values.keys() & {'picture', 'mains', 'smooth'}:
@@ -454,10 +473,11 @@ class Window(Gtk.ApplicationWindow):
         for buttons, value in ((self.mains, c['mains']), (self.cleans, c['clean']), (self.smooths, c['smooth'])):
             for name, b in buttons.items():
                 ui.set_class(b, 'on', name == value)
+        self.lit.set_visible(live and self.light is not None)
         for group, (buttons, sliders) in self.by_hand.items():
             hand = is_by_hand(c['picture'], group)
             for name, b in buttons.items():
-                ui.set_class(b, 'on', name == hand)
+                ui.set_class(b, 'on', name == hand and not (group == 'exposure' and self.light))
             sliders.set_visible(hand)
         self.settings.set_sensitive(live)
         ui.set_class(self.settings, 'on', self.settings_card.get_visible())
@@ -498,8 +518,55 @@ class Window(Gtk.ApplicationWindow):
                 self.by_hand[group] = buttons, box
                 row.set_margin_top(6)
                 self.sliders.pack_start(row, False, False, 0)
+                if group == 'exposure' and light:
+                    self.sliders.pack_start(ui.text_label('Or click into the picture: right for that spot', 0.0, 'cam-name'), False, False, 0)
                 self.sliders.pack_start(box, False, False, 0)
         self.sliders.show_all()
+
+    # -------- the light for a spot
+    def set_light(self, box):
+        """box: a part of the camera's picture, as in Zoom.part(). Nothing happens with a camera whose exposure cannot be set."""
+        if not light or not self.controls or 'exposure' not in self.controls.alone:
+            return
+        picture = self.choice['picture']
+        if self.light is None:
+            hand = (picture['time'], picture.get('gain', 0)) if 'time' in picture else None
+            self.light = light.Light(self.controls.ranges, self.choice['mains'], hand, self.worth)
+            if is_by_hand(picture, 'exposure'):         # from now on the spot decides
+                self.choice['picture'] = remembered(picture)
+        self.spot_box = box
+        self.light.aim(box)
+        self.preview.show_spot(box, False)
+        self.show_choices()
+
+    def on_light(self, now, found):
+        """After a picture that was looked at."""
+        if now is not self.light:           # it has ended meanwhile
+            return False
+        if found == light.LOST:
+            self.end_light()
+        elif found == light.WRITE:
+            try:
+                self.controls.write_light(now.values(), self.choice['mains'])
+            except OSError as e:
+                self.show_error('The camera did not take the setting: %s' % e.strerror)
+                self.end_light()
+            now.written(self.pipe.get_current_running_time() if self.pipe else None)
+        if now.done and self.preview.spot and not self.preview.ready:
+            self.preview.show_spot(self.spot_box, True)
+        return False
+
+    def forget_light(self):
+        self.worth = self.light and self.light.worth or self.worth
+        self.light = self.spot_box = self.preview.spot = None
+
+    def end_light(self):
+        """The camera decides by itself again."""
+        if self.light:
+            self.forget_light()
+            if self.controls:
+                self.write_controls()
+            self.show_choices()
 
     def add_slider(self, box, key, name, names):
         if not self.controls or key not in self.controls.ranges:
@@ -530,8 +597,12 @@ class Window(Gtk.ApplicationWindow):
         keys = [key for name, _n, _c, _v, sliders in BY_HAND if name == group for key, _name, _number in sliders
                 if key in self.controls.ranges]
         picture = {k: v for k, v in self.choice['picture'].items() if k not in keys}
+        now = self.choice['picture']
+        if group == 'exposure' and self.light:
+            now = self.light.values()       # by hand it goes on from there
+            self.forget_light()
         if hand:
-            picture.update((k, self.choice['picture'].get(k, BEGIN.get(k, self.controls.ranges[k][2]))) for k in keys)
+            picture.update((k, now.get(k, BEGIN.get(k, self.controls.ranges[k][2]))) for k in keys)
             for k in keys:
                 self.scales[k].set_value(self.shown_value(k, picture[k]))
         self.choose(picture=picture)
@@ -553,8 +624,10 @@ class Window(Gtk.ApplicationWindow):
 
     def write_controls(self):
         picture = self.choice['picture']
+        if self.light:
+            self.light.compare_again()
         try:
-            self.controls.write(picture, self.choice['mains'], not self.choice['smooth'])
+            self.controls.write(dict(picture, **self.light.values()) if self.light else picture, self.choice['mains'], not self.choice['smooth'])
         except OSError as e:
             self.show_error('The camera did not take the setting: %s' % e.strerror)
         for key, scale in self.scales.items():      # after "Back to normal"
@@ -644,6 +717,7 @@ class Window(Gtk.ApplicationWindow):
         self.fit()
         self.show_zoom()
         self.pipe.get_by_name('frames').connect('new-sample', self.on_frame)
+        pipe.get_by_name('t').get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, self.on_arrival)
         self.preview.attach(self.pipe.get_by_name('picture'))
         bus = self.pipe.get_bus()
         bus.add_signal_watch()
@@ -651,6 +725,8 @@ class Window(Gtk.ApplicationWindow):
         bus.connect('message::element', self.on_element)
         self.wanted = [lambda _jpeg: self.pages.set_visible_child_name('view')]     # show it once there is a picture
         self.looking = GLib.timeout_add(1000, self.look_for_cover)
+        if self.spot_box:                   # the camera has only rested
+            self.set_light(self.spot_box)
         self.show_choices()
         for branch in branches:         # the pictures may come already, so it has to be ready before it is linked
             branch.sync_state_with_parent()
@@ -740,20 +816,27 @@ class Window(Gtk.ApplicationWindow):
         return True
 
     def on_press(self, _w, e):
-        if self.pipe and e.button == 1 and self.zoom.near > 1 and self.pages.get_visible_child_name() == 'view':
-            self.dragged = self.spot(e)
+        if self.pipe and e.button == 1 and self.pages.get_visible_child_name() == 'view':
+            self.pressed = e.x_root, e.y_root
+            self.dragged = self.spot(e) if self.zoom.near > 1 else None
         return False
 
     def on_drag(self, _w, e):
-        if self.dragged and self.pipe:
+        if self.pressed and math.dist(self.pressed, (e.x_root, e.y_root)) > STILL:
+            self.pressed = None
+        if self.dragged and self.pipe and not self.pressed:
             (x, y), (was_x, was_y) = self.spot(e), self.dragged
             self.zoom.move(was_x - x, was_y - y)
             self.dragged = x, y
             self.show_zoom()
         return False
 
-    def on_release(self, *_):
-        self.dragged = None
+    def on_release(self, _w, e):
+        clicked, self.pressed, self.dragged = self.pressed, None, None
+        if clicked and e.button == 1 and self.pipe:
+            (x, y), (left, top, width, height) = self.spot(e), self.zoom.part()
+            if 0 <= x <= 1 and 0 <= y <= 1:         # not beside the picture
+                self.set_light(light and light.around(left + x * width, top + y * height, self.zoom.part()))
         return False
 
     # -------- nobody looks
@@ -800,7 +883,8 @@ class Window(Gtk.ApplicationWindow):
             self.pipe.set_state(Gst.State.NULL)
             self.pipe, self.wanted = None, []
             self.preview.clear()
-        self.controls = self.dragged = None
+        self.controls = self.dragged = self.pressed = self.light = self.preview.spot = None
+        self.lit.hide()
         self.blank.hide()
         self.zoomed.hide()
         self.show_settings(False)
@@ -829,10 +913,27 @@ class Window(Gtk.ApplicationWindow):
         self.caps = sample.get_caps()
         if recorder:
             recorder.add(buffer)
-        if self.wanted:
+        now = self.light
+        if self.wanted and not (self.taking and now and not now.done):      # a photo waits until the light is right
             wanted, self.wanted = self.wanted, []
             GLib.idle_add(self.hand_out, wanted, buffer.extract_dup(0, buffer.get_size()))
         return Gst.FlowReturn.OK
+
+    def on_arrival(self, _pad, info):
+        """Each picture, in the thread of the camera, before anybody gets it. When an exposure gets shorter, this camera sends one
+        that is broken off; the driver marks it. While the light for a spot is set, some are far too bright or dark."""
+        buffer, now = info.get_buffer(), self.light
+        if buffer.get_flags() & Gst.BufferFlags.CORRUPTED:
+            return Gst.PadProbeReturn.DROP
+        if now:
+            taken = buffer.pts if buffer.pts != Gst.CLOCK_TIME_NONE else None
+            if not (self.taking and now.done) and now.due(taken):       # the pictures for one photo have to be alike
+                found = now.look(buffer.extract_dup(0, buffer.get_size()))
+                if found or now.done and not self.preview.ready:
+                    GLib.idle_add(self.on_light, now, found, priority=GLib.PRIORITY_DEFAULT)
+            if now.hide:
+                return Gst.PadProbeReturn.DROP
+        return Gst.PadProbeReturn.OK
 
     def hand_out(self, wanted, jpeg):
         for act in wanted:
@@ -1098,7 +1199,7 @@ class Window(Gtk.ApplicationWindow):
         """The next picture is the photo, and it is saved at once. Then as many as it takes to replace it by
         a clean one; if the camera goes off before that, the first one stays. page(source): for a document."""
         box, got, many, path, until = self.zoom.box(), [], 1, None, 0
-        ours = {'time', 'brightness', 'gamma'} & set(self.choice['picture'])    # the user made it as bright as it is
+        ours = self.light or {'time', 'brightness', 'gamma'} & set(self.choice['picture'])      # the user made it as bright as it is
 
         def on_picture(jpeg):
             nonlocal many, path, until
@@ -1291,6 +1392,8 @@ class Window(Gtk.ApplicationWindow):
             self.choose(sound=not self.choice['sound'])
         elif key == Gdk.KEY_t and self.choice['mode'] != 'qr':
             self.next_timer()
+        elif key == Gdk.KEY_l and self.light:
+            self.end_light()
         elif key == Gdk.KEY_p and self.pipe:
             self.show_settings()
         elif key == Gdk.KEY_g:

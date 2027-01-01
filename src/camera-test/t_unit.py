@@ -1,6 +1,7 @@
 """Corners, pages, PDF, Wi-Fi codes and QR codes in files, without a window."""
 import io
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import time
 
 from papers import far, photo, sheet
 from desk import held, qr
-from camera_app import clean, controls, document
+from camera_app import clean, controls, document, modes
 from camera_app.codes import link_of, read_file, wifi_of
 from gi.repository import GLib
 from PIL import Image, ImageChops, ImageStat
@@ -19,6 +20,39 @@ def check(what, good, more=''):
 
 
 D = tempfile.mkdtemp(prefix='camera-test-')
+
+
+def camera(offers):
+    """A driver that answers as the kernel does; offers: {format: {(width, height): [(numerator, denominator)]}}."""
+    def ask(number, data):
+        index, code = struct.unpack_from('=I4s', data)
+        if number == modes.FORMATS:
+            assert code == struct.pack('=I', 1) and len(data) == 64
+            answer = 44, [struct.pack('=4s', c) for c in offers]
+        elif number == modes.SIZES:
+            assert len(data) == 44
+            answer = 8, [struct.pack('=III', 1, *size) for size in offers[code]]
+        else:
+            assert len(data) == 52
+            answer = 16, [struct.pack('=III', 1, *rate) for rate in offers[code][struct.unpack_from('=II', data, 8)]]
+        if index >= len(answer[1]):
+            raise OSError(22, 'no more')
+        data[answer[0]:answer[0] + len(answer[1][index])] = answer[1][index]
+    return ask
+
+
+FAST, SLOW = [(1, 30), (1, 15)], [(1, 5)]
+for name, offers, wanted in (
+        ('full HD as JPEG', {b'MJPG': {(640, 480): FAST, (1920, 1080): FAST}, b'YUYV': {(1920, 1080): SLOW}}, ('image/jpeg', 1920, 1080, (30, 1))),
+        ('only 720p', {b'YUYV': {(1280, 720): [(1, 10)], (640, 480): FAST}, b'MJPG': {(1280, 720): FAST, (640, 480): FAST}}, ('image/jpeg', 1280, 720, (30, 1))),
+        ('an old one without JPEG', {b'YUYV': {(1280, 720): [(1, 10)], (640, 480): FAST}}, ('video/x-raw,format=YUY2', 640, 480, (30, 1))),
+        ('only 60 a second', {b'MJPG': {(1920, 1080): [(1, 60)], (1280, 720): [(1, 60)]}}, ('image/jpeg', 1920, 1080, (60, 1))),
+        ('4K too', {b'MJPG': {(3840, 2160): FAST, (1920, 1080): [(1, 25)]}}, ('image/jpeg', 1920, 1080, (25, 1))),
+        ('only 4K', {b'H264': {(3840, 2160): FAST}, b'NV12': {(3840, 2160): FAST}}, ('video/x-raw,format=NV12', 3840, 2160, (30, 1))),
+        ('nothing that is known', {b'H264': {(1920, 1080): FAST}}, None)):
+    got = modes.best(modes.offered(camera(offers)))
+    check('a camera with %s: %s' % (name, got), got == wanted)
+check('a camera that is not there', modes.source('/nonexistent', 'usual %s') == 'usual /nonexistent')
 page, HD, PHONE = sheet(), (1920, 1080), (3000, 4000)
 cases = {'held straight': (page, [(640, 60), (1330, 70), (1320, 1030), (650, 1020)], HD, {}),
          'tilted back': (page, [(720, 90), (1240, 85), (1400, 1020), (560, 1030)], HD, {}),

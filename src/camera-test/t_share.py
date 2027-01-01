@@ -18,7 +18,7 @@ try:
     desk.check('back', desk.wait(lambda q: q['page'] == 'view' and q['on'], 4))
     desk.end(p)
     for kind, said in (('none', 'not connected to Wi-Fi'), ('wpa-eap', 'needs more than a password'), ('open', 'Everyone who sees it can join')):
-        p = desk.camera(1.2, OWN_WIFI=kind)
+        p = desk.camera(OWN_WIFI=kind)
         desk.key('w')
         desk.check('network %s: %s' % (kind, said), desk.wait(lambda q: said in ' '.join(q['texts']), 3), desk.texts())
         desk.end(p)

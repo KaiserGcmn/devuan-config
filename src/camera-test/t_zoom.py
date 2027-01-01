@@ -31,7 +31,9 @@ try:
     off = [apart(at(near, x, y + 7), at(photo, x // 2, y // 2)) for x in (60, 900, 1850) for y in (200, 500, 1000)]
     desk.check('the photo is the part that shows', photo.size == (960, 540) and max(off) < 6, (top, off))
     desk.drag(900, 500, 1300, 700)
-    moved = desk.screen('moved')
+    end = time.monotonic() + 3
+    while apart(at(near, 900, 500), at(moved := desk.screen('moved'), 1300, 700)) >= 4 and time.monotonic() < end:
+        time.sleep(0.05)            # it shows with the next picture
     desk.check('dragging moves the picture with the pointer', apart(at(near, 900, 500), at(moved, 1300, 700)) < 4, (at(near, 900, 500), at(moved, 1300, 700), desk.see()['zoom']))
     desk.drag(300, 300, 1800, 1000)
     desk.drag(300, 300, 1800, 1000)

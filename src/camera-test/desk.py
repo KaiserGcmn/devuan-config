@@ -18,9 +18,12 @@ REAL = os.path.expanduser('~')
 CHIP = os.environ.get('CHIP', '')      # 1: a hidden X server where the graphics chip draws by itself
 KEEP = os.environ.get('SHOTS')          # a folder for the pictures of the screen, if they are wanted
 PARENT = """import ctypes, time
+ctypes.CDLL(None).prctl(1, 15)        # it ends with the test, also when that is killed
 x = ctypes.CDLL('libX11.so.6'); x.XOpenDisplay.restype = ctypes.c_void_p
 d = ctypes.c_void_p(x.XOpenDisplay(None)); w = x.XCreateSimpleWindow(d, x.XDefaultRootWindow(d), 0, 0, 1920, 1200, 0, 0, 0)
 x.XSync(d, 0); print(w, flush=True); time.sleep(100000)"""
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # a test that is stopped cleans up as well
 
 
 class Desk:
@@ -31,7 +34,7 @@ class Desk:
         for d in ('run', 'bin', 'Pictures'):
             os.makedirs(os.path.join(self.home, d), 0o700)
         shutil.copytree(REAL + '/.themes', self.home + '/.themes', symlinks=True)     # not a link: appearance writes there
-        self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
+        self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': os.environ.get('ROOM_LANG') or 'en_US.UTF-8',
                     'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config', 'LOGIN_SCREEN_FOLDER': self.home,
                     'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'CHIP': CHIP, 'GDK_BACKEND': 'x11', 'REAL_USER': getpass.getuser()}
         if CHIP:                # Xephyr has no DRI3, so the graphics chip could not draw by itself there
@@ -47,16 +50,19 @@ class Desk:
             time.sleep(0.1)
         if CHIP:
             self.do('xrandr', '--output', 'XWAYLAND0', '--mode', '1920x1200')
-        bus = self.start(['dbus-daemon', '--session', '--nofork', '--print-address=1'], stdout=subprocess.PIPE,
+        bus = self.start(['dbus-daemon', '--session', '--nofork', '--address=unix:path=%s/bus' % self.home, '--print-address=1'], stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True)
         self.env['DBUS_SESSION_BUS_ADDRESS'] = bus.stdout.readline().strip()
         if sound == 'null':     # without its own server the tone would come out of the speakers
             self.env['PULSE_SERVER'] = 'unix:%s/pulse.sock' % self.home
-            self.start(['/usr/bin/pulseaudio', '-n', '--daemonize=no', '--exit-idle-time=-1', '--disable-shm', '-L', 'module-null-sink',
+            self.start(['/usr/bin/pulseaudio', '-n', '--daemonize=no', '--exit-idle-time=-1', '--disable-shm',
+                        '--realtime=no', '--high-priority=no',      # forty servers asking at once fill the limit of rtkit, which the real one needs too
+                        '-L', 'module-null-sink',
                         '-L', 'module-native-protocol-unix auth-anonymous=1 socket=%s/pulse.sock' % self.home], stderr=subprocess.DEVNULL)
         else:
             self.env.update(PULSE_SERVER='unix:/run/user/%d/pulse/native' % os.getuid(), PULSE_COOKIE=REAL + '/.config/pulse/cookie')
-        self.start([os.environ.get('DWM') or '/usr/local/bin/dwm'], stderr=subprocess.DEVNULL)
+        # with a bar as it is by itself: the places in the tests are those of its usual size
+        self.start([os.environ.get('DWM') or '/usr/local/bin/dwm'], dict(self.env, XDG_CONFIG_HOME=self.home + '/.config'), stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.do('xdotool', 'mousemove', '960', '600')
         self.muted('no')
@@ -67,7 +73,7 @@ class Desk:
         return p
 
     def do(self, *command):
-        return subprocess.run(command, env=self.env, capture_output=True, text=True)
+        return subprocess.run(command, env=dict(self.env, LC_ALL='en_US.UTF-8'), capture_output=True, text=True)      # a test reads the answer
 
     def camera(self, wait=None, **env):
         """Returns when the window shows the camera or says why not, or after so many seconds."""

@@ -1,6 +1,7 @@
 """The window of the `camera` command (2026-12-23).
 
 early.py     starts the camera before the window is there
+modes.py     which pictures the camera offers, and the best of them
 window.py    the window and its modes
 preview.py   the moving picture of the camera; direct.py lets the graphics chip draw it
 clean.py     one photo without grain out of several pictures

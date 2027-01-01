@@ -15,6 +15,7 @@ BEGIN = {'time': 333, 'gain': 100}      # near to what the camera does by itself
 TIMES = 10, 2500                        # 1 ms to a quarter of a second, in steps of 0.1 ms
 SHARES = 'time', 'gamma'                # their sliders move by shares, else half of it would be in the first tenth
 FORGET = 'time', 'gain'                 # not remembered for the next start
+LIFT = 'lift'                           # the gain while the exposure is automatic, see light.py
 MAINS = 0x980918                    # lamps flicker with the mains: 1 is 50 Hz, 2 is 60 Hz
 SLOWER = 0x9A0903                   # 1: in the dark the camera may expose longer and send fewer pictures (20 a second, not 30)
 QUERY, GET, SET = 0xC0445624, 0xC008561B, 0xC008561C    # VIDIOC_QUERYCTRL, VIDIOC_G_CTRL, VIDIOC_S_CTRL
@@ -39,6 +40,7 @@ class Controls:
         self.ranges = {}            # key: (lowest, highest, what it is if the user chooses nothing)
         self.alone = {}             # key of BY_HAND: the value with which the camera does it by itself
         self.slower = None          # what SLOWER was before, for the next program
+        self.known = {}             # {control: what was written last}
         fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
         try:
             for key, _name, number in SETTINGS:
@@ -78,28 +80,43 @@ class Controls:
         if found and not found[3] & not_with and found[0] < found[1]:
             self.ranges[key] = found[:3]
 
-    def values(self, picture, mains):
-        """What to write, in this order. picture: {key: value}; what is missing gets the camera's own value."""
+    def values(self, picture, mains, only=None):
+        """What to write, in this order. picture: {key: value}; what is missing gets the camera's own value.
+        only: a group of BY_HAND, and nothing else."""
         def value(key):
             low, high, own = self.ranges[key]
             return max(low, min(high, picture.get(key, own)))
-        found = [(number, value(key)) for key, _name, number in SETTINGS if key in self.ranges]
+        found = [(number, value(key)) for key, _name, number in SETTINGS if key in self.ranges] if only is None else []
         for group, _name, switch, by_hand, sliders in BY_HAND:
-            if group in self.alone:
+            if group in self.alone and only in (None, group):
                 hand = is_by_hand(picture, group)
                 if not hand and 'gain' in self.ranges and group == 'exposure':
-                    found.append((0x980913, self.ranges['gain'][2]))
+                    found.append((0x980913, picture.get(LIFT, self.ranges['gain'][2])))
                 found.append((switch, by_hand if hand else self.alone[group]))
                 if hand:
                     found += [(number, steady(value(key), mains) if key == 'time' else value(key))
                               for key, _name, number in sliders if key in self.ranges]
         return found
 
+    def write_light(self, picture, mains):
+        """Only what is new of the exposure and the gain, because each setting takes the camera up to 12 ms."""
+        fd = os.open(self.node, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            for number, value in self.values(picture, mains, 'exposure'):
+                if self.known.get(number) != value:
+                    fcntl.ioctl(fd, SET, struct.pack('Ii', number, value))
+                    self.known[number] = value
+                    if number == BY_HAND[0][2]:         # it has its own exposure in the meantime
+                        self.known.pop(BY_HAND[0][4][0][2], None)
+        finally:
+            os.close(fd)
+
     def write(self, picture, mains, slower=None):
         """slower: may the camera send fewer pictures in the dark? None: as it was before this program."""
         fd = os.open(self.node, os.O_RDWR | os.O_NONBLOCK)
         try:
-            for number, value in self.values(picture, mains):
+            self.known = dict(self.values(picture, mains))
+            for number, value in self.known.items():
                 fcntl.ioctl(fd, SET, struct.pack('Ii', number, value))
             try:
                 fcntl.ioctl(fd, SET, struct.pack('Ii', MAINS, 2 if mains == 60 else 1))

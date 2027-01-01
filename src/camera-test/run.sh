@@ -8,9 +8,11 @@
 cd "$(dirname "$0")" || exit 2
 logs=$(mktemp -d) || exit 2
 export PYTHONDONTWRITEBYTECODE=1
-for t in ${TESTS:-unit photo clean edge qr doc share zoom stress}; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
+case "${TESTS:-light}" in *light*) python3 t_light.py >"$logs/light" 2>&1 ;; esac      # alone, it only calculates
+for t in ${TESTS:-unit spot photo small clean edge qr doc share zoom stress}; do [ "$t" = light ] || python3 "t_$t.py" >"$logs/$t" 2>&1 & done
 wait
 [ "${1:-}" = real ] && python3 t_real.py >"$logs/real" 2>&1      # alone, because it measures the load
+[ "${1:-}" = real ] && python3 t_real_light.py >"$logs/real_light" 2>&1
 [ "${1:-}" = real ] && python3 t_early.py >"$logs/early" 2>&1
 cat "$logs"/* | grep -v '^ok '
 good=$(cat "$logs"/* | grep -c '^ok ')

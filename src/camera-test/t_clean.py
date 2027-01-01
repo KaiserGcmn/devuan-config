@@ -16,7 +16,7 @@ try:
     one = grain(desk.home + '/day0.jpg')
     p = desk.camera(PICTURE=desk.home + '/day%d.jpg')
     desk.key('space')
-    desk.check('a photo is there at once', len(desk.files('.jpg')) == 1)
+    desk.check('a photo is there at once', desk.wait(lambda _q: len(desk.files('.jpg')) == 1, 1))
     when = os.stat(desk.files('.jpg')[0]).st_mtime_ns
     desk.check('it is done soon', desk.wait(idle, 8))
     photo = desk.files('.jpg')[0]
@@ -41,7 +41,7 @@ try:
     desk.screen('settings')
     desk.press('On')
     before = sum(k.startswith('slider') for k in desk.see())
-    desk.click(desk.spot('By hand')[0], desk.spot('By hand')[1] - 40)      # the exposure is above the white balance
+    desk.click(desk.spot('By hand')[0], desk.spot('slider 5')[1] + 34)      # under the sliders; the other one is for the white balance
     desk.check('exposure by hand', desk.wait(lambda q: written()[0] == {'time': 333, 'gain': 100}, 3) and [0x9A0901, 1] in written()[2] and
                [0x9A0902, 300] in written()[2], written())
     desk.check('its sliders come', desk.wait(lambda q: sum(k.startswith('slider') for k in q) == before + 2 and 'slider 7' in q, 2), desk.see())

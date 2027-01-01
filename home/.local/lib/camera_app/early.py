@@ -15,6 +15,8 @@ from gi.repository import GLib, Gst
 
 from bar_panels.devices import CAMERA_SWITCH, camera_state
 
+from . import modes
+
 SOURCE = 'v4l2src name=source device=%s ! image/jpeg,width=1920,height=1080,framerate=30/1'
 # The driver says 16 to 235 for black to white, but the pictures use 0 to 255: they would get too dark.
 RANGE = ' ! capssetter caps=image/jpeg,colorimetry=1:4:7:1'
@@ -39,7 +41,7 @@ def camera_node():
 
 def new_pipeline(node):
     """The camera's pictures, ready for whoever wants them: a branch of the tee t."""
-    return Gst.parse_launch((SOURCE % node if '%s' in SOURCE else SOURCE) + RANGE + TEE)
+    return Gst.parse_launch((modes.source(node, SOURCE) if '%s' in SOURCE else SOURCE) + RANGE + TEE)
 
 
 def is_first():

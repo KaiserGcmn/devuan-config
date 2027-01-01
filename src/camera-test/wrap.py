@@ -20,6 +20,8 @@ if picture != 'camera':
     size = 'format=I420,width=1920,height=1080,framerate=30/1,colorimetry=(string)1:4:7:1'
     early.SOURCE = 'videotestsrc is-live=true pattern=smpte ! video/x-raw,%s ! timeoverlay font-desc="Sans 60" ! jpegenc' % size \
         if picture == 'bars' else \
+        __import__('camera_app.modes').modes.made('videotestsrc is-live=true pattern=smpte', ('video/x-raw,format=YUY2', 640, 480, (15, 1))) \
+        if picture == 'small' else \
         'multifilesrc location=%s start-index=0 stop-index=7 loop=true caps="image/jpeg,framerate=30/1" ! identity sleep-time=33000 ' \
         '! image/jpeg,width=1920,height=1080' % picture if '%' in picture else \
         'filesrc location=%s ! pngdec ! imagefreeze is-live=true ! videoconvert ! video/x-raw,%s ! jpegenc quality=92' % (picture, size)
@@ -37,7 +39,63 @@ if picture != 'camera':
         def write(self, picture, mains, slower=None):
             with open(HOME + '/controls', 'a') as f:
                 f.write(json.dumps([picture, mains, self.values(picture, mains), slower]) + '\n')
+            if picture_of_room:
+                picture_of_room.write({k: v for k, v in picture.items() if k in ('time', 'gain', 'lift')})
+
+        def write_light(self, picture, mains):
+            with open(HOME + '/controls', 'a') as f:
+                f.write(json.dumps([picture, mains, self.values(picture, mains, 'exposure'), 'light']) + '\n')
+            if picture_of_room:
+                picture_of_room.write(picture)
     window.Controls = Controls
+    picture_of_room = None
+    if picture == 'room':               # a dark room with a window at the right, and it answers to the settings
+        import threading
+        import time
+        import scene
+        picture_of_room = scene.Camera(scene.room(0.04, 16, 0, 16, 11, 1.0), 4, size=(1920, 1080))
+        early.SOURCE = 'appsrc name=made is-live=true do-timestamp=true format=time caps=image/jpeg,width=1920,height=1080,framerate=30/1'
+        ready = early.new_pipeline
+
+        def new_pipeline(node):
+            pipe = ready(node)
+
+            def push():
+                made = pipe.get_by_name('made')
+                while True:
+                    buffer = Gst.Buffer.new_wrapped(picture_of_room.picture())
+                    if picture_of_room.broken:
+                        buffer.set_flags(Gst.BufferFlags.CORRUPTED)
+                    if made.emit('push-buffer', buffer) not in (Gst.FlowReturn.OK, Gst.FlowReturn.FLUSHING):
+                        return
+                    time.sleep(0.02)
+            threading.Thread(target=push, daemon=True).start()
+            return pipe
+        early.new_pipeline = new_pipeline
+
+
+if os.environ.get('COUNT'):             # which pictures come, and how bright are those that the window shows?
+    import io
+    from PIL import Image, ImageStat
+    start = window.Window.start
+    counted = {'broken': 0, 'shown broken': 0, 'shown': []}
+
+    def started(self, node):
+        self.on_arrival = lambda pad, info, arrival=self.on_arrival: (came(info), arrival(pad, info))[1]
+        start(self, node)
+        self.shown.get_static_pad('sink').get_peer().get_parent().get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, shown)
+
+    def came(info):
+        counted['broken'] += bool(info.get_buffer().get_flags() & Gst.BufferFlags.CORRUPTED)
+
+    def shown(_pad, info):
+        buffer = info.get_buffer()
+        counted['shown broken'] += bool(buffer.get_flags() & Gst.BufferFlags.CORRUPTED)
+        image = Image.open(io.BytesIO(buffer.extract_dup(0, buffer.get_size())))
+        image.draft('L', (240, 135))
+        counted['shown'].append((round(buffer.pts / 1e6), round(ImageStat.Stat(image.convert('L')).mean[0])))
+        return Gst.PadProbeReturn.OK
+    window.Window.start = started
 
 
 class Saved:
@@ -91,6 +149,7 @@ def more(w, found):
         direct, crop = w.pipe and w.preview.direct, w.pipe and w.pipe.get_by_name('crop')
         found.update(on=w.pipe is not None and w.pipe.get_state(0)[1] == Gst.State.PLAYING, page=w.pages.get_visible_child_name(),
                      zoom=w.zoom.box(), fast=bool(direct) or 'memory:VAMemory' in (crop and crop.get_static_pad('src').get_current_caps() or Gst.Caps()).to_string(), direct=bool(direct),
+                     spot=w.light and [w.spot_box, w.light.values(), w.light.done], sign=w.preview.spot is not None, counted=os.environ.get('COUNT') and dict(counted, shown=counted['shown'][-300:]),
                      hidden=w.hidden, busy=w.taking or w.cleaning > 0, sheets=len(w.sheets), corners=w.editor and w.editor.corners,
                      preview=list(direct.size) if direct else [size.get_structure(0).get_int(k)[1] for k in ('width', 'height')] if size else None)
         if w.editor and w.editor.image:
