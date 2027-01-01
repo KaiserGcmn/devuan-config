@@ -9,7 +9,6 @@ from gi.repository import Gio, GLib
 from .common import STATE, spawn
 
 CLOCK = os.path.join(STATE, 'clock.json')     # see read_clock
-TIMER_SOUND = os.path.expanduser('~/customsounds/Notificationrecieved.mp3')
 
 
 def read_clock():
@@ -79,6 +78,5 @@ class TimerAlarm:
         timer.update(end=None, left=timer['length'])
         write_clock(data)
         spawn(['dunstify', '-a', 'clock-timer', 'Timer finished', text])
-        if os.path.exists(TIMER_SOUND):
-            spawn(['sh', '-c', 'for i in 1 2 3; do dwm-sound --client Timer -- "$1"; done', 'sh', TIMER_SOUND])
+        spawn(['sh', '-c', 'for i in 1 2 3; do dwm-sound timer; done'])
         return False

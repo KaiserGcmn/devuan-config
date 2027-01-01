@@ -1160,7 +1160,7 @@ other_logins() { # what a login on this computer goes through besides the passwo
 }
 
 finish_stage() { # the user name, the logins, the dunst settings, and the rights git does not keep
-	local user group others file names
+	local user group others file names version
 	user=$(id -un)
 	group=$(id -gn)
 	# not $USER, which scripts use
@@ -1178,7 +1178,14 @@ finish_stage() { # the user name, the logins, the dunst settings, and the rights
 	done
 	# Devuan's own dunst does not know the countdown of src/dunst-countdown.
 	if [ -f "$1/home/.config/dunst/dunstrc" ] && [ ! -x "$HOME/.local/bin/dunst" ]; then
-		sed -i '/^ *countdown_bar/d' "$1/home/.config/dunst/dunstrc"
+		sed -i '/^ *countdown_bar/d; /^ *pause_on_mouse_over/d' "$1/home/.config/dunst/dunstrc"
+	fi
+	# In fastfetch before 2.50, which Devuan 6 has, the parts of a bar had other names.
+	version=$(dpkg-query -W -f='${Version}' fastfetch 2>/dev/null) || version=
+	if [ -f "$1/home/.config/fastfetch/config.jsonc" ] && dpkg --compare-versions "${version:-2.40}" lt 2.50; then
+		sed -i 's/"char": { "elapsed": \("[^"]*"\), "total": \("[^"]*"\) }/"charElapsed": \1, "charTotal": \2/
+			s/"border": { "left": \("[^"]*"\), "right": \("[^"]*"\) }/"borderLeft": \1, "borderRight": \2/' \
+			"$1/home/.config/fastfetch/config.jsonc"
 	fi
 	# This runs again after the building, when it is known whether there is a glove.
 	if [ -f "$1/home/.xprofile" ]; then

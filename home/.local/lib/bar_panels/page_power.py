@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 from .common import esc, run_async, spawn  # noqa: E402
 from .power import (  # noqa: E402
     CARE_LIMIT, CHARGE_LIMIT, POWER, POWER_MODE, charge_limit, on_charger, power_icon, power_in_effect,
-    EVERYDAY, power_mode, power_order)
+    EVERYDAY, battery, power_about, power_mode, power_order)
 from .ui import margins, text_label  # noqa: E402
 
 SESSION_ACTIONS = (   # key, name, icon, what it does. Lock acts at once, the others ask first.
@@ -17,6 +17,27 @@ SESSION_ACTIONS = (   # key, name, icon, what it does. Lock acts at once, the ot
     ('reboot', 'Restart', 'system-reboot-symbolic', 'Close all programs and start again'),
     ('poweroff', 'Shut down', 'system-shutdown-symbolic', 'Close all programs and turn off'),
 )
+# The same with more words, for the settings window.
+SESSION_ABOUT = {
+    'lock': 'Your programs go on, and the screen opens again with your password. Alt+Ctrl+L does the same',
+    'logout': 'Closes all programs and goes back to the login screen. Save your work first; it asks once more',
+    'reboot': 'Closes all programs and starts the computer again. Save your work first; it asks once more',
+    'poweroff': 'Closes all programs and turns the computer off. Save your work first; it asks once more',
+}
+MODE_ABOUT = {
+    'auto': 'Follows the charger: Performance while it is connected, Power saver on battery. The best choice for every day',
+    'performance': 'Fast, but without the highest clock speeds: cooler and quieter than Turbo',
+    'saver': 'Less speed for more hours on battery. Enough for writing, reading and videos',
+    'turbo': 'All the speed there is, with the most heat and noise, for heavy work that takes long. It ends when the charger is unplugged and with a '
+             'restart',
+    'ultra': 'For an emergency: as Power saver, and the screen gets dim, the light of the keys goes off, wallpaper and lock screen turn black. '
+             'It ends when the charger is connected',
+}
+MODE_PLUGGED = {        # a computer without a battery
+    'auto': 'The usual choice: the same as Performance', 'saver': 'Less speed, but cooler and quieter',
+    'turbo': 'All the speed there is, with the most heat and noise, for heavy work that takes long. It ends with a restart',
+}
+PERFORMANCE_ALONE = 'All the speed there is, with more heat and noise'       # a computer without Turbo
 
 
 class PowerPages:
@@ -100,8 +121,12 @@ class PowerPages:
             status = self.care_error
         elif limit < 100:
             status = 'Charging stops at %d %%: the battery lasts more years' % limit
+            if self.BIG:
+                status += '. Switch it off before a long day without a charger'
         else:
             status = 'Off: charges to 100 %%. On: stops at %d %%' % CARE_LIMIT
+            if self.BIG:
+                status += ', which lets the battery last more years. Good if the charger is connected most of the time'
         line = margins(Gtk.Box(spacing=14), 8, 12, 8, 12)
         img = Gtk.Image.new_from_icon_name('battery-good-symbolic', Gtk.IconSize.BUTTON)
         img.set_pixel_size(18)
@@ -127,21 +152,34 @@ class PowerPages:
         box = self.power_box
         self.clear(box)
         now = self.power_busy or power_mode()
-        for mode in power_order():
-            name, _, about = POWER[mode]
+        modes, has_battery = power_order(), battery() is not None
+        for mode in modes:
+            name, about = POWER[mode][0], power_about(mode)
+            long = not has_battery and MODE_PLUGGED.get(mode) or MODE_ABOUT[mode]
+            if mode == 'performance' and 'turbo' not in modes:
+                long = PERFORMANCE_ALONE
             here = mode == now
-            status = 'Switching...' if mode == self.power_busy else about
+            status = 'Switching...' if mode == self.power_busy else None if self.BIG else about
             self.row(box, power_icon(mode), name, status, False, lambda m=mode: self.set_power_mode(m), bold=here,
-                     mark='object-select-symbolic' if here else None)
+                     mark='object-select-symbolic' if here else None,
+                     about=long if self.BIG else None)
         if self.power_error:
             lab = margins(text_label("<span foreground='#e5646e'>%s</span>" % esc(self.power_error)), 10, 8, 4, 8)
             lab.set_ellipsize(Pango.EllipsizeMode.NONE)
             lab.set_line_wrap(True)
             box.pack_start(lab, False, False, 0)
         self.care_row(box)
-        self.note(box, ('On the charger now.' if on_charger() else 'On battery now.')
-                  + ' Super+P goes through Auto, Performance and Power saver. Turbo ends when the charger is '
-                  'unplugged and with a restart, Ultra saver when the charger is connected. The other choices stay.')
+        words = ['On the charger now.' if on_charger() else 'On battery now.'] if has_battery else []
+        words.append('Super+P goes through Auto, Performance and Power saver.')
+        if self.BIG:                # each mode says when it ends
+            ends = ' and '.join(POWER[mode][0] for mode in ('turbo', 'ultra') if mode in modes)
+            words.append(('Except for %s, your' % ends if ends else 'Your') + ' choice stays, also after a restart.')
+        elif has_battery:
+            words.append('Turbo ends when the charger is unplugged and with a restart, Ultra saver when the charger is connected. '
+                         'The other choices stay.' if 'turbo' in modes else 'Ultra saver ends when the charger is connected. The other choices stay.')
+        elif 'turbo' in modes:
+            words.append('Turbo ends with a restart. The other choices stay.')
+        self.note(box, ' '.join(words))
         self.power_sig = self.power_signature()
         box.show_all()
         self.fit()
@@ -174,7 +212,8 @@ class PowerPages:
         self.clear(box)
         for key, name, icon, about in SESSION_ACTIONS:
             opened = key == self.session_open
-            outer = self.row(box, icon, name, about, opened, lambda k=key: self.session_click(k))
+            outer = self.row(box, icon, name, None if self.BIG else about, opened, lambda k=key: self.session_click(k),
+                             about=SESSION_ABOUT[key] if self.BIG else None)
             if opened:
                 self.actions(outer, [(name, True, lambda k=key: self.session_do(k)),
                                      ('Cancel', False, lambda k=key: self.session_click(k))],

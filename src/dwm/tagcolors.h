@@ -1,13 +1,29 @@
 /* What is chosen on the Bar page of the settings window: colours of their own for the numbers of the
- * workspaces (2026-12-31) and the place of the bar (2027-01-01). dwm.c includes this file.
+ * workspaces (2026-12-31), the place and the size of the bar, and on the page Windows how the windows
+ * are laid out (2027-01-01). dwm.c includes this file.
  *
- *   3 #dba94f     number 3, in $XDG_CONFIG_HOME/dwm-tags.conf, else below ~/.config
- *   bar top       the bar is at the upper edge of the screen
+ *   3 #dba94f        number 3, in $XDG_CONFIG_HOME/dwm-tags.conf, else below ~/.config
+ *   bar top          the bar is at the upper edge of the screen
+ *   bar height 34    pixels; without this line as the text needs it
+ *   bar text 14      points
+ *   bar symbols 20   pixels
+ *   window layout mono   tile, float or mono, for workspaces without windows
+ *   window main 60   percent of the screen for the main window
+ *   window gap 8     pixels between two windows, and around them if there is more than one
+ *   window new last  a new window comes after the others, not in the main place
+ *   window follow no the window under the pointer is not active before it is clicked
  *
  * The number, the mark below it while it has windows, and the line above the one that is shown
  * have the colour. Any other line is ignored; without the file all are as the rest of the bar.
  * It is read again together with the other colours (_APPEARANCE_CHANGED).
+ *
+ * The bar is never lower than what stands in it. bar_panels/tagline.py counts in the same way.
  */
+
+static int barwish, textwish;   /* height and size of the text, 0 for the usual one */
+static int usedgap;             /* what the windows have now, see placewindows() */
+static float usedmain;
+static const Layout *usedlayout;
 
 static Clr tagcolor[LENGTH(tags)];
 static int tagcolored[LENGTH(tags)];
@@ -19,11 +35,18 @@ tagcolorsload(void)
 	char path[4096], line[64], name[8];
 	FILE *f;
 	int i, n;
-	static int usual = -1;
+	static int usual = -1, usualsymbols;
 
-	if (usual < 0)
+	if (usual < 0) {
 		usual = topbar;
+		usualsymbols = symbolsize;
+	}
 	topbar = usual;
+	symbolsize = usualsymbols;
+	barwish = textwish = gappx = newlast = 0;
+	follow = 1;
+	mainwish = mfact;
+	firstlayout = &layouts[0];
 	for (i = 0; i < LENGTH(tags); i++) {
 		if (tagcolored[i])
 			drw_clr_free(drw, &tagcolor[i]);
@@ -38,6 +61,24 @@ tagcolorsload(void)
 	for (n = 0; n < 100 && fgets(line, sizeof(line), f); n++) {
 		if (!strncmp(line, "bar top", 7))
 			topbar = 1;
+		if (sscanf(line, "bar height %d", &i) == 1 && i >= 16 && i <= 100)
+			barwish = i;
+		if (sscanf(line, "bar text %d", &i) == 1 && i >= 6 && i <= 40)
+			textwish = i;
+		if (sscanf(line, "bar symbols %d", &i) == 1 && i >= 8 && i <= 64)
+			symbolsize = i;
+		if (!strncmp(line, "window layout float", 19))
+			firstlayout = &layouts[1];
+		if (!strncmp(line, "window layout mono", 18))
+			firstlayout = &layouts[2];
+		if (sscanf(line, "window main %d", &i) == 1 && i >= 5 && i <= 95)
+			mainwish = i / 100.0;
+		if (sscanf(line, "window gap %d", &i) == 1 && i >= 0 && i <= 100)
+			gappx = i;
+		if (!strncmp(line, "window new last", 15))
+			newlast = 1;
+		if (!strncmp(line, "window follow no", 16))
+			follow = 0;
 		if (sscanf(line, "%d %7s", &i, name) != 2 || i < 1 || i > LENGTH(tags)
 		|| strlen(name) != 7 || appearance_parse(name) < 0)
 			continue;
@@ -49,25 +90,93 @@ tagcolorsload(void)
 	fclose(f);
 }
 
-/* Puts the bars where they are wanted now. */
+/* The fonts of config.h in the size that is wanted, and the height that follows from it. Returns
+ * whether the bar has another height now. */
+int
+sizebar(void)
+{
+	static int used;        /* size of the text that was loaded, 0 for the one of config.h */
+	static char names[LENGTH(fonts)][128];
+	const char *wanted[LENGTH(fonts)], *size;
+	const int old = bh;
+	Fnt *before = drw->fonts;
+	int i;
+
+	if (textwish != used) {
+		for (i = 0; i < LENGTH(fonts); i++) {
+			wanted[i] = fonts[i];
+			if (textwish && (size = strstr(fonts[i], ":size="))) {
+				snprintf(names[i], sizeof(names[i]), "%.*s:size=%d%s", (int)(size - fonts[i]),
+				         fonts[i], textwish, size + 6 + strspn(size + 6, "0123456789."));
+				wanted[i] = names[i];
+			}
+		}
+		if (drw_fontset_create(drw, wanted, LENGTH(wanted)))
+			drw_fontset_free(before);
+		else
+			drw->fonts = before;
+		used = textwish;
+	}
+	lrpad = drw->fonts->h;
+	bh = MAX(barwish ? barwish : (int)drw->fonts->h + barpadding, MAX((int)drw->fonts->h, symbolsize + 2) + 2);
+	return bh != old;
+}
+
+/* Puts the bars where they are wanted now, in the size that is wanted. */
 void
 placebars(void)
 {
 	Monitor *m;
 	int moved = 0;
+	const int sized = sizebar(), icons = resizesystray();
 
+	if (sized)
+		drw_resize(drw, sw, bh);
 	for (m = mons; m; m = m->next) {
-		if (m->topbar == topbar)
+		if (m->topbar == topbar && !sized)
 			continue;
 		m->topbar = topbar;
 		updatebarpos(m);
 		resizebarwin(m);
 		moved = 1;
 	}
-	if (moved) {
+	if (moved || icons)
 		updatesystray();
+	if (moved)
 		arrange(NULL);
+}
+
+/* Lays out the windows as it is wanted now. What was changed by hand with Alt+h, Alt+l or Alt+m
+ * stays until the same thing is changed in the settings. */
+void
+placewindows(void)
+{
+	unsigned int taken;
+	struct TagView *v;
+	Monitor *m;
+	Client *c;
+	int i;
+
+	if (mainwish == usedmain && firstlayout == usedlayout && gappx == usedgap)
+		return;
+	for (m = mons; m; m = m->next) {
+		putviewaway(m);
+		for (taken = 0, c = m->clients; c; c = c->next)
+			taken |= c->tags;
+		for (i = 0, v = m->views->of; i <= LENGTH(tags); i++, v++) {
+			if (mainwish != usedmain)
+				v->mfact = mainwish;
+			if (firstlayout != usedlayout && !(i ? taken & 1 << (i - 1) : taken)) {
+				v->lt[v->sellt] = firstlayout;
+				v->lt[!v->sellt] = &layouts[firstlayout == &layouts[0]];
+			}
+		}
+		takeview(m);
 	}
+	usedmain = mainwish;
+	usedlayout = firstlayout;
+	usedgap = gappx;
+	arrange(NULL);
 }
 
 /* The colours for number i, in the scheme that it would have otherwise. */

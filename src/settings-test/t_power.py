@@ -76,16 +76,17 @@ try:
     with open(LIB + '/bin/power-mode') as f:
         text = f.read()
     for old, new in (('/run/tlp/manual_mode', home + '/manual'), ('/sys/class/power_supply', home + '/supply'),
-                     ('/sys/class/leds', home + '/leds'), ('/sys/devices/system/cpu/intel_pstate/no_turbo', home + '/no_turbo'),
+                     ('/sys/class/leds', home + '/leds'), ('/proc/cpuinfo', home + '/cpuinfo'), ('/sys/devices/system/cpu/cpufreq/boost', home + '/boost'), ('/sys/devices/system/cpu/intel_pstate/no_turbo', home + '/no_turbo'),
                      ('/sys/devices/system/cpu/cpu0/cpufreq', home + '/clock')):
         assert old in text
         text = text.replace(old, new)
     put('bin/power-mode', text)
     for name in os.listdir(home + '/bin'):
         os.chmod('%s/bin/%s' % (home, name), 0o755)
+    put('cpuinfo', 'processor\t: 0\nflags\t\t: fpu ida arat\n\nprocessor\t: 1\nflags\t\t: fpu ida arat')
     put('light', '900'), put('leds/x::kbd_backlight/brightness', '2'), put('plays', 'Playing: /a.mp4\n'), put('no_turbo', '1')
     put('clock/cpuinfo_max_freq', '5100000'), put('clock/scaling_max_freq', '3000000'), put('ac-turbo', '0'), put('ac-clock', '3000000')
-    put('supply/ADP1/type', 'Mains'), put('supply/ADP1/online', '0')
+    put('supply/ADP1/type', 'Mains'), put('supply/ADP1/online', '0'), put('supply/BAT0/type', 'Battery'), put('supply/BAT0/status', 'Discharging')
     normal, low = ('900', '2', 'Playing: /a.mp4'), ('250', '0', 'Playing: nothing')
 
     say(mode('ultra') == ('', '', 0) and desk() == low and mode()[0] == 'ultra', 'ultra: dim, keys dark, black wallpaper')
@@ -170,6 +171,54 @@ try:
     power.TLP_MANUAL, power.NO_TURBO, power.CLOCK = home + '/manual', home + '/no_turbo', home + '/clock'
     seen = [mode(name) and power.power_mode() for name in ('performance', 'turbo', 'saver', 'auto')]
     say(seen == ['performance', 'turbo', 'saver', 'auto'], 'the panel tells them apart: %s' % seen)
+    power.CPU, power.BOOST = home + '/cpuinfo', home + '/boost'
+    for what, flags, switch, there in (('Intel without turbo boost', 'flags : fpu arat', 'no_turbo', False), ('Intel with it', 'flags : fpu ida', 'no_turbo', True),
+                                       ('AMD without boost', 'flags : fpu mmx', 'boost', False), ('AMD with it', 'flags : fpu cpb', 'boost', True),
+                                       ('another kind of CPU with a switch', 'Features : fp asimd', 'boost', True), ('no switch', 'flags : fpu ida', None, False)):
+        for name in ('no_turbo', 'boost'):
+            if os.path.exists(home + '/' + name):
+                os.remove(home + '/' + name)
+        put('cpuinfo', 'model name : one word is ida here\n' + flags)
+        switch and put(switch, '1')
+        power.knows_turbo.cache_clear()
+        order = power.power_order()
+        said = ' '.join(map(power.power_about, order))
+        say(('turbo' in order) == there and (there or 'urbo' not in said), '%s: Turbo %s' % (what, 'is there' if there else 'is not there, nor named: ' + said))
+        if switch and not there:            # the stand-in for TLP makes a switch where there is none
+            told = ' '.join([mode('next') and get('calls').split('says ')[-1].strip() for _ in range(3)])
+            say('urbo' not in told and 'Fast' in told, '%s: nor in the notifications: %s' % (what, told))
+    os.path.exists(home + '/boost') and os.remove(home + '/boost')
+    put('no_turbo', '1'), put('cpuinfo', 'flags : fpu ida'), power.knows_turbo.cache_clear()
+    power.SUPPLIES, power.ULTRA = home + '/supply', home + '/state/power-mode-ultra'
+
+    def charger(*names):
+        """What the panel, the command and the battery warnings think with these supplies: (name, type, file, value)."""
+        shutil.rmtree(home + '/supply')
+        os.mkdir(home + '/supply')
+        for name, kind, key, value in names:
+            put('supply/%s/type' % name, kind), put('supply/%s/%s' % (name, key), value)
+            if kind == 'Battery':
+                put('supply/%s/capacity' % name, '50')
+        mode('auto'), mode('restore')
+        put('calls', ''), mode('performance'), mode('next'), mode('next')
+        text = [line for line in get('calls').splitlines() if line.startswith('says')][-1]
+        alert = alerts.read_state(Path(home + '/supply'))
+        return power.on_charger(), text.startswith(('says On the charger', 'says The usual')), alert['online'] if alert else None
+    loader = importlib.machinery.SourceFileLoader('alerts', os.environ.get('ALERTS') or (LIB + '/root/battery-alerts' if os.path.exists(LIB + '/root') else '/usr/local/bin/battery-alerts'))
+    alerts = importlib.util.module_from_spec(importlib.util.spec_from_loader('alerts', loader))
+    loader.exec_module(alerts)
+    mains, cell, mouse = ('ADP1', 'Mains', 'online', '1'), ('BAT0', 'Battery', 'status', 'Discharging'), ('mouse', 'Battery', 'scope', 'Device')
+    for text, supplies, wanted in (
+            ('a laptop on its charger', (mains, cell), (True, True, True)),
+            ('a laptop on battery', (mains[:3] + ('0',), cell), (False, False, False)),
+            ('a laptop that charges through USB-C only', (cell[:3] + ('Charging',),), (True, True, True)),
+            ('the same on battery', (cell,), (False, False, False)),
+            ('a desktop computer', (), (True, True, None)),
+            ('a desktop computer with a wireless mouse', (mouse,), (True, True, None))):
+        got = charger(*supplies)
+        say(got == wanted, '%s: %s' % (text, got))
+        say(('ultra' in power.power_order()) == (cell[0] in [s[0] for s in supplies]), 'and Ultra saver is offered only with a battery')
+    charger(mains, cell), mode('auto')
     from bar_panels import page_power
     tile, went = type('Tile', (), {'power_busy': None, 'power_failed': None, 'set_power_mode': lambda self, new: went.append(new)})(), []
     for name in power.POWER_ORDER:
@@ -177,9 +226,6 @@ try:
     say(went == ['performance', 'saver', 'auto', 'auto', 'auto'], 'a click on the tile does the same: %s' % went)
     mode('ultra')
     say(power.power_mode() == 'ultra' and power.POWER['ultra'][0] == 'Ultra saver', 'the panel knows it')
-    loader = importlib.machinery.SourceFileLoader('alerts', os.environ.get('ALERTS') or (LIB + '/root/battery-alerts' if os.path.exists(LIB + '/root') else '/usr/local/bin/battery-alerts'))
-    alerts = importlib.util.module_from_spec(importlib.util.spec_from_loader('alerts', loader))
-    loader.exec_module(alerts)
     os.environ['PATH'] = home + '/bin:' + os.environ['PATH']
     for name, text in (('manual_mode', '1'), ('last_pwr', '0')):
         put('tlp/' + name, text)

@@ -7,6 +7,7 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from . import desktop  # noqa: E402
 from .bluetooth import Bluetooth, bt_wanted  # noqa: E402
 from .common import esc  # noqa: E402
 from .ui import margins, styled, text_label  # noqa: E402
@@ -110,7 +111,9 @@ class PairingAgent:
         elif method == 'RequestAuthorization':
             self.ask(inv, dev, 'Pair with %s?' % name, 'The device wants to pair with this computer.', ok='Pair')
         elif method == 'AuthorizeService':
-            if self.device_prop(dev, 'Paired'):
+            if self.device_prop(dev, 'Address') in desktop.load()['bt_ask']:
+                self.ask(inv, dev, 'Allow %s to connect?' % name, 'You chose to be asked for this device.', ok='Allow', cancel='Deny')
+            elif self.device_prop(dev, 'Paired'):
                 # Paired here before, but not trusted: trust it so it stops asking.
                 self.bus.call('org.bluez', dev, 'org.freedesktop.DBus.Properties', 'Set',
                               GLib.Variant('(ssv)', ('org.bluez.Device1', 'Trusted', GLib.Variant('b', True))),

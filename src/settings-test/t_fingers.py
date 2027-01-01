@@ -5,7 +5,7 @@ import subprocess
 import room
 
 r = room.Room(271)
-bus = r.start(['dbus-daemon', '--session', '--nofork', '--print-address=1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+bus = r.start(['dbus-daemon', '--session', '--nofork', '--address=unix:path=%s/system-bus' % r.home, '--print-address=1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 r.env['DBUS_SYSTEM_BUS_ADDRESS'] = bus.stdout.readline().strip()
 calls = lambda: r.read('fprint').splitlines()
 

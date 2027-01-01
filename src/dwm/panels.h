@@ -15,10 +15,12 @@
 #define FULLTURN        6.28318530717958647692
 #define PERCENTW(text)  MAX(drw_fontset_getwidth(drw, text), drw_fontset_getwidth(drw, "99%"))
 
-/* All symbols are ICON high, on a grid of whole pixels, with lines of LINEW whose outer
- * edge lies on that grid: one full pixel and a softer one inside. */
+/* All symbols are drawn ICON high, on a grid of whole pixels, with lines of LINEW whose outer
+ * edge lies on that grid: one full pixel and a softer one inside. The pen makes them as high as
+ * symbolsize says; SYM is the place in the bar that so many pixels of a drawing take then. */
 #define ICON            16
 #define LINEW           1.5
+#define SYM(pixels)     (((pixels) * symbolsize + ICON / 2) / ICON)
 
 static const int baticonw = 26;         /* battery with its terminal */
 static const int batmarkw = 38;         /* the same with the bolt or the plug beside it */
@@ -38,10 +40,12 @@ fillrect(int x, int y, int w, int h, const Clr *color)
 static int
 textmiddle(void)
 {
-	static int above = -1;  /* half the height of a digit; the font never changes */
+	static int above;       /* half the height of a digit */
+	static int of = -1;     /* for this size of the text */
 	XGlyphInfo digit;
 
-	if (above < 0) {
+	if (of != textwish) {
+		of = textwish;
 		XftTextExtentsUtf8(dpy, drw->fonts->xfont, (const XftChar8 *)"0", 1, &digit);
 		above = (digit.y + 1) / 2;
 	}
@@ -64,7 +68,8 @@ pen(int x)
 	cairo_t *cr = cairo_create(surface);
 
 	cairo_surface_destroy(surface); /* cr keeps it */
-	cairo_translate(cr, x, textmiddle() - ICON / 2);
+	cairo_translate(cr, x, textmiddle() - symbolsize / 2);
+	cairo_scale(cr, symbolsize / (double)ICON, symbolsize / (double)ICON);
 	cairo_set_line_width(cr, LINEW);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
@@ -267,7 +272,7 @@ loadpanel(int x, const char *text, int render)
 	const int percent = readpercent(text, cpu ? "CPU " : "RAM ");
 	const char *value = percenttext(percent);
 	const int valuew = PERCENTW(value);
-	const int w = 2 * (statuspadding + 2) + ICON + 2 * icongap + gaugew + valuew;
+	const int w = 2 * (statuspadding + 2) + SYM(ICON) + 2 * SYM(icongap) + SYM(gaugew) + valuew;
 	Clr *tone = loadramp[MAX(percent, 0)];
 
 	if (!render)
@@ -279,9 +284,9 @@ loadpanel(int x, const char *text, int render)
 		chipicon(x, &tone[ColFg]);
 	else
 		memoryicon(x, &tone[ColFg]);
-	x += ICON + icongap;
+	x += SYM(ICON) + SYM(icongap);
 	gauge(x, percent, &tone[ColFg]);
-	drw_text(drw, x + gaugew + icongap, 0, valuew, bh, 0, value, 0);
+	drw_text(drw, x + SYM(gaugew) + SYM(icongap), 0, valuew, bh, 0, value, 0);
 	return w;
 }
 
@@ -362,10 +367,10 @@ batterypanel(int x, const char *text, int render)
 	int state;
 	const int percent = readbattery(text, &state);
 	const int low = percent >= 0 && percent <= 10 && state == BatDischarging;
-	const int iconw = state == BatDischarging ? baticonw : batmarkw;
+	const int iconw = SYM(state == BatDischarging ? baticonw : batmarkw);
 	const char *value = percenttext(percent);
 	const int valuew = PERCENTW(value);
-	const int w = 2 * (statuspadding + 2) + iconw + icongap + valuew;
+	const int w = 2 * (statuspadding + 2) + iconw + SYM(icongap) + valuew;
 
 	if (!render)
 		return w;
@@ -377,7 +382,7 @@ batterypanel(int x, const char *text, int render)
 	                    state == BatCharging ? SchemeBatCharge :
 	                    state == BatIdle ? SchemeTagSel :
 	                    low ? SchemeBatLow : SchemeBatUse][ColFg]);
-	drw_text(drw, x + iconw + icongap, 0, valuew, bh, 0, value, 0);
+	drw_text(drw, x + iconw + SYM(icongap), 0, valuew, bh, 0, value, 0);
 	return w;
 }
 
@@ -471,8 +476,8 @@ datetimepanel(int x, const char *text, int render)
 	const char *value = text + 5;
 	const int valuew = drw_fontset_getwidth(drw, value);
 	const int iconx = x + statuspadding + 2;
-	const int w = 2 * (statuspadding + 2) + ICON + icongap + valuew;
-	int i, valuex = iconx + ICON + icongap;
+	const int w = 2 * (statuspadding + 2) + SYM(ICON) + SYM(icongap) + valuew;
+	int i, valuex = iconx + SYM(ICON) + SYM(icongap);
 	char glyph[2] = { 0, 0 };
 
 	if (!render)
@@ -571,8 +576,9 @@ notepanel(size_t i, const char *text, int x, int w)
 
 	if (i >= LENGTH(drawn))
 		return;
-	for (n = 0; n + 1 < sizeof(drawn[i].name) && isalpha((unsigned char)text[n]); n++)
-		drawn[i].name[n] = tolower((unsigned char)text[n]);
+	/* not tolower(): in Turkish it leaves the I of TIME as it is */
+	for (n = 0; n + 1 < sizeof(drawn[i].name) && ((text[n] >= 'A' && text[n] <= 'Z') || (text[n] >= 'a' && text[n] <= 'z')); n++)
+		drawn[i].name[n] = text[n] | 0x20;
 	drawn[i].name[n] = '\0';
 	drawn[i].x = x;
 	drawn[i].w = w;
@@ -593,7 +599,7 @@ panelgap(int x)
 static int
 quietpanel(int x, int render)
 {
-	const int w = ICON + 2 * (statuspadding + 2);
+	const int w = SYM(ICON) + 2 * (statuspadding + 2);
 	cairo_t *cr;
 
 	if (!render)

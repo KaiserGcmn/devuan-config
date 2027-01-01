@@ -17,7 +17,8 @@ class BluetoothPage:
         b = self.bt
         return repr((b.available, b.powered, self.bt_adding, b.discover_error, b.devices(),
                      [(n['path'], n['name'], n['kind']) for n in b.nearby()] if self.bt_adding else None,
-                     sorted(self.bt_busy.items()), sorted(self.bt_error.items()), self.bt_open))
+                     sorted(self.bt_busy.items()), sorted(self.bt_error.items()), self.bt_open,
+                     [b.own(name) for name in ('Alias', 'Discoverable')]))
 
     def rebuild_bt(self):
         box = self.bt_box
@@ -33,6 +34,8 @@ class BluetoothPage:
         elif not on:
             self.note(box, 'Bluetooth is off.')
         else:
+            if self.BIG:
+                self.bt_own(box)
             devs = self.bt.devices()
             if not devs and not self.bt_adding:
                 self.note(box, 'No paired devices yet.')
@@ -49,13 +52,19 @@ class BluetoothPage:
                 outer = self.row(box, icon, d['name'], status, opened, lambda p=path: self.open_bt(p),
                                  bold=d['connected'])
                 if opened and path not in self.bt_busy:
+                    if self.BIG:
+                        self.bt_more(outer, d)
+                        if self.renaming == path:
+                            continue
                     self.actions(outer, [('Disconnect' if d['connected'] else 'Connect', not d['connected'],
                                           lambda d=d: self.bt_connect(d)),
-                                         ('Remove', False, lambda d=d: self.bt_remove(d))],
+                                         ('Remove', False, lambda d=d: self.bt_remove(d)),
+                                         *([('Rename', False, lambda p=path: self.rename(p))] if self.BIG else [])],
                                  error=self.bt_error.get(path))
             self.row(box, 'list-add-symbolic', 'Stop searching' if self.bt_adding else 'Add a device',
-                     None if self.bt_adding else 'Headphones, speakers, mice, keyboards…', False,
-                     self.toggle_adding)
+                     None if self.bt_adding or self.BIG else 'Headphones, speakers, mice, keyboards…', False,
+                     self.toggle_adding, about='Put the headphones, the mouse or what it is in pairing mode first, usually by holding its button. Then click '
+                                               'here' if self.BIG and not self.bt_adding else None)
             if self.bt_adding:
                 found = self.bt.nearby()
                 if self.bt.discover_error:

@@ -6,12 +6,19 @@ import sys
 CONFIG = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
 
 
+def accepted(valid, key, value):
+    try:
+        return valid(key, value)
+    except TypeError:       # a list or a table where a word belongs
+        return False
+
+
 def read(file, valid):
     """What is in the file, without anything that valid(key, value) does not accept."""
     try:
         with open(file) as f:
             found = json.load(f)
-        return {key: value for key, value in found.items() if valid(key, value)}
+        return {key: value for key, value in found.items() if accepted(valid, key, value)}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, AttributeError) as e:

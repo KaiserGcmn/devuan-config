@@ -9,6 +9,7 @@ from .common import STATE
 
 BT_STATE = os.path.join(STATE, 'bluetooth')       # 'on' or 'off': the last choice in the panel
 RFKILL = '/usr/sbin/rfkill'
+SOUND = '0000110b', '0000110d', '0000111e', '00001108'      # its services: music, and calls with a microphone
 BT_ICONS = {
     'audio-headset': 'audio-headphones-symbolic', 'audio-headphones': 'audio-headphones-symbolic',
     'audio-card': 'audio-speakers-symbolic', 'input-mouse': 'input-mouse-symbolic',
@@ -100,6 +101,31 @@ class Bluetooth:
     def powered(self):
         return bool(self.adapter and self.objects[self.adapter]['org.bluez.Adapter1'].get('Powered'))
 
+    def own(self, name):
+        """A property of the adapter."""
+        return self.objects[self.adapter]['org.bluez.Adapter1'].get(name) if self.adapter else None
+
+    def set_visible(self, on):
+        self.set_prop(self.adapter, 'org.bluez.Adapter1', 'Discoverable', GLib.Variant('b', on))
+
+    def rename(self, path, name, done):
+        """The name that is shown here for a device, or the one that others see of this computer; '' is the usual one."""
+        self.change(path, 'Adapter1' if path == self.adapter else 'Device1', 'Alias', GLib.Variant('s', name), done)
+
+    def trust(self, path, on, done):
+        self.change(path, 'Device1', 'Trusted', GLib.Variant('b', on), done)
+
+    def change(self, path, kind, name, value, done):
+        """Set a property; done(None) or done(message)."""
+        def finished(conn, res):
+            try:
+                conn.call_finish(res)
+                done(None)
+            except GLib.Error as e:
+                Gio.DBusError.strip_remote_error(e)
+                done(e.message)
+        self.set_prop(path, 'org.bluez.' + kind, name, value, finished)
+
     def set_prop(self, path, iface, name, value, done=None):
         self.sys.call('org.bluez', path, 'org.freedesktop.DBus.Properties', 'Set',
                       GLib.Variant('(ssv)', (iface, name, value)), None, Gio.DBusCallFlags.NONE, 5000, None,
@@ -154,7 +180,8 @@ class Bluetooth:
             if self.adapter and d.get('Adapter') != self.adapter:
                 continue
             res.append({'path': path, 'name': d.get('Alias') or d.get('Name') or d.get('Address', '?'),
-                        'connected': bool(d.get('Connected')), 'icon': d.get('Icon', ''),
+                        'connected': bool(d.get('Connected')), 'icon': d.get('Icon', ''), 'address': d.get('Address', ''),
+                        'trusted': bool(d.get('Trusted')), 'sound': any(u.startswith(SOUND) for u in d.get('UUIDs') or ()),
                         'battery': ifaces.get('org.bluez.Battery1', {}).get('Percentage')})
         return sorted(res, key=lambda d: (not d['connected'], d['name'].lower()))
 

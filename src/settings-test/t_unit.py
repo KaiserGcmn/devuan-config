@@ -48,8 +48,8 @@ say(screens.way_words(first, other, 'same') == ['--output', 'eDP-1', '--mode', '
 say(screens.way_words(first, other, 'left')[-2:] == ['--left-of', 'eDP-1'], 'to the left')
 say(screens.way_words(first, other, 'only-other')[-1] == '--off', 'only the other')
 say(screens.mode_words(first, '1920x1080') == ['--output', 'eDP-1', '--mode', '1920x1080', '--rate', '59.93'], 'the nearest rate')
-say(' '.join(screens.as_now(found)) == '--output eDP-1 --mode 1920x1200 --rate 60.00 --pos 0x0 --primary '
-    '--output HDMI-1 --mode 1920x1080 --rate 60.00 --pos 1920x0', 'the way back')
+say(' '.join(screens.as_now(found)) == '--output eDP-1 --mode 1920x1200 --rate 60.00 --pos 0x0 --rotate normal --primary '
+    '--output HDMI-1 --mode 1920x1080 --rate 60.00 --pos 1920x0 --rotate normal', 'the way back')
 off = screens.read(TWO.replace(' 1920x1080+1920+0', '').replace('60.00*+  50.00    59.94', '60.00 +  50.00    59.94'))[1]
 say(off['size'] is None and screens.way_now(first, off) == 'only-first' and screens.as_now([off])[-1] == '--off', 'a screen that is off')
 
@@ -98,31 +98,16 @@ for text in ('{broken', '{"battery_low": 35}', '{"battery_low": 5}', '{"battery_
         f.write(text)
     got.append(alerts.chosen_low())
 say(got == [20, 35, 20, 20, 20, 20], 'battery-alerts takes the level: %s' % got)
+got = []
+for name, kind, scope in (('ADP1', 'Mains', None), ('mouse', 'Battery', 'Device'), ('BAT0', 'Battery', None)):
+    os.makedirs(home + '/supply/' + name)
+    for key, value in (('type', kind), ('scope', scope)):
+        if value:
+            with open('%s/supply/%s/%s' % (home, name, key), 'w') as f:
+                f.write(value + '\n')
+    got.append(alerts.has_battery(alerts.Path(home + '/supply')))
+say(got == [False, False, True], 'battery-alerts ends where there is no battery, also with one in the mouse: %s' % got)
 a = alerts.Alerts()
 a.low = 35
 say(a.update({'online': False, 'status': 'Discharging', 'percent': 34}) == ['low'], 'and warns at it')
-
-path = os.path.join(LIB, 'root/dwm-sound') if os.path.exists(LIB + '/root') else '/usr/local/bin/dwm-sound'
-play = os.path.join(home, 'paplay')
-with open(play, 'w') as f:
-    f.write('#!/bin/sh\necho played\n')
-os.chmod(play, 0o755)
-env = dict(os.environ, PATH=home + ':/usr/bin:/bin', XDG_CACHE_HOME=home + '/cache')
-sound = '/usr/share/sounds/alsa/Front_Left.wav'
-run = lambda *a: subprocess.run([path, *a], env=dict(env, PATH=home + ':/usr/bin:/bin'), capture_output=True, text=True, timeout=20)
-subprocess.run([path, '--preload', '--', sound], env=env, timeout=20)
-
-
-def heard(client):
-    subprocess.run(['sed', '-i', 's#echo played#echo played >>%s/heard#' % home, play])
-    open(home + '/heard', 'w').close()
-    run('--client', client, '--', sound)
-    return bool(open(home + '/heard').read())
-
-
-say(heard('Volume'), 'an effect is played')
-desktop.set_sound('Volume', False)
-say(not heard('Volume') and heard('Alerts') and not desktop.sound_on('Volume'), 'one that is off is not, others are')
-desktop.set_sound('Volume', True)
-say(heard('Volume'), 'and it can come back')
 subprocess.run(['rm', '-r', home])

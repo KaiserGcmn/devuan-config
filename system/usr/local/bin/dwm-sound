@@ -1,5 +1,5 @@
 #!/bin/sh
-# Play a short sound effect with the least possible delay.
+# Play an effect sound with the least possible delay.
 #
 # Two things delayed these sounds. A fresh mpv needs about 60 ms to start and
 # adds its own 45 ms buffer. And an idle sink keeps about 2 s of silence queued
@@ -8,104 +8,135 @@
 # and is heard roughly 1.9 s late. A stream that asks for a small latency
 # makes the sink shrink that buffer within about 50 ms.
 #
-# So the file is converted once (leading near-silence trimmed, optional gain)
-# into a WAV in the cache, and every play is paplay on that WAV with an
+# So the file is converted once (leading near-silence trimmed, not longer than
+# 10 s) into a WAV in the cache, and every play is paplay on that WAV with an
 # explicit latency request. paplay is a small C program that starts in a few
 # milliseconds, and it stays alive for the length of the sound, so a lock the
 # caller holds across it still covers the whole playback (and killing it
 # stops the sound). While the WAV does not exist yet (first use, or the file
 # changed) mpv plays the file as before and the WAV is made in the background.
 #
-# A file with the name of the client in ~/.config/effect-sounds-off silences it (Settings window).
+# The settings window writes what is chosen for an effect into
+# ~/.config/effect-sounds.conf, one line each: EFFECT LOUDNESS FILE. The
+# loudness is in percent; FILE is "-" for the usual sound and "none" for none.
 #
-# Usage: dwm-sound [--client NAME] [--gain DB] [--] FILE
-#        dwm-sound --preload [--gain DB] [--] FILE...
+# Usage: dwm-sound EFFECT                  play it
+#        dwm-sound --preload               convert the sounds of all effects
+#        dwm-sound --keep FILE NEW.flac    a copy as it would be played
 set -eu
 export LC_ALL=C
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/dwm-sound"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/effect-sounds.conf"
+effects='volume notification alert timer usb-in usb-out charger-in charger-out'
 # Skip only the leading near-silence; keep internal pauses and a 10 ms onset margin.
-trim='silenceremove=start_periods=1:start_duration=0.002:start_threshold=-60dB:start_silence=0.01:detection=peak:window=0.005'
+# A song chosen as an effect ends after 10 s.
+filter='silenceremove=start_periods=1:start_duration=0.002:start_threshold=-60dB:start_silence=0.01:detection=peak:window=0.005'
+filter="$filter,atrim=end=10,afade=t=out:st=9.5:d=0.5"
 # Bump when the conversion changes, so older cached files are not reused.
-version=2
+version=3
 # Requested playback latency in ms. Small enough that the idle sink shrinks its
 # buffer at once; the same 50 ms target the mpv players used.
 latency=50
-client=Sound gain= preload=0
 
 usage() {
-    echo 'usage: dwm-sound [--client NAME] [--gain DB] [--] FILE' >&2
-    echo '       dwm-sound --preload [--gain DB] [--] FILE...' >&2
+    echo "usage: dwm-sound EFFECT | --preload | --keep FILE NEW.flac" >&2
+    echo "effects: $effects" >&2
     exit 2
 }
-while [ $# -gt 0 ]; do
-    case $1 in
-        --client) [ $# -ge 2 ] || usage; client=$2; shift 2;;
-        --gain) [ $# -ge 2 ] || usage; gain=$2; shift 2;;
-        --preload) preload=1; shift;;
-        --) shift; break;;
-        -*) usage;;
-        *) break;;
-    esac
-done
-[ $# -ge 1 ] || usage
-[ "$preload" = 1 ] || [ $# -eq 1 ] || usage
-# Whole decibels only: the value ends up in an ffmpeg/mpv filter expression.
-case $gain in
-    '') ;;
-    -|*[!0-9-]*|?*-*|??????*) usage;;
-esac
 
-filter=$trim
-[ -z "$gain" ] || filter="$filter,volume=${gain}dB"
+# Sets $client, $level and $file of an effect: the usual ones (bar_panels/effects.py
+# knows them too), or what was chosen. $file is empty for no sound.
+find_effect() {
+    level=100
+    case $1 in
+        volume) client=Volume file=Soundleveltest.mp3;;
+        notification) client=Notifications file=Notificationrecieved.mp3;;
+        alert) client=Alerts file=Notificationrecieved.mp3;;
+        timer) client=Timer file=Notificationrecieved.mp3;;
+        usb-in) client='USB Sounds' file=Usbdeviceconnected.mp3 level=80;;
+        usb-out) client='USB Sounds' file=Usbdevicedisconnected.mp3 level=80;;
+        charger-in) client='USB Sounds' file=Charging.mp3 level=80;;
+        charger-out) client='USB Sounds' file=NoCharging.mp3 level=80;;
+        *) usage;;
+    esac
+    file="$HOME/customsounds/$file"
+    if [ -r "$conf" ]; then
+        while read -r name number path; do
+            [ "$name" = "$1" ] || continue
+            case $number in
+                100|[1-9]|[1-9][0-9]) level=$number;;
+            esac
+            case $path in
+                none) file=;;
+                /*) [ ! -r "$path" ] || file=$path;;    # else it went away
+            esac
+        done <"$conf"
+    fi
+    [ -f "$file" ] && [ -r "$file" ] || file=
+}
 
 # Sets $wav for the current $file; the name changes when the file does.
 wav_path() {
     stamp=$(stat -c '%Y-%s' -- "$file") || return 1
-    wav="$cache/snd-v$version-${file##*/}-$stamp-g${gain:-0}.wav"
+    wav="$cache/snd-v$version-${file##*/}-$stamp.wav"
 }
 
+# convert FILE NEW FORMAT
 convert() {
-    [ ! -s "$wav" ] || return 0
-    mkdir -p -- "$cache"
     # A private temporary name: a preload and a fallback may convert at once.
-    ffmpeg -nostdin -v error -y -i "file:$file" -af "$filter" \
-        -ar 48000 -ac 2 -c:a pcm_s16le -f wav "$wav.part.$$" </dev/null || {
-        rm -f -- "$wav.part.$$"
+    ffmpeg -nostdin -v error -y -i "file:$1" -vn -map_metadata -1 -af "$filter" \
+        -ar 48000 -ac 2 -sample_fmt s16 -t 10 -f "$3" "file:$2.part.$$" </dev/null || {
+        rm -f -- "$2.part.$$"
         return 1
     }
-    mv -f -- "$wav.part.$$" "$wav"
-    # Forget conversions of earlier versions of the same file (same gain only:
-    # another gain of the same file is a different, still used conversion).
-    for old in "$cache/snd-v$version-${file##*/}-"*"-g${gain:-0}.wav"; do
-        [ "$old" = "$wav" ] || rm -f -- "$old"
-    done
+    mv -f -- "$2.part.$$" "$2"
 }
 
-if [ "$preload" = 1 ]; then
-    status=0
-    for file in "$@"; do
-        [ -f "$file" ] && [ -r "$file" ] || continue
-        wav_path || continue
-        convert || status=1
-    done
-    exit "$status"
-fi
+to_cache() {
+    mkdir -p -- "$cache"
+    convert "$file" "$wav" wav
+}
 
-[ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/effect-sounds-off/$client" ] || exit 0
+case "$#:${1-}" in
+    1:--preload)
+        status=0 used='
+'
+        for effect in $effects; do
+            find_effect "$effect"
+            [ -n "$file" ] && wav_path || continue
+            used="$used$wav
+"
+            [ -s "$wav" ] || to_cache || status=1
+        done
+        # Forget the sounds that no effect has any more.
+        for old in "$cache"/snd-*.wav; do
+            case $used in
+                *"
+$old
+"*) ;;
+                *) rm -f -- "$old";;
+            esac
+        done
+        exit "$status";;
+    3:--keep)
+        convert "$2" "$3" flac
+        exit;;
+    1:[!-]*) ;;
+    *) usage;;
+esac
 
-file=$1
-[ -f "$file" ] && [ -r "$file" ] || exit 0
-wav_path || exit 0
+find_effect "$1"
+[ -n "$file" ] && wav_path || exit 0
 if [ -s "$wav" ]; then
-    exec paplay --client-name="$client" --stream-name="$client" \
+    exec paplay --client-name="$client" --stream-name="$client" --volume=$((65536 * level / 100)) \
         --latency-msec="$latency" -- "$wav" </dev/null >/dev/null
 fi
 
 # Not converted yet: make the WAV for next time without holding the caller's
 # locks (file descriptors 8 and 9), and play the file the slower way right now.
-convert 8>&- 9>&- &
+to_cache 8>&- 9>&- &
 exec mpv --no-config --load-scripts=no --no-video --audio-display=no \
     --input-terminal=no --msg-level=all=error --stop-screensaver=no --ao=pulse \
-    --audio-client-name="$client" --volume=100 \
+    --audio-client-name="$client" --volume="$level" \
     --audio-buffer=0.05 --pulse-buffer=50 \
     --af="lavfi=[$filter]" -- "$file" </dev/null

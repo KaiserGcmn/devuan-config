@@ -22,7 +22,13 @@ DEVICE = {              # setting: (property, type, default)
     'tap': ('libinput Tapping Enabled', 'INTEGER', True),
     'drag_lock': ('libinput Tapping Drag Lock Enabled', 'INTEGER', False),
     'off_with_mouse': ('libinput Send Events Mode Enabled', 'INTEGER', False),  # the second of two switches
+    'rest_typing': ('libinput Disable While Typing Enabled', 'INTEGER', True),
+    'flat': ('libinput Accel Profile Enabled', 'INTEGER', False),       # one switch for each way: adaptive, flat
+    'left': ('libinput Left Handed Enabled', 'INTEGER', False),
+    'fingers_click': ('libinput Click Method Enabled', 'INTEGER', False),       # the lower edge has buttons, or the fingers count
+    'edge': ('libinput Scroll Method Enabled', 'INTEGER', False),       # two fingers, or one at the right edge
 }
+FIRST_OR_SECOND = 'flat', 'fingers_click', 'edge'       # one of two or three switches is on
 ACTIONS = {
     'quick-settings': 'Quick settings',
     'notifications': 'Notifications',
@@ -184,6 +190,14 @@ class Devices:
 
 class Touchpads(Devices):
     SETTINGS = DEVICE
+
+    def numbers(self, key, value, old):
+        if key in FIRST_OR_SECOND:
+            return ([0, 1] if value else [1, 0]) + [0] * (len(old) - 2)
+        return super().numbers(key, value, old)
+
+    def value(self, key, numbers):
+        return bool(numbers[1]) if key in FIRST_OR_SECOND else super().value(key, numbers)
 
     def wanted(self, device, use):
         return bool(self.read(device, 'tap'))       # only a touchpad can be tapped

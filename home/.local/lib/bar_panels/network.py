@@ -9,6 +9,8 @@ gi.require_version('NM', '1.0')
 from gi.repository import GLib, NM  # noqa: E402
 
 from .common import STATE  # noqa: E402
+from .saved import Saved  # noqa: E402
+from .vpn import Vpn  # noqa: E402
 
 AP_FLAGS = getattr(NM, '80211ApFlags')
 AP_SEC = getattr(NM, '80211ApSecurityFlags')
@@ -25,7 +27,7 @@ class AddressError(ValueError):
     """What was typed is no address; the text says so to the user."""
 
 
-class Network:
+class Network(Saved, Vpn):
     """NetworkManager through libnm. on_change runs after each change, debounced."""
 
     def __init__(self, on_change):
@@ -45,10 +47,11 @@ class Network:
         self.watch()
 
     def watch(self):
-        for dev in self.wired_devices():
+        for dev in self.wired_devices() + self.wired_devices(managed=False):
             if NM.Object.get_path(dev) not in self.watched:
                 self.watched.add(NM.Object.get_path(dev))
-                dev.connect('state-changed', self.queue)
+                for sig in ('state-changed', 'notify::carrier'):
+                    dev.connect(sig, self.queue)
         for dev in self.wifi_devices():
             # NM.Device.get_path() is the udev ID_PATH (often None); the D-Bus path is unique.
             if NM.Object.get_path(dev) not in self.watched:
@@ -73,10 +76,12 @@ class Network:
             return []
         return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.WIFI]
 
-    def wired_devices(self):
+    def wired_devices(self, managed=True):
+        """The ports for a cable. Not managed: those that /etc/network/interfaces sets up, as the installer of Devuan
+        writes it there; NetworkManager only looks at them."""
         if self.client is None:
             return []
-        return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.ETHERNET and d.get_managed()]
+        return [d for d in self.client.get_devices() if d.get_device_type() == NM.DeviceType.ETHERNET and d.get_managed() == managed]
 
     def wifi_enabled(self):
         return self.client is not None and self.client.wireless_get_enabled()
@@ -98,7 +103,10 @@ class Network:
                        and a.get_state() == NM.ActiveConnectionState.ACTIVATED), ac)
         if ac is None:
             act = self.client.get_activating_connection()
-            return ('connecting', act.get_id(), 0) if act is not None else ('none', '', 0)
+            if act is not None:
+                return 'connecting', act.get_id(), 0
+            port = next((d for d in self.wired_devices(managed=False) if d.get_carrier()), None)
+            return ('wired', port.get_iface(), 100) if port else ('none', '', 0)
         if ac.get_connection_type() == '802-11-wireless':
             for dev in ac.get_devices() or []:
                 ap = dev.get_active_access_point() if isinstance(dev, NM.DeviceWifi) else None
@@ -368,37 +376,7 @@ class Network:
                     setting.add_dns(server)
             setting.set_property(NM.SETTING_IP_CONFIG_IGNORE_AUTO_DNS, bool(servers))
 
-        def saved(c, res):
-            try:
-                c.commit_changes_finish(res)
-            except GLib.Error as e:
-                done(e.message)
-                return
-            used = next((a for a in self.client.get_active_connections() if a.get_uuid() == c.get_uuid()), None)
-            if used is None or not used.get_devices():
-                done(None)
-            else:
-                self.client.activate_connection_async(c, used.get_devices()[0], None, None, again)
-
-        def again(client, res):
-            try:
-                client.activate_connection_finish(res)
-                done(None)
-            except GLib.Error as e:
-                done(e.message)
-        con.commit_changes_async(True, None, saved)
-
-    @staticmethod
-    def set_auto(con, on, done):
-        """Whether NetworkManager may connect to it by itself."""
-        def finished(c, res):
-            try:
-                c.commit_changes_finish(res)
-                done(None)
-            except GLib.Error as e:
-                done(e.message)
-        con.get_setting_connection().set_property(NM.SETTING_CONNECTION_AUTOCONNECT, on)
-        con.commit_changes_async(True, None, finished)
+        self.commit(con, done, again=True)
 
     def disconnect(self, n, done):
         ac = n['dev'].get_active_connection()

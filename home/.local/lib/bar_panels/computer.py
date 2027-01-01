@@ -114,7 +114,7 @@ def packages():
         return 0
 
 
-HEAT = (('coretemp', 'Processor'), ('k10temp', 'Processor'), ('nvme', 'SSD'), ('spd5118', 'Memory'), ('iwlwifi_1', 'Wi-Fi'))
+HEAT = (('coretemp', 'Processor'), ('k10temp', 'Processor'), ('amdgpu', 'Graphics'), ('nouveau', 'Graphics'), ('nvme', 'SSD'), ('spd5118', 'Memory'), ('iwlwifi_1', 'Wi-Fi'))
 
 
 def heat():

@@ -72,7 +72,7 @@ try:
     p = r.page('appearance')
     r.say(r.shows('From the wallpaper') and list(stored()['themes']) == ['Red'], 'the page looks at it and offers it')
     r.picture('wallpaper-themes')
-    r.tap(298, 292)             # the first card of the page; they are drawn, they have no labels
+    r.tap(298, 363)             # the first card of the page; they are drawn, they have no labels
     r.say(r.shows('Only shown here so far') and chosen() == before, 'a card shows its colours')
     r.picture('wallpaper-chosen')
     r.press('button', 'Apply')

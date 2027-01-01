@@ -39,7 +39,7 @@ try:
     before = json.loads(r.read('.config/appearance/settings.json'))
     p = r.page('appearance')
     r.say(r.shows('Known palettes'), 'the themes are there')
-    r.tap(298, 555)             # Nord; the cards are drawn, they have no labels
+    r.tap(298, 626)             # Nord; the cards are drawn, they have no labels
     r.say(r.shows('Only shown here so far'), 'a theme is shown')
     r.press('button', 'Apply')
     look = lambda: json.loads(r.read('.config/appearance/settings.json'))

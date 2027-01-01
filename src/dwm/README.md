@@ -9,11 +9,11 @@ status panels. Before that day the installed binary had no source and was change
 | appearance_colors.h | reads the colour table; the same file is in ../dmenu and ../lock-plain |
 | panels.h | CPU, RAM, battery, date and time panels: drawing, symbols (cairo), colour by load |
 | systray.h | system tray: place, order, showing and hiding of icons |
-| tagcolors.h | colours of their own for the numbers of the workspaces |
+| tagcolors.h | what the Bar page of the settings window chooses: colours for the numbers of the workspaces, place and size of the bar; and its Windows page: how a workspace begins, share of the main window, gap, place of a new window, active under the pointer or after a click |
 | pertag.h | a layout, a share of the master area and a number of windows there for every workspace |
 | recover.h | keeps tags, order, floating places and views on the X server (_DWM_RECOVER), so a dwm started after a crash restores them |
 | dwm.c | the window manager. Differs from upstream in drawbar, the calls to the two files above, `autostart`, and a few fixes from upstream's git |
-| drw.c, drw.h, util.c, util.h | unchanged from dwm 6.8 |
+| drw.c, drw.h, util.c, util.h | from dwm 6.8; drw.c measures "..." again when other fonts are loaded |
 | build.sh | `./build.sh` builds, `./build.sh install` also installs (next login) and keeps the old binary as `previous` |
 | compare.py | runs two builds in hidden displays and compares the screens pixel by pixel |
 
@@ -23,7 +23,11 @@ Colours in config.h are the defaults. `~/.config/appearance/bar` (or below `$XDG
 `appearance`, replaces them: lines of `#compiled #new`. A change of the root property `_APPEARANCE_CHANGED`
 loads it again; `_DWM_BAR_COLOR` on the root window says which background the bar has.
 
-The symbols are one family: 16 pixels high, lines of 1.5 whose outer edge is on the pixel grid, centred on
+The height of the bar, the size of its text and of its symbols can be chosen (`~/.config/dwm-tags.conf`, tagcolors.h);
+`sizebar()` works them out, and the bar is never lower than what stands in it. `bar_panels/tagline.py` counts in the
+same way, for the sliders and the notifications. Icons of other programs are 12 pixels higher than the symbols.
+
+The symbols are one family: drawn 16 pixels high, lines of 1.5 whose outer edge is on the pixel grid, centred on
 the digits. The power symbol and the bell of quick-tray (`~/.local/bin/quick-settings`) follow the same rules.
 The battery shows its level itself; a bolt (charging) or a plug (on mains) stands beside it. Gauges have round
 ends, or straight ones when Appearance is set to square corners.
@@ -56,6 +60,7 @@ ends, or straight ones when Appearance is set to square corners.
   text in small letters and the middle of the panel on the screen. A new panel needs a line in VIEWS of bar-panel.
 - The first line of `$XDG_RUNTIME_DIR/system-check` (else `~/.cache/system-check`) is shown as a red badge, the
   first status panel, while the file exists and is not empty (system-check writes it). A click runs `bar-panel check X`.
+- A tray icon that asks for the size it has already gets a ConfigureNotify all the same: GTK draws nothing until it comes.
 - The mouse wheel on the title or the panels runs `dwm-volume wheel-up` or `wheel-down`.
 
 ## Compared with the binary before 2026-12-17

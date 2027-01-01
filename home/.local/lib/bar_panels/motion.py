@@ -149,6 +149,17 @@ class Cutter:
         set_hint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
         set_hint(self.display, self.xid, hint)
 
+    def of_the_bar(self):
+        """Say that it is a dialog and also a panel (EWMH allows several types, the first counts most). dwm floats the dialog,
+        and a wallpaper that plays only on an empty desktop (dwm-wallpaper --powersave) does not stop for a panel."""
+        C = ctypes
+        lib = C.CDLL('libX11.so.6')
+        lib.XInternAtom.restype, lib.XInternAtom.argtypes = C.c_ulong, [C.c_void_p, C.c_char_p, C.c_int]
+        lib.XChangeProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.c_void_p, C.c_int]
+        atom = lambda name: lib.XInternAtom(self.display, name, 0)
+        types = (C.c_ulong * 2)(atom(b'_NET_WM_WINDOW_TYPE_DIALOG'), atom(b'_NET_WM_WINDOW_TYPE_DOCK'))
+        lib.XChangeProperty(self.display, self.xid, atom(b'_NET_WM_WINDOW_TYPE'), atom(b'ATOM'), 32, 0, types, 2)
+
     def cut(self, rows, scale):
         rects = (self.Rectangle * max(1, len(rows)))(*[tuple(v * scale for v in row) for row in rows])
         self.combine(self.display, self.xid, self.BOUNDING, 0, 0, rects, len(rows), self.SET, self.UNSORTED)
@@ -299,6 +310,7 @@ class SlideWindow(Gtk.Window):
 
     def slide_realized(self, *_):
         self.cutter = Cutter(self.get_window())
+        self.cutter.of_the_bar()
         self.slide_cut()
 
     def do_show(self):

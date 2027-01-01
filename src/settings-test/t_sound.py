@@ -1,4 +1,4 @@
-"""Sound and notifications: programs that play, effects, where pop-ups appear and which stay away."""
+"""Sound and notifications: programs that play, where pop-ups appear and which stay away."""
 import re
 import subprocess
 import time
@@ -37,10 +37,6 @@ try:
     r.picture('player')
     tone.terminate()
     r.say(r.shows('No program plays anything now.'), 'it goes away when it ends')
-    r.press('switch', 'Volume keys')
-    r.say(r.value('switch', 'Volume keys') is False and r.until(lambda: r.do('ls', r.config + '/effect-sounds-off').stdout == 'Volume\n'), 'effects can be turned off')
-    r.press('switch', 'Volume keys')
-    r.say(r.until(lambda: r.do('ls', r.config + '/effect-sounds-off').stdout == ''), 'and on')
 
     r.press('row', 'Notifications')
     r.say(r.shows('Do not disturb'), 'the list on the left opens a page')

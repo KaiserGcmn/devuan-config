@@ -9,9 +9,9 @@ import time
 
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import common  # noqa: E402
+from . import common, desktop  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .bluetooth import Bluetooth  # noqa: E402
 from .common import DND_LEVEL, DWM_DND, STATE, dnd_level, esc, run_async, save_choice, spawn  # noqa: E402
@@ -25,7 +25,7 @@ from .page_touchpad import TouchpadPage  # noqa: E402
 from .page_wifi import WifiPage  # noqa: E402
 from .power import battery, battery_details, power_icon  # noqa: E402
 from .rows import Rows  # noqa: E402
-from .ui import Tile, icon_button, icon_or, margins, text_label  # noqa: E402
+from .ui import Tile, icon_button, icon_or, margins, show_if, text_label  # noqa: E402
 
 
 class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows):
@@ -98,7 +98,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             self.audio.read()
             self.dnd_asked = True
             dnd_level(self.session, self.set_dnd)
-            self.update_tiles()
+            self.update_tiles(afresh=True)
             self.update_audio()
         self.stack.show_all()
         self.tick()
@@ -110,8 +110,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         return self.stack.get_visible_child_name() == name
 
     def make_tiles(self):
-        self.t_wifi = Tile('network-wireless-signal-excellent-symbolic', 'Wi-Fi', self.toggle_wifi,
-                           lambda: self.go('wifi'))
+        self.t_wifi = Tile('network-wireless-signal-excellent-symbolic', 'Wi-Fi', self.toggle_wifi, self.open_network)
         self.t_wifi.status.set_ellipsize(Pango.EllipsizeMode.MIDDLE)     # keeps the 2.4GHz or 5GHz at the end
         self.t_bt = Tile('bluetooth-active-symbolic', 'Bluetooth', self.toggle_bt, lambda: self.go('bluetooth'))
         self.t_air = Tile('airplane-mode-symbolic', 'Airplane mode', self.toggle_airplane)
@@ -124,7 +123,32 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.t_power = Tile(power_icon('auto'), 'Power mode', self.cycle_power, lambda: self.go('power'))
         self.t_kbd = Tile(icon_or('keyboard-brightness-symbolic', 'input-keyboard-symbolic'), 'Keyboard light',
                           self.cycle_kbd)
-        return (self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_cam, self.t_power, self.t_kbd)
+        # Where the screen has no light that can be changed, as most monitors, the row with the moon is not there.
+        self.t_night = Tile(icon_or('weather-clear-night-symbolic', 'night-light-symbolic'), 'Night light',
+                            lambda: self.update_night(not self.night))
+        self.t_night.here = False
+        self.tiles = (self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_cam, self.t_power, self.t_kbd, self.t_night)
+        for tile, name in zip(self.tiles, (*desktop.TILES, 'night')):
+            tile.key = name
+        self.tile_grid, self.tiles_here = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True), []
+        return self.tile_grid
+
+    def place_tiles(self, afresh=False):
+        """Only what this computer has gets a tile. What goes while the window is open stays until it is opened
+        again (afresh): the other tiles must not jump away from the pointer."""
+        if self.alone:
+            return
+        hidden = () if self.BIG else desktop.load()['tiles_hide']
+        here = [t for t in self.tiles if t.key not in hidden and (t.here or not afresh and t in self.tiles_here)]
+        if here == self.tiles_here:
+            return
+        for tile in self.tiles_here:
+            self.tile_grid.remove(tile)
+        for i, tile in enumerate(here):
+            self.tile_grid.attach(tile, i % 2, i // 2, 1, 1)
+            tile.show_all()
+        self.tiles_here = here
+        self.fit()
 
     def make_sliders(self, arrows=True):
         """The rows for the screen, the volume and the microphone. arrows: buttons that open the pages."""
@@ -136,7 +160,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.light_icon.set_can_focus(False)
         self.night_btn = icon_button(icon_or('weather-clear-night-symbolic', 'night-light-symbolic'))
         self.night_btn.connect('clicked', lambda *_: self.update_night(not self.night))
-        self.light_scale, self.light_value, light = self.slider_row(
+        self.light_scale, self.light_value, light = self.light_row = self.slider_row(
             self.light_icon, self.on_light, self.night_btn if arrows else None)    # else the page has a switch for it
         self.mute_btn = icon_button('audio-volume-high-symbolic', tip='Mute')
         self.mute_btn.connect('clicked', lambda *_: spawn(['pactl', 'set-sink-mute', '@DEFAULT_SINK@', 'toggle']))
@@ -144,7 +168,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             self.mute_btn, self.on_volume, arrow('Sound output', 'sound') if arrows else None)
         self.mic_btn = icon_button('audio-input-microphone-symbolic', tip='Mute the microphone')
         self.mic_btn.connect('clicked', lambda *_: self.toggle_mic())
-        self.mic_scale, self.mic_value, mic = self.slider_row(
+        self.mic_scale, self.mic_value, mic = self.mic_row = self.slider_row(
             self.mic_btn, self.on_mic_volume, arrow('Sound input', 'input') if arrows else None)
         return light, volume, mic
 
@@ -203,7 +227,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             row.pack_start(more, False, False, 0)
         return scale, value, row
 
-    def update_tiles(self):
+    def update_tiles(self, afresh=False):
         kind, name, strength = self.net.summary()
         wifi_on = self.net.wifi_enabled()
         if kind == 'wifi':
@@ -216,14 +240,20 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             icon, status, tip = 'network-wireless-signal-none-symbolic', 'Not connected', None
         else:
             icon, status, tip = 'network-wireless-offline-symbolic', 'Off', None
-        self.t_wifi.set(wifi_on, status, icon, bool(self.net.wifi_devices()), tip)
+        radio, cable = bool(self.net.wifi_devices()), kind == 'wired'
+        self.t_wifi.set_title('Wi-Fi' if radio else 'Cable')
+        if radio:
+            self.t_wifi.set(wifi_on, status, icon, True, tip)
+        else:
+            self.t_wifi.set(cable, 'Connected' if cable else 'Connecting' if kind == 'connecting' else 'Not connected',
+                            'network-wired-symbolic', bool(self.net.wired_devices() or self.net.wired_devices(managed=False)), tip if cable else None)
 
         connected = [d['name'] for d in self.bt.devices() if d['connected']] if self.bt.powered else []
         self.t_bt.set(self.bt.powered, connected[0] if connected else 'On' if self.bt.powered else 'Off',
                       'bluetooth-active-symbolic' if self.bt.powered else 'bluetooth-disabled-symbolic',
                       self.bt.available, 'Connected to ' + ', '.join(connected) if connected else None)
         air, dnd, a = os.path.exists(AIRPLANE), self.dnd >= DND_LEVEL, self.audio
-        self.t_air.set(air, 'On' if air else 'Off')
+        self.t_air.set(air, 'On' if air else 'Off', sensitive=air or radio or self.bt.available)
         self.t_dnd.set(dnd, 'On' if dnd else 'Off', tip='Only alerts get through' if dnd else None)
         self.t_mic.set(a.has_mic and not a.mic_muted, 'None' if not a.has_mic else 'Muted' if a.mic_muted else 'On',
                        'microphone-sensitivity-muted-symbolic' if a.mic_muted else 'audio-input-microphone-symbolic',
@@ -231,6 +261,14 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.update_camera()
         self.update_kbd()
         self.update_power()
+        show_if(self.mic_row[2], a.has_mic)
+        self.show_light()
+        self.place_tiles(afresh)
+
+    def show_light(self):
+        there = bool(backlight()[1])
+        show_if(self.light_row[2], there)
+        self.t_night.here = not there and self.night is not None
 
     def update_camera(self):
         state = camera_state()
@@ -254,15 +292,16 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         if top and time.monotonic() - self.touched['light'] > 0.8:
             self.set_scale(self.light_scale, round(100 * cur / top))
             self.light_value.set_text('%d %%' % round(100 * cur / top))
-        self.light_scale.set_sensitive(bool(top))
+        self.show_light()
         self.update_power()     # the mode can change outside the panel (Super+P), the charger too
         self.update_kbd()       # the Fn keys change the keyboard light
         self.update_camera()
+        self.place_tiles()
         b = battery()
         self.power_bat.set_visible(b is not None)
+        show_if(self.bat_icon, b is not None)
         if b is None:
-            self.bat_label.set_markup("<span foreground='#8a959d'>No battery</span>")
-            self.bat_icon.set_from_icon_name('battery-missing-symbolic', Gtk.IconSize.BUTTON)
+            self.bat_label.set_text('')
         else:
             pct, icon, text, low = b
             self.bat_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
@@ -287,16 +326,36 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             self.updated = -common.FRESH
             return
         self.update_tiles()
-        if self.shows('wifi'):
-            self.rebuild_wifi()
+        self.news('wifi', lambda: self.form or self.rebuild_wifi())     # the form for an address stays as it is
+
+    def held(self):
+        window = self.get_window()
+        if window is None:
+            return False
+        return bool(window.get_device_position(window.get_display().get_default_seat().get_pointer())[3] & Gdk.ModifierType.BUTTON1_MASK)
+
+    def news(self, page, make, wait=0):
+        """Make the list of a page again, if it is shown, because something changed outside. Not while the mouse
+        button is down, nor before a click that is on its way: what it was meant for would be gone, and the click lost."""
+        if page in self.pending or not self.running or not self.shows(page):
+            return
+
+        def look():
+            del self.pending[page]
+            if self.held() or Gdk.events_pending():     # in this order: asking for the button brings the events
+                self.news(page, make, 50)
+            elif self.running and self.shows(page):
+                make()
+                self.check_resize()         # now, not with the next picture: until then a click meets nothing
+            return False
+        self.pending[page] = GLib.timeout_add(wait, look, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def bt_changed(self):
         if not self.running:
             self.updated = -common.FRESH
             return
         self.update_tiles()
-        if self.shows('bluetooth') and self.bt_signature() != self.bt_sig:
-            self.rebuild_bt()
+        self.news('bluetooth', lambda: self.typing() or self.bt_signature() != self.bt_sig and self.rebuild_bt())
 
     def set_dnd(self, level):
         self.dnd, self.dnd_asked = level, False
@@ -347,6 +406,9 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         (ctx.add_class if self.night else ctx.remove_class)('on')
         self.night_btn.set_sensitive(self.night is not None)
         self.night_btn.set_tooltip_text(tip)
+        self.t_night.set(bool(self.night), 'On' if self.night else 'Off', tip=tip)
+        self.show_light()
+        self.place_tiles()
 
     def toggle_camera(self):
         state = camera_state()

@@ -5,7 +5,7 @@ one more to listen. A question costs almost nothing here, and while nobody asks 
 Nothing waits either: the answers arrive in the main loop, within a thousandth of a second or so."""
 import ctypes as C
 
-SINK, SOURCE, STREAM, SERVER = 0, 1, 2, 7       # what an event is about (pa_subscription_event_type)
+SINK, SOURCE, STREAM, RECORD, SERVER = 0, 1, 2, 3, 7       # what an event is about (pa_subscription_event_type)
 READY, FAILED, ENDED = 4, 5, 6                  # pa_context_state
 NO_AUTOSPAWN = 1
 NORMAL = 0x10000                                # 100 %
@@ -49,7 +49,7 @@ def load():
 
 class Pulse:
     """on_ready() and on_end() tell when the connection stands and when it is gone, on_event(what) that
-    something changed: SINK, SOURCE, STREAM or SERVER."""
+    something changed: SINK, SOURCE, STREAM (a program plays), RECORD or SERVER."""
     library = None
 
     def __init__(self, name, on_ready, on_end, on_event):
@@ -78,7 +78,8 @@ class Pulse:
         self.started(self.lib.pa_context_subscribe(self.context, sum(1 << kind for kind in what), None, None))
 
     def ask(self, kind, done):
-        """done(volume in percent, muted) for the sink or source in use; done(None, None) if there is none."""
+        """done(volume in percent, muted, volume of each channel) for the sink or source in use; done(None, None, []) if there
+        is none. The loudest channel counts."""
         number = max(self.asked, default=0) + 1
         self.asked[number] = done
         call, name = ((self.lib.pa_context_get_sink_info_by_name, b'@DEFAULT_SINK@') if kind == SINK
@@ -90,7 +91,8 @@ class Pulse:
         done = self.asked.pop(number, None)
         if done:
             found = None if end else info.contents
-            done(*((found.volume.values[0] * 100 + NORMAL // 2) // NORMAL, bool(found.mute)) if found else (None, None))
+            each = list(found.volume.values[:found.volume.count]) if found else []
+            done(*((max(each, default=0) * 100 + NORMAL // 2) // NORMAL, bool(found.mute), each) if found else (None, None, each))
 
     def started(self, operation):
         if operation:

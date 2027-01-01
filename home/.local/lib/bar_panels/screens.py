@@ -10,6 +10,9 @@ class Failed(Exception):
 
 WAYS = (('right', 'To the right'), ('left', 'To the left'), ('above', 'Above'), ('same', 'The same picture'),
         ('only-first', 'Only the first'), ('only-other', 'Only the other'))
+TURNS = (('normal', 'Upright'), ('left', 'To the left'), ('right', 'To the right'), ('inverted', 'Upside down'))
+RANGE = 'Broadcast RGB'         # the property for televisions, which take other numbers for black and white
+RANGES = (('Automatic', 'Automatic'), ('Full', 'Full'), ('Limited 16:235', 'Television'))
 
 
 def xrandr(*args):
@@ -31,7 +34,7 @@ def read(text=None):
             text = xrandr('--prop')
     found = []
     for block in re.split(r'^(?=\S)', text, flags=re.M):
-        head = re.match(r'(\S+) connected( primary)?(?: (\d+)x(\d+)\+(-?\d+)\+(-?\d+))?', block)
+        head = re.match(r'(\S+) connected( primary)?(?: (\d+)x(\d+)\+(-?\d+)\+(-?\d+)(?: (left|right|inverted))?)?', block)
         if not head:
             continue
         modes, size, rate = {}, None, None
@@ -42,10 +45,12 @@ def read(text=None):
                     rates.append(number)
                 if now:
                     size, rate = line[0], number
+        range_now = re.search(r'\t%s: (.*?)\s*$' % RANGE, block, re.M)
         edid = re.search(r'\tEDID:\s*\n((?:\t\t[0-9a-f]+\n)+)', block)
         number = '%08x' % zlib.crc32(''.join(edid[1].split()).encode()) if edid else ''
         found.append({'name': head[1], 'primary': bool(head[2]), 'place': (int(head[5]), int(head[6])) if head[3] else None,
-                      'modes': modes, 'size': size, 'rate': rate, 'id': ('%s %s' % (head[1], number)).strip()})
+                      'modes': modes, 'size': size, 'rate': rate, 'turn': head[7] or 'normal',
+                      'range': range_now[1] if range_now else None, 'id': ('%s %s' % (head[1], number)).strip()})
     return sorted(found, key=lambda s: (not s['name'].startswith(('eDP', 'LVDS', 'DSI')), not s['primary']))
 
 
@@ -57,7 +62,7 @@ def as_now(all_screens):
         if s['size'] is None:
             words.append('--off')
             continue
-        words += ['--mode', s['size'], '--rate', s['rate'], '--pos', '%dx%d' % s['place']] + ['--primary'] * s['primary']
+        words += ['--mode', s['size'], '--rate', s['rate'], '--pos', '%dx%d' % s['place'], '--rotate', s['turn']] + ['--primary'] * s['primary']
     return words
 
 
@@ -92,9 +97,26 @@ def way_now(first, other):
     return 'right' if u > x else 'left' if u < x else 'above' if v < y else 'same' if v == y else None
 
 
-def restore(wishes):
-    """At the start of the session: the size and rate that were chosen for the screens that are there."""
+def turn_words(screen, turn):
+    return ['--output', screen['name'], '--rotate', turn]
+
+
+def range_words(screen, value):
+    return ['--output', screen['name'], '--set', RANGE, value]
+
+
+def restore(wishes, ranges):
+    """At the start of the session: what was chosen for the screens that are there. wishes: [size, rate, perhaps a turn]."""
+    words = []
     for s in read():
-        size, rate = (wishes.get(s['id']) or [None, None])[:2]
-        if s['size'] and rate in s['modes'].get(size, ()) and [size, rate] != [s['size'], s['rate']]:
-            xrandr(*mode_words(s, size, rate))
+        size, rate, turn = ([*(wishes.get(s['id']) or ()), None, None, None])[:3]
+        if not s['size']:
+            continue
+        if rate in s['modes'].get(size, ()) and [size, rate] != [s['size'], s['rate']]:
+            words += mode_words(s, size, rate)
+        if turn in dict(TURNS) and turn != s['turn']:
+            words += turn_words(s, turn)
+        if s['range'] and ranges.get(s['id']) in dict(RANGES):
+            words += range_words(s, ranges[s['id']])
+    if words:
+        xrandr(*words)

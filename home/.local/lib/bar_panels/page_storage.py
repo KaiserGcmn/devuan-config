@@ -28,6 +28,7 @@ class StoragePage:
         box.pack_start(self.trash_box, False, False, 0)
         self.rebuild_trash()
         box.pack_start(self.part('Biggest folders at home'), False, False, 0)
+        self.part_note(box, 'A click opens the folder. Those with a dot belong to programs: do not delete in them what you do not know.')
         self.folder_box = self.rows_box()
         box.pack_start(self.folder_box, False, False, 0)
         box.show_all()
@@ -57,7 +58,7 @@ class StoragePage:
         size = computer.folder_size(os.path.join(GLib.get_user_data_dir(), 'Trash/files'))
         text = 'Empty' if not count else '%d %s, %s' % (count, 'thing' if count == 1 else 'things', computer.size(size))
         outer = self.row(box, 'user-trash-full-symbolic' if count else 'user-trash-symbolic', 'Trash', text, bool(count),
-                         lambda: spawn(['xdg-open', 'trash:///']))
+                         lambda: spawn(['xdg-open', 'trash:///']), about='What you delete in the file manager waits here and still takes room')
         if count:
             self.actions(outer, [self.asked('trash', 'Empty the trash', 'Delete for good', self.empty_trash, self.rebuild_trash),
                                  ('Look inside', False, lambda: spawn(['xdg-open', 'trash:///']))], error=error)

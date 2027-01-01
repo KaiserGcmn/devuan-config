@@ -7,8 +7,7 @@ from .ui import set_class, styled
 
 
 class AddressPage:
-    """Part of WifiPage (page_wifi.py)."""
-    form = None                     # what is typed: {'key', 'own', 'address', 'router', 'dns'}
+    """Part of SavedPage (page_saved.py). self.form is what is typed: {'key', 'own', 'address', 'router', 'dns'}."""
 
     def address_button(self, con, key):
         return ('Address and name servers', False, lambda: self.open_form(con, key))
@@ -62,10 +61,13 @@ class AddressPage:
 
     # ---------------------------------------------------------------- the cable
     def cable(self, box):
-        ports = self.net.wired_devices()
-        if not ports:
+        ports, others = self.net.wired_devices(), self.net.wired_devices(managed=False)
+        if not ports and not others:
             return
         box.pack_start(self.part('Cable'), False, False, 0)
+        for dev in others:
+            self.fact(box, dev.get_iface(), 'Connected' if dev.get_carrier() else 'No cable is connected')
+            self.note(box, 'Set up outside of this window, usually in /etc/network/interfaces.')
         for dev in ports:
             if dev.get_state() == NM.DeviceState.ACTIVATED:
                 for name, value in self.net.details(dev):
@@ -74,11 +76,12 @@ class AddressPage:
                 self.note(box, 'No cable is connected.' if dev.get_state() <= NM.DeviceState.UNAVAILABLE else
                           'Connecting…' if dev.get_active_connection() is not None else 'Not connected.')
         for con in self.net.saved_networks(wired=True):
-            key = 'saved ' + con.get_uuid()
-            opened = self.opened == key
-            outer = self.row(box, 'network-wired-symbolic', con.get_id(), self.net.address_words(con), opened,
-                             lambda k=key: self.open_saved(k))
-            if opened and self.form and self.form['key'] == key:
-                self.address_form(outer, con, key)
-            elif opened:
-                self.actions(outer, [self.address_button(con, key)], error=self.wifi_error.get(key))
+            key, used = 'saved ' + con.get_uuid(), self.net.in_use(con)
+            dev = next((d for d in ports if d.get_state() == NM.DeviceState.DISCONNECTED and self.net.usable(d, con)), None)
+            act = [('Disconnect', False, lambda c=con, k=key: self.switch_cable(c, k, None))] if used else \
+                [('Connect', True, lambda c=con, k=key, d=dev: self.switch_cable(c, k, d))] if dev else []
+            self.saved_row(box, 'network-wired-symbolic', con, key, self.net.address_words(con), act)
+
+    def switch_cable(self, con, key, dev):
+        """dev: the port that it is to use; None ends it."""
+        self.net.switch(con, dev, self.saved_done(key))

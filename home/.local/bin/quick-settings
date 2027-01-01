@@ -31,9 +31,10 @@ setting uses this backend:
     the limit in TLP's config.
   - Screenshot: flameshot gui. Lock: xset s activate (xss-lock). Log out: TERM to dwm, so
     dwm-session ends the session. Restart and shut down: loginctl (elogind).
-  - Night light: the colour matrix (CTM) of the outputs, through xrandr. Only the button
-    turns it on and off; it ends with the X session.
-  - Do not disturb: dwm-dnd.
+  - Night light: the colour matrix (CTM) of the outputs, through xrandr. The button
+    turns it on and off, or the clock if that was chosen (hours.py); it ends with the X session.
+  - Do not disturb: dwm-dnd, by the clock too if that was chosen.
+  - Programs of ~/.config/autostart: quick-tray starts them once in a session (autostart.py).
   - Power mode: TLP, through power-mode (auto, performance, power saver, turbo, ultra saver; Super+P
     goes through the first three).
   - Touchpad: properties of the device in the X server, kept in ~/.config/touchpad.json.

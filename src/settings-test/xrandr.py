@@ -51,8 +51,14 @@ while words:
         if word in ('--left-of', '--above'):
             other['pos'] = [size(now)[0], 0] if word == '--left-of' else [0, size(now)[1]]
     elif word == '--set':
-        assert words.pop(0) == 'CTM'
-        now['ctm'] = [float(n) for n in words.pop(0).split(',')]
+        name = words.pop(0)
+        if name == 'CTM':
+            now['ctm'] = [float(n) for n in words.pop(0).split(',')]
+        else:
+            assert name == 'Broadcast RGB'
+            now['range'] = words.pop(0)
+    elif word == '--rotate':
+        now['turn'] = words.pop(0)
     else:
         sys.exit('xrandr: unrecognized option ' + word)
 if changed:
@@ -62,11 +68,13 @@ if changed:
     sys.exit()
 print('Screen 0: minimum 320 x 200, current 1920 x 1200, maximum 16384 x 16384')
 for name, s in state.items():
-    place = ' %s+%d+%d' % (s['mode'], *s['pos']) if s['on'] else ''
+    turn = s.get('turn', 'normal')
+    seen = 'x'.join(s['mode'].split('x')[::-1] if turn in ('left', 'right') else s['mode'].split('x'))
+    place = ' %s+%d+%d%s' % (seen, *s['pos'], '' if turn == 'normal' else ' ' + turn) if s['on'] else ''
     print('%s connected%s%s (normal left inverted right x axis y axis) 302mm x 189mm' % (name, ' primary' * s['primary'], place))
     if os.path.exists(LOOKED):
         print('\tEDID: \n\t\t%s' % s['edid'])
-    print('\tCTM: \t%s\n\tBroadcast RGB: Automatic' % ' '.join('%g' % n for n in s['ctm']))
+    print('\tCTM: \t%s\n\tBroadcast RGB: %s' % (' '.join('%g' % n for n in s['ctm']), s.get('range', 'Automatic')))
     for mode, rates in s['modes'].items():
         print('   %-12s' % mode + ' '.join('%7s%s%s' % (r, '*' if s['on'] and (mode, r) == (s['mode'], s['rate']) else ' ',
                                                       '+' if r == rates[0] else ' ') for r in rates))

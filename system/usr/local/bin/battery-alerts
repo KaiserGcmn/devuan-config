@@ -72,14 +72,14 @@ def read_int(path):
 def read_state(root=Path('/sys/class/power_supply')):
     """Return the system battery and charger state, or None without a battery."""
     battery = None
-    online = False
+    mains = []
     for path in sorted(root.glob('*')):
         try:
             kind = (path / 'type').read_text().strip()
         except OSError:
             continue
         if kind == 'Mains':
-            online = online or read_int(path / 'online') == 1
+            mains.append(read_int(path / 'online') == 1)
         elif kind == 'Battery' and battery is None:
             # Peripheral batteries (mice, headsets) report scope=Device.
             try:
@@ -102,12 +102,23 @@ def read_state(root=Path('/sys/class/power_supply')):
     return {
         'percent': max(0, min(100, percent)),
         'status': status,
-        'online': online,
+        # Some laptops that charge through USB-C have no supply of the kind Mains; there the battery tells.
+        'online': any(mains) if mains else status != 'Discharging',
         'limit': read_int(battery / 'charge_control_end_threshold'),
         'now': read_int(battery / 'charge_now') or read_int(battery / 'energy_now'),
         'full': read_int(battery / 'charge_full') or read_int(battery / 'energy_full'),
         'rate': read_int(battery / 'current_now') or read_int(battery / 'power_now'),
     }
+
+
+def has_battery(root=Path('/sys/class/power_supply')):
+    """Does this computer have a battery of its own, even if it cannot be read now?"""
+    def value(path, name):
+        try:
+            return (path / name).read_text().strip()
+        except OSError:
+            return ''
+    return any(value(path, 'type') == 'Battery' and value(path, 'scope') != 'Device' for path in root.glob('*'))
 
 
 def minutes_left(state):
@@ -413,11 +424,14 @@ def main():
             return 1
         Notifier().show(args.preview, state)
         return 0
+    if not has_battery():
+        return 0            # a desktop computer: dwm-services does not start it again (restart = on-failure)
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
     try:
         lock = acquire_lock(runtime)
     except BlockingIOError:
-        return 0
+        print('battery-alerts: it already runs', file=sys.stderr)
+        return 1
 
     def terminate(signum, frame):
         # A signal that lands while a finalizer runs (e.g. subprocess.Popen.__del__)

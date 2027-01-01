@@ -107,7 +107,7 @@ updatesystray(void)
 		if (!i->tags)
 			continue;
 		i->x = x[i->pinned];
-		XMoveResizeWindow(dpy, i->win, i->x, 0, i->w, i->h);
+		XMoveResizeWindow(dpy, i->win, i->x, (bh - i->h) / 2, i->w, i->h);
 		XMapWindow(dpy, i->win);
 		x[i->pinned] += i->w + systrayspacing;
 	}
@@ -136,18 +136,47 @@ systraychanged(void)
 	updatesystray();
 }
 
-/* Size of an icon whose program asks for w x h: as high as the bar, same shape. */
+/* Height of an icon: that of the bar for the two buttons, which draw themselves for it. The pictures
+ * of other programs fill their window, so theirs follows the symbols (28 pixels for the usual 16). */
+static int
+iconheight(const Client *i)
+{
+	return i->pinned ? bh : MIN(bh, symbolsize + 12);
+}
+
+/* Size of an icon whose program asks for w x h: as high as it may be, same shape. */
 void
 resizesystrayicon(Client *i, int w, int h)
 {
-	i->h = bh;
-	i->w = w == h ? bh : h == bh ? w : (int)((float)bh * ((float)w / (float)h));
+	const int high = iconheight(i);
+
+	i->h = high;
+	i->w = w == h ? high : h == high ? w : (int)((float)high * ((float)w / (float)h));
 	applysizehints(i, &i->x, &i->y, &i->w, &i->h, 0);
-	/* the size hints may not make it higher than the bar */
-	if (i->h > bh) {
-		i->w = i->w == i->h ? bh : (int)((float)bh * ((float)i->w / (float)i->h));
-		i->h = bh;
+	/* the size hints may not make it higher */
+	if (i->h > high) {
+		i->w = i->w == i->h ? high : (int)((float)high * ((float)i->w / (float)i->h));
+		i->h = high;
 	}
+}
+
+/* The bar or the symbols may have another size now. Returns whether an icon has. */
+int
+resizesystray(void)
+{
+	Client *i;
+	int changed = 0;
+
+	if (!systray)
+		return 0;
+	for (i = systray->icons; i; i = i->next)
+		if (i->h != iconheight(i)) {
+			resizesystrayicon(i, i->w, i->h);
+			changed = 1;
+		}
+	if (pinroom)
+		keeppinroom(2 * bh + 3 * systrayspacing);
+	return changed;
 }
 
 void
@@ -173,6 +202,10 @@ addsystrayicon(Window w, long pin)
 
 	if (!w)
 		return;
+	/* When dwm starts again the icons lie on the root window and were taken for windows. This
+	 * takes away the grab of the mouse buttons too, and has to come before the events are selected. */
+	if ((i = wintoclient(w)))
+		unmanage(i, 0);
 	/* select first: if the window is there afterwards, its end will be noticed */
 	XSelectInput(dpy, w, StructureNotifyMask|PropertyChangeMask|ResizeRedirectMask);
 	if (!XGetWindowAttributes(dpy, w, &wa))
@@ -259,10 +292,17 @@ resizerequest(XEvent *e)
 {
 	XResizeRequestEvent *ev = &e->xresizerequest;
 	Client *i;
+	int w, h;
 
 	if ((i = wintosystrayicon(ev->window))) {
+		w = i->w;
+		h = i->h;
 		resizesystrayicon(i, ev->width, ev->height);
 		systraychanged();
+		/* It waits for an answer, and GTK draws nothing until then. The X server tells it
+		 * only when the window has changed. */
+		if (i->w == w && i->h == h)
+			configure(i);
 	}
 }
 

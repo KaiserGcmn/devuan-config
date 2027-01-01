@@ -1,0 +1,157 @@
+#!/usr/bin/python3 -I
+"""Put the installed dwm in the place of the one that runs, without logging out, 2027-01-01.
+
+  dwm-restart               only if another dwm was installed since the running one was started
+  dwm-restart --force       in any case
+
+All windows stay open and keep their tags, places and layouts: dwm writes them down on the X server for the case
+that it crashes (recover.h), and the next one reads them. The new dwm is tried in a hidden display first, if Xephyr
+is installed. dwm-session starts it, and goes back to the one from before if the new one stops within ten seconds.
+
+What else belongs to a session (dwm-session itself, the login screen) needs a new login.
+"""
+import ctypes
+import fcntl
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+DWM = '/usr/local/bin/dwm'
+STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'dwm-session')
+RUN = os.environ.get('XDG_RUNTIME_DIR') or STATE        # the same place in dwm-session
+HIDDEN = (1280, 800)
+
+
+def running():
+    """(process id, its program as an open file) of the dwm of this session. Without a dwm-session that knows what it is
+    asked for, ending dwm would end the session and all programs: then nothing is done."""
+    try:
+        with open(RUN + '/dwm-session.pid') as f:
+            session = int(f.read())
+        with open('/proc/%d/cmdline' % session, 'rb') as f:
+            good = b'dwm-session' in f.read()
+    except (OSError, ValueError):
+        good = False
+    if not good:
+        sys.exit('dwm-restart: this session was started by an older dwm-session; log out and in once')
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            try:
+                with open('/proc/%s/stat' % name) as f:
+                    command, _, rest = f.read().partition('(')[2].rpartition(')')
+                if command == 'dwm' and int(rest.split()[1]) == session:
+                    return int(name), open('/proc/%s/exe' % name, 'rb')
+            except OSError:         # it has just ended
+                pass
+    sys.exit('dwm-restart: dwm does not run in this session')
+
+
+def tried():
+    """Start the new dwm in a display that is never shown. Returns what is wrong with it, or None."""
+    if subprocess.run([DWM, '-v'], capture_output=True).returncode not in (0, 1):       # dwm says its version and ends with 1
+        return 'it does not start at all'
+    if not shutil.which('Xephyr'):
+        return None
+    x = ctypes.CDLL('libX11.so.6')
+    x.XOpenDisplay.restype, x.XDefaultRootWindow.restype, x.XCreateSimpleWindow.restype = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong
+    x.XInternAtom.restype = ctypes.c_ulong
+    shown = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not shown:
+        sys.exit('dwm-restart: cannot open the display')
+    parent = x.XCreateSimpleWindow(shown, ctypes.c_ulong(x.XDefaultRootWindow(shown)), 0, 0, *HIDDEN, 0, 0, 0)     # never mapped
+    x.XSync(shown, 0)
+    programs, (ready, told) = [], os.pipe()
+    with tempfile.TemporaryDirectory(prefix='dwm-restart-') as home:
+        try:
+            programs.append(subprocess.Popen(
+                ['Xephyr', '-displayfd', str(told), '-parent', str(parent), '-screen', '%dx%d' % HIDDEN, '-noreset', '-nolisten', 'tcp'],
+                pass_fds=[told], stderr=subprocess.DEVNULL))
+            os.close(told)
+            number = os.read(ready, 20).decode().strip()
+            if not number:
+                return None             # no display to try it in
+            # It reads the real settings, but finds none of the programs that are started with a session.
+            env = {'DISPLAY': ':' + number, 'HOME': home, 'PATH': '/nonexistent', 'LANG': os.environ.get('LANG', 'C.UTF-8'),
+                   'XDG_CONFIG_HOME': os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')}
+            programs.append(subprocess.Popen([DWM], env=env, stderr=subprocess.PIPE, text=True))
+            hidden = ctypes.c_void_p(x.XOpenDisplay(env['DISPLAY'].encode()))
+            if not hidden:
+                return None
+            root, up, end = ctypes.c_ulong(x.XDefaultRootWindow(hidden)), False, time.monotonic() + 4
+            while time.monotonic() < end and programs[-1].poll() is None and not up:
+                # dwm is the window manager when it has the tray, which is the last thing of its start.
+                up = bool(x.XGetSelectionOwner(hidden, ctypes.c_ulong(x.XInternAtom(hidden, b'_NET_SYSTEM_TRAY_S0', 0))))
+                time.sleep(0.02)
+            for name in (b'one', b'two'):       # it has to manage windows too
+                window = x.XCreateSimpleWindow(hidden, root, 0, 0, 200, 100, 0, 0, 0)
+                x.XStoreName(hidden, ctypes.c_ulong(window), name)
+                x.XMapWindow(hidden, ctypes.c_ulong(window))
+            x.XSync(hidden, 0)
+            time.sleep(0.3)
+            stopped = programs[-1].poll()
+            x.XCloseDisplay(hidden)
+            if stopped is not None:
+                return 'it stopped in a hidden display (%s) %s' % (stopped, programs[-1].stderr.read().strip()[-300:])
+            return None if up else 'it did not get ready in a hidden display'
+        finally:
+            for program in reversed(programs):
+                program.terminate()
+                program.wait()
+            os.close(ready)
+            x.XCloseDisplay(shown)
+
+
+def main():
+    words = sys.argv[1:]
+    if words not in ([], ['--force']):
+        sys.exit(0 if print(__doc__.strip()) or words[0] in ('-h', '--help') else 2)
+    os.makedirs(STATE + '/before', exist_ok=True)
+    lock = os.open(STATE + '/before', os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit('dwm-restart: another one is at it')
+    pid, program = running()
+    with program, open(DWM, 'rb') as new:
+        before = program.read()
+        if before == new.read() and not words:
+            print('The installed dwm runs already.')
+            return
+    wrong = tried()
+    if wrong:
+        sys.exit('dwm-restart: the new dwm is not used: ' + wrong)
+    with open(STATE + '/before/dwm.new', 'wb') as f:
+        f.write(before)
+    os.chmod(STATE + '/before/dwm.new', 0o755)
+    os.replace(STATE + '/before/dwm.new', STATE + '/before/dwm')
+    with open(RUN + '/dwm-again', 'w'):
+        pass
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:              # it has just ended by itself
+        os.remove(RUN + '/dwm-again')
+        sys.exit('dwm-restart: dwm has just ended')
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        time.sleep(0.05)
+        if not os.path.exists(RUN + '/dwm-again') and running_now() not in (None, pid):
+            print('The new dwm runs.')
+            return
+    sys.exit('dwm-restart: no dwm after five seconds, see %s/session.log' % STATE)
+
+
+def running_now():
+    try:
+        found, program = running()
+        program.close()
+        return found
+    except SystemExit:
+        return None
+
+
+if __name__ == '__main__':
+    main()

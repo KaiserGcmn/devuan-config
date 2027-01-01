@@ -6,9 +6,10 @@ static const unsigned int borderpx  = 0;        /* no window borders */
 static const unsigned int snap      = 32;       /* snap pixel */
 static const int showbar            = 1;        /* 0 means no bar */
 static int topbar                   = 0;        /* 0 means bottom bar; the settings window can change it, see tagcolors.h */
-static const int barpadding         = 6;        /* bar height: font height plus this */
+static const int barpadding         = 6;        /* bar height: font height plus this; the settings window can change it, the size of the font and symbolsize */
 static const int statuspadding      = 6;        /* left and right of every panel */
 static const int statusgap          = 3;        /* between two panels */
+static int symbolsize               = 16;       /* height of the symbols in the panels; they were drawn for 16 */
 static const int systrayspacing     = 2;        /* around the tray icons */
 static const int pinwait            = 10;       /* seconds the place of the pinned icons stays free for them */
 static const char *fonts[]          = { "Maple Mono:style=SemiBold:size=12" };

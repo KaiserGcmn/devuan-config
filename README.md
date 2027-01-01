@@ -14,14 +14,15 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
-| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance; all of it in a large window too, with the size of letters and pointer, the contents of the bar and the symbols of its buttons, the lock screen, fingerprints, own IP addresses and the keyboard layout | own | `home/.local/bin/quick-settings`, `settings` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance. All of it in a large window too, with everything else that can be set: saved networks and VPN, sound cards and balance, effect sounds (your own too), screens, letters and pointer, bar, windows, prompt, keyboard, mouse and touchpad, printers, programs that start with the session, time zone and language, lock screen, fingerprints | own | `home/.local/bin/quick-settings`, `settings` |
 | What these panels share: pages, tray buttons, round corners without a compositor, one process kept ready so that they open at once | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal; also taken from the wallpaper | own | `home/.local/bin/appearance` |
-| Camera: photos, videos, QR codes, documents to PDF; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
+| Camera: photos, videos, QR codes, documents to PDF, a click sets the light for that spot; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
 | Notifications and their history | dunst with a countdown bar, own history panel | `src/dunst-countdown`, `home/.local/bin/notif-center` |
 | Login screen: month, battery, list of the sessions and of the keyboard layouts (F9), pointer as fast as on the desktop | greetd, own screen in cage | `system/usr/local/libexec/greetd`, `src/cage-pointer` |
 | Lock screen: clock, month, next three plans, new notifications and their programs (never what they say), network, battery, power buttons | xsecurelock 1.9.0 with its own screen and password field | `src/lock-plain`, `src/lock-core`, `system/usr/local/libexec/dwm-lock` |
 | Wallpaper: picture, GIF or video, for desktop, login and lock | [dwm-wallpaper](https://github.com/KaiserGcmn/dwm-wallpaper), own | `system/usr/local/bin/dwm-wallpaper`, `src/xwinwrap` |
+| Music and videos pause when the headphones they are heard in are unplugged or switched off; can be turned off in the settings | own | `system/usr/local/bin/audio-leds` |
 | Helpers that are restarted when they end | own | `system/usr/local/bin/dwm-services`, `system/etc/dwm/services.conf` |
 | Terminal | urxvt with faint text and a better resize | `src/urxvt`, `home/.Xresources` |
 | GTK, Qt, icons, cursor, GRUB | AMOLED Black, Breeze Dark White, red-and-black or the glove of MapleStory, Devuan Neon | `home/.themes`, `icons`, `system/usr/share`, `system/boot`, `src/cursor-maplestory` |
@@ -58,7 +59,7 @@ would replace, and asks once more before it starts. `./install.sh --dry-run` onl
 | `camera` | camera program: photos, videos, QR codes, documents to PDF; needs `desktop` |
 | `wallpaper` | `dwm-wallpaper`: picture, GIF or video for the desktop, login and lock screen |
 | `login` | the graphical login screen, in place of the login manager you have now |
-| `shell` | bash prompt and fastfetch; replaces `~/.bashrc` and `~/.profile` |
+| `shell` | bash prompt (what it shows is chosen in Settings > Terminal) and fastfetch; replaces `~/.bashrc` and `~/.profile` |
 | `apps` | Thunar, Mousepad, qimgv, Zathura and VLC, with settings |
 | `power` | TLP and its power modes with Super+P, without a password; turbo boost only in the mode Turbo |
 | `system` | zram swap, weekly TRIM, disk warnings, stricter kernel settings |
@@ -108,7 +109,15 @@ Good to know:
 - The script is for one user of the computer. The rights to change the power mode, the charge limit and the camera
   without a password belong to the user who installed last.
 
-The bar and the panels find the battery themselves. A computer without one has no battery in the bar.
+The programs look for themselves what the computer has, so that they fit a desktop computer as well as a laptop. Without a
+battery, a screen light that can be changed, a touchpad, a fingerprint reader, a lit keyboard, a camera, Wi-Fi or Bluetooth,
+what belongs to it is not shown; what you plug in later comes by itself. The network tile shows the cable then, and the power
+modes say nothing about a charger.
+
+Nothing of the desktop acts by itself before you choose it: the hours of the night light and of do not disturb, the screen
+that goes off, and programs that start with the session (`~/.config/autostart`) are all off in the beginning. The time zone
+and the name of the computer belong to root: the settings ask for your password then. Another language counts for the
+programs; the desktop itself speaks English.
 
 By hand, if you want them:
 
@@ -137,7 +146,7 @@ From elsewhere, unchanged:
 |---|---|
 | Alt+Return, Alt+P | terminal, program menu |
 | Alt+Q | close the window |
-| Alt+1 … 6, with Shift | go to a tag, move the window there |
+| Alt+1 … 9, with Shift | go to a tag, move the window there |
 | Alt+J, Alt+K | next, previous window |
 | Alt+H, Alt+L | narrower, wider main area |
 | Alt+T, Alt+F, Alt+M | tiled, floating, one window at a time |
@@ -151,14 +160,15 @@ From elsewhere, unchanged:
 | four fingers on the touchpad: right, left, up, down | take the window along to the next workspace, the previous one, one window only, all windows again |
 | Print | screenshot |
 
-All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`.
+All of them are in `src/dwm/config.h` and `home/.local/bin/superkeys`. After a change of `config.h`, `src/dwm/build.sh install`
+and then `dwm-restart` put the new dwm in the place of the running one; all windows stay open.
 
 ## Not included
 
 - Passwords, keys, saved networks, addresses and serial numbers.
-- Wallpapers and sounds, because they are not mine to share. The scripts look for these sounds in `~/customsounds`:
+- Wallpapers and sounds, because they are not mine to share. Without other choices the effects use these sounds in `~/customsounds`:
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
-  `Charging.mp3` and `NoCharging.mp3`.
+  `Charging.mp3` and `NoCharging.mp3`. Put any sounds there, or add them on the Sound page of the settings, and choose one for each effect.
 
 Without SpoofDPI, take the proxy lines out of Floorp's `user.js` and
 `http.proxy` out of the VS Code settings.

@@ -1,5 +1,4 @@
-"""The Bar page of the settings window: what the bar at the edge of the screen shows, and the symbols of its two buttons."""
-import os
+"""The Bar page of the settings window: what the bar at the edge of the screen shows, its size, and the symbols of its two buttons."""
 import time
 
 import gi
@@ -11,11 +10,11 @@ from .common import esc     # noqa: E402
 from .power import battery  # noqa: E402
 from .ui import icon_button, margins, set_class, styled, text_label     # noqa: E402
 
-ABOUT = {'cpu': ('applications-system-symbolic', 'A click on it lists the busiest programs'),
-         'ram': ('media-flash-symbolic', 'A click on it lists the biggest programs'),
-         'battery': ('battery-good-symbolic', 'The warnings come without it too'),
-         'date': ('x-office-calendar-symbolic', 'A click on it opens the calendar with your plans'),
-         'time': ('preferences-system-time-symbolic', 'It always stays')}
+ABOUT = {'cpu': ('applications-system-symbolic', 'How busy it is. A click on it in the bar lists the busiest programs'),
+         'ram': ('media-flash-symbolic', 'How much is in use. A click on it in the bar lists the biggest programs'),
+         'battery': ('battery-good-symbolic', 'How full it is. The warnings about a low one come without it too'),
+         'date': ('x-office-calendar-symbolic', 'A click on it in the bar opens the calendar with your plans and reminders'),
+         'time': ('preferences-system-time-symbolic', 'It always stays; only its place can change')}
 
 
 class BarPage:
@@ -24,9 +23,11 @@ class BarPage:
     def rebuild_bar(self):
         box, now = self.bar_box, desktop.load()
         self.clear(box)
-        self.setting_chips(box, 'bottom-bar-symbolic', 'Place of the bar', 'At which edge of the screen',
+        self.setting_chips(box, 'bottom-bar-symbolic', 'Place of the bar', 'The edge of the screen where it stands. The windows make room',
                            [(False, 'Bottom'), (True, 'Top')], now['bar_top'], self.set_bar_place)
+        self.setting_sizes(box, now)
         box.pack_start(self.part('Panels, from left to right'), False, False, 0)
+        self.part_note(box, 'The arrows move a panel to the left or to the right, the switch takes it out of the bar.')
         shown = [name for name in barline.in_order(now['bar_order']) if name != 'battery' or battery() is not None]
         for i, name in enumerate(shown):
             self.setting_panel(box, name, i, shown, now)
@@ -34,19 +35,63 @@ class BarPage:
         if 'date' not in now['bar_hide']:
             forms = [(form, time.strftime(form)) for form in barline.DATES]
             self.setting_choice(box, 'bar date', 'x-office-calendar-symbolic', 'Form of the date', forms, now['bar_date'],
-                                lambda form: desktop.save(bar_date=form), self.rebuild_bar)
-        self.setting_switch(box, 'preferences-system-time-symbolic', 'Seconds', 'In the clock', now['bar_seconds'],
+                                lambda form: desktop.save(bar_date=form), self.rebuild_bar,
+                                about='How day, month and year are written in the bar')
+        self.setting_switch(box, 'preferences-system-time-symbolic', 'Seconds', 'The clock counts them too. Off: only hours and minutes', now['bar_seconds'],
                             lambda on: desktop.save(bar_seconds=on))
         box.pack_start(self.part('Numbers of the workspaces'), False, False, 0)
+        self.part_note(box, 'Click a number, then a colour for it. So you find the workspace with the browser at a glance.')
         self.setting_numbers(box, now['tag_colours'])
+        box.pack_start(self.part('What quick settings shows'), False, False, 0)
+        self.tile_choice(box)
         box.pack_start(self.part('Buttons'), False, False, 0)
+        self.part_note(box, 'The two symbols at the left end of the bar. Choose another one, or add a picture of your own with the plus.')
         self.setting_sign(box, 'quick', 'Quick settings', now)
         self.setting_sign(box, 'notif', 'Notifications', now)
         if any(signs.is_shape(slot, now['sign_' + slot]) for slot in signs.USUAL):
             self.setting_switch(box, 'applications-graphics-symbolic', 'Logos in one colour',
-                                'Like the other symbols of the bar; off: in their own colours', now['sign_tint'],
+                                'They look like the other symbols of the bar. Off: each keeps its own colours', now['sign_tint'],
                                 lambda on: desktop.save(sign_tint=on))
         box.show_all()
+
+    # -------- the size
+    def setting_sizes(self, box, now):
+        """Three sliders; the bar follows while they move. It is never lower than its text and symbols."""
+        title = Gtk.Box()
+        title.pack_start(self.part('Size'), True, True, 0)
+        reset = margins(styled(Gtk.Button(label='Usual size'), 'qs-link'), 10, 12, 0, 0)
+        reset.connect('clicked', lambda *_: self.reset_sizes())
+        title.pack_end(reset, False, False, 0)
+        box.pack_start(title, False, False, 0)
+        size = {key: now[key] for key in tagline.SIZES}
+        low, high = tagline.SIZES['bar_height']
+
+        def show():
+            """Where the slider of the height can go, and where it is, after the others have moved."""
+            reset.set_sensitive(any(size[key] != desktop.DEFAULTS[key] for key in size))
+            self.updating = True
+            tall.set_range(max(low, tagline.least(size['bar_text'], size['bar_symbols'])), high)
+            tall.set_value(tagline.height(*size.values()))
+            self.updating = False
+
+        def change(key, value):
+            if self.updating:
+                return
+            # As high as the text needs it is what it does by itself.
+            size[key] = 0 if key == 'bar_height' and value == tagline.height(0, size['bar_text'], size['bar_symbols']) else value
+            show()
+            self.later('bar size', lambda: desktop.save(**size))
+        tall = self.setting_slider(box, 'view-fullscreen-symbolic', 'Height', (low, high), low, '%d px', lambda v: change('bar_height', round(v)),
+                                   about='How thick the bar is. It is never lower than its text and its symbols need')
+        self.setting_slider(box, 'preferences-desktop-font-symbolic', 'Text', tagline.SIZES['bar_text'], size['bar_text'], '%d pt',
+                            lambda v: change('bar_text', round(v)), about='The letters and numbers in it')
+        self.setting_slider(box, 'applications-graphics-symbolic', 'Symbols', tagline.SIZES['bar_symbols'], size['bar_symbols'], '%d px',
+                            lambda v: change('bar_symbols', v), 2, about='The two buttons at the left end, and the symbols of programs that run')
+        show()
+
+    def reset_sizes(self):
+        desktop.save(**{key: desktop.DEFAULTS[key] for key in tagline.SIZES})
+        self.after_click(self.rebuild_bar)
 
     # -------- the colours of the numbers
     number = '1'            # the one that gets a colour
@@ -161,14 +206,7 @@ class BarPage:
             b.add(area)
             b.connect('clicked', lambda *_a, s=sign: self.set_sign(slot, s))
             if sign.startswith('own'):
-                delete = icon_button('window-close-symbolic', tip='Remove this picture')
-                delete.image.set_pixel_size(10)
-                delete.set_halign(Gtk.Align.END)
-                delete.set_valign(Gtk.Align.START)
-                delete.connect('clicked', lambda *_a, s=sign: self.remove_sign(slot, s))
-                picture, b = b, Gtk.Overlay()
-                b.add(picture)
-                b.add_overlay(delete)
+                b = self.with_cross(b, 'Remove this picture', lambda s=sign: self.remove_sign(slot, s))
             line.pack_start(b, False, False, 0)
         room = len(signs.own(slot)) < signs.MOST
         more = icon_button('list-add-symbolic', 'qs-btn', 'Add a picture…' if room else
@@ -197,27 +235,33 @@ class BarPage:
         self.sign_error = None
         self.after_click(self.rebuild_bar)
 
+    def tile_choice(self, box):
+        """Which tiles quick settings has: a button for each, blue while it is there."""
+        hidden = desktop.load()['tiles_hide']
+        is_open, count = self.opened == 'tiles', len(desktop.TILES) - len(hidden)
+
+        def click():
+            self.opened = None if is_open else 'tiles'
+            self.rebuild_bar()
+        outer = self.row(box, 'view-grid-symbolic', 'Tiles', 'All' if not hidden else '%d of %d' % (count, len(desktop.TILES)), is_open, click,
+                         mark='pan-up-symbolic' if is_open else 'pan-down-symbolic',
+                         about='The switches in the small window that the Super key opens. You can leave some out')
+        if not is_open:
+            return
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+        for i, (name, label) in enumerate(desktop.TILES.items()):
+            b = styled(Gtk.Button(label=label), 'qs-btn')
+            set_class(b, 'primary', name not in hidden)
+            b.connect('clicked', lambda *_a, n=name: (desktop.save(tiles_hide=[h for h in hidden if h != n] + [n] * (n not in hidden)), self.rebuild_bar()))
+            grid.attach(b, i % 3, i // 3, 1, 1)
+        outer.pack_start(grid, False, False, 0)
+        self.note(outer, 'A tile that is not blue is left out. Here in Settings everything stays.')
+
     def choose_sign(self, slot):
-        dialog = Gtk.FileChooserDialog(title='Picture for the button', transient_for=self, modal=True,
-                                       action=Gtk.FileChooserAction.OPEN)
-        dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Use', Gtk.ResponseType.ACCEPT)
-        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
-        dialog.set_default_size(960, 640)
         kinds = Gtk.FileFilter()
         kinds.set_name('Pictures')
         kinds.add_pixbuf_formats()
-        dialog.add_filter(kinds)
-        folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-        if folder and os.path.isdir(folder):
-            dialog.set_current_folder(folder)
-
-        def answered(_dialog, answer):
-            path = dialog.get_filename() if answer == Gtk.ResponseType.ACCEPT else None
-            dialog.destroy()
-            if path:
-                self.use_picture(slot, path)
-        dialog.connect('response', answered)
-        dialog.show()
+        self.choose_file('Picture for the button', 'Use', GLib.UserDirectory.DIRECTORY_PICTURES, lambda path: self.use_picture(slot, path), kinds)
 
     def use_picture(self, slot, path):
         try:

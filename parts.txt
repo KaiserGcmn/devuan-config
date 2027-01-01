@@ -42,11 +42,13 @@ system/etc/logrotate.d/dwm-session
 system/etc/pam.d/dwm-fingerprint
 # Devuan 6 has a fault in this rule: "GOTO alsa_restore_std has no matching label".
 system/etc/udev/rules.d/90-alsa-restore.rules
+system/usr/local/bin/audio-leds
 system/usr/local/bin/battery-alerts
 system/usr/local/bin/dmenu_path
 system/usr/local/bin/dmenu_run
 system/usr/local/bin/dwm-brightness
 system/usr/local/bin/dwm-dnd
+system/usr/local/bin/dwm-restart
 system/usr/local/bin/dwm-services
 system/usr/local/bin/dwm-session
 system/usr/local/bin/dwm-sound
@@ -66,6 +68,9 @@ system/usr/share/xsessions
 system-root/etc/sudoers.d/31-quick-settings -> system/etc/sudoers.d/31-quick-settings
 system/usr/local/libexec/camera-switch
 system/usr/local/libexec/charge-limit
+# The time zone and the name of the computer, in the settings; it asks for the password.
+system/usr/local/libexec/desktop-admin
+system/usr/share/polkit-1/actions/local.desktop-admin.policy
 src/dwm -> home/.local/src/desktop-patches/dwm
 src/dmenu -> home/.local/src/desktop-patches/dmenu
 src/lock-plain -> home/.local/src/desktop-patches/lock-plain
@@ -175,7 +180,6 @@ system/etc/tlp.d
 system/etc/udev/rules.d/71-esp32-usb.rules
 system/etc/udev/rules.d/90-usb-no-autosuspend.rules
 system/etc/udev/rules.d/91-audio-leds.rules
-system/usr/local/bin/audio-leds
 system/usr/local/bin/expertbook-usbc-watch
 system/usr/local/libexec/dwm-powerkey
 system/usr/local/libexec/expertbook-led-access

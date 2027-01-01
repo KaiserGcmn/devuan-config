@@ -6,19 +6,15 @@ import signal
 import sys
 import time
 
-import gi
-gi.require_version('Gdk', '3.0')
-gi.require_version('Gtk', '3.0')
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
-
-from . import colors, desktop, ready, signs  # noqa: E402
-from .clock import TimerAlarm  # noqa: E402
-from .plans import PlanAlarm  # noqa: E402
-from .common import DND_LEVEL, DWM_DND, FRESH, HERE, PANEL_CMD, dnd_level, out, spawn  # noqa: E402
-from .devices import restore_camera  # noqa: E402
-from .lock_info import LockInfo  # noqa: E402
-from .pairing import PairingAgent  # noqa: E402
-from .ui import CSS, PANEL_NAME, bar_geometry  # noqa: E402
+from .ui import CSS, PANEL_NAME, Gdk, Gio, GLib, Gtk, bar_geometry     # first: it opens the display
+from . import autostart, colors, desktop, ready, signs
+from .clock import TimerAlarm
+from .plans import PlanAlarm
+from .common import DND_LEVEL, DWM_DND, FRESH, HERE, PANEL_CMD, dnd_level, out, spawn
+from .devices import restore_camera
+from .hours import Hours
+from .lock_info import LockInfo
+from .pairing import PairingAgent
 
 # The notification list (notif-center), whose bell this tray also draws.
 NOTIF_CMD = os.path.join(HERE, 'notif-center')
@@ -103,7 +99,7 @@ def run_tray():
     disp = Gdk.Display.get_default()
     mon = disp.get_primary_monitor() or disp.get_monitor(0)
     _, bar_h, _ = bar_geometry(mon.get_geometry())
-    H = bar_h or 28
+    H = bar_h or 28                            # each button is a square in the bar; dwm tells when it has another height
     GAP = 2                                    # dwm's spacing between tray icons
     W = 2 * H + GAP
     SLOTS = ('quick', 'notif')
@@ -134,7 +130,7 @@ def run_tray():
     def read_signs(*_):
         """Which symbols the buttons have; the settings window changes them."""
         wish = desktop.load()
-        wish = {slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS]
+        wish = {slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], wish['bar_symbols'], [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS]
         if wish != st['signs']:
             st['signs'] = wish
             if st['plug'] is not None:
@@ -182,26 +178,27 @@ def run_tray():
                 cr.fill()
             # The cut-outs (DND slash, the ring around the dot) are cleared inside a group,
             # so they show the background drawn above instead of a hole.
-            cr.scale(H / 28.0, H / 28.0)
+            names, one_colour, size, _ = st['signs']
+            scale = size / signs.SIZE          # as the symbols of the panels; in the middle of the square
+            cr.translate((H - size) // 2, (H - size) // 2)
+            cr.scale(scale, scale)
             cr.push_group()
             cr.save()
-            cr.translate(6, 6)
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             quiet = slot == 'notif' and st['dnd']
             colour = mix(STEEL if quiet else WHITE, COBALT, now['blue'])
-            names, one_colour, _ = st['signs']
-            signs.draw(cr, slot, names[slot], colour, one_colour, H / 28.0)
+            signs.draw(cr, slot, names[slot], colour, one_colour, scale)
             if quiet:
                 cr.set_source_rgb(*colour)
                 slash(cr)
             cr.restore()
             if now['dot']:                     # it grows and shrinks
                 cr.set_operator(cairo.OPERATOR_CLEAR)
-                cr.arc(20.5, 8, 5 * now['dot'], 0, 6.2832)
+                cr.arc(14.5, 2, 5 * now['dot'], 0, 6.2832)
                 cr.fill()
                 cr.set_operator(cairo.OPERATOR_OVER)
                 cr.set_source_rgb(*COBALT)
-                cr.arc(20.5, 8, 3.5 * now['dot'], 0, 6.2832)
+                cr.arc(14.5, 2, 3.5 * now['dot'], 0, 6.2832)
                 cr.fill()
             cr.pop_group_to_source()
             cr.paint()
@@ -303,8 +300,16 @@ def run_tray():
             st['home'] = slot()
         return False
 
-    def check_slot(*_):
-        # Called when the window is moved. Only matters on a dwm without the PIN_FIRST
+    def check_slot(plug, event):
+        # Called when the window is moved or has another size.
+        nonlocal H, W
+        if plug is st['plug'] and event.height != H and event.height > 1:       # the bar is higher or lower now
+            H, W = event.height, 2 * event.height + GAP
+            plug.set_size_request(W, H)
+            plug.get_child().get_child().set_size_request(W, H)
+            plug.get_window().resize(W, H)
+            plug.queue_draw()
+        # Only matters on a dwm without the PIN_FIRST
         # patch: right after docking the window holds the first place; a larger x later
         # means a newer icon took it.
         x = slot()
@@ -393,17 +398,20 @@ def run_tray():
     state_mon.connect('changed', queue_bell)
     choice_mon = Gio.File.new_for_path(desktop.FILE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
     choice_mon.connect('changed', read_signs)
+    hours = Hours()
+    choice_mon.connect('changed', hours.look)
     lock = LockInfo()
     read_signs()
     refresh_bell()
     redock()
     restore_camera()
     alarms = TimerAlarm(), PlanAlarm()
+    GLib.idle_add(lambda: (autostart.run(), False)[1], priority=GLib.PRIORITY_LOW)
     keeper = []
     GLib.idle_add(lambda: keeper.append(ready.Keeper([PANEL_CMD])), priority=GLib.PRIORITY_LOW)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
     lock.close()
-    del watches, state_mon, choice_mon, agent, alarms
+    del watches, state_mon, choice_mon, agent, alarms, hours
     if st.get('failed'):
         sys.exit(1)

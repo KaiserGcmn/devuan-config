@@ -46,11 +46,11 @@ try:
             mice.ids = new
             first = {key: mice.value(key, mice.read(new[0], key)) for key in mice.SETTINGS}
             say(first == {key: s[2] for key, s in mice.SETTINGS.items()}, 'the defaults are those of the driver: %s' % first)
-            wish = {'mouse_speed': -0.4, 'mouse_natural': True, 'mouse_left': True, 'mouse_flat': True}
+            wish = {'mouse_speed': -0.4, 'mouse_natural': True, 'mouse_left': True, 'mouse_flat': True, 'mouse_middle': True, 'mouse_hold': True}
             mice.set(**wish)
             time.sleep(0.2)
             now = {key: mice.value(key, mice.read(new[0], key)) for key in mice.SETTINGS}
-            say(now == wish, 'the driver takes all four: %s' % now)
+            say(now == wish, 'the driver takes all six: %s' % now)
     fcntl.ioctl(fd, UI_DEV_DESTROY)
 finally:
     os.close(fd)

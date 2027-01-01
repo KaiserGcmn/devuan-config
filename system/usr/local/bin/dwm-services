@@ -159,6 +159,8 @@ class Service:
         # Several command lines: the first one that is installed is used.
         self.commands = [shlex.split(line.replace("{session}", str(boss.session)))
                          for line in options["command"].splitlines() if line.strip()]
+        # Variables of this helper alone, such as GDK_GL=disable.
+        self.environment = dict(word.split("=", 1) for word in shlex.split(options.get("environment", "")))
         self.after = options.get("after")
         self.on_failure = options.get("restart", "always") == "on-failure"
         # The command only starts this process and ends; the process is watched.
@@ -218,7 +220,7 @@ class Service:
             self.set("missing")
             return
         try:
-            self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL)
+            self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, env={**os.environ, **self.environment})
         except OSError as error:
             self.ended(f"cannot start: {error}")
             return

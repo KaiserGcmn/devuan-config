@@ -47,7 +47,7 @@ try:
           r.read('.config/xsettingsd/xsettingsd.conf'), 'larger letters are kept')
     r.say(r.until(lambda: high() > before + 4), 'and the open window has them at once: rows %d -> %d' % (before, high()))
     form = lambda: [int(v) for v in re.findall(r'(?:X|Y|WIDTH|HEIGHT)=(\d+)', r.do('xdotool', 'getwindowgeometry', '--shell', r.windows('settings')[0]).stdout)]
-    r.say(r.until(lambda: form() in ([335, 112, 1250, 975], [335, 113, 1250, 975])), 'the window grows around its middle: %s' % form())
+    r.say(r.until(lambda: form() == [335, 40, 1250, 1120]), 'the window grows around its middle: %s' % form())
     room.time.sleep(0.4)
     last = r.ask('row', 'Lock, shut down')
     r.say(last and last[1] + last[3] <= 1050, 'and its whole list is seen')
@@ -58,7 +58,7 @@ try:
     r.say(r.until(lambda: pointer() > small * 1.5), 'the pointer that is seen grows: %d -> %d' % (small, pointer()))
     r.say(r.read('.config/pointer-size') == 'XCURSOR_SIZE=48\n' and 'Gtk/CursorThemeSize 48' in r.read('.config/xsettingsd/xsettingsd.conf')
           and re.search(r'Xcursor.size:\s+48', theme()), 'for new programs and the next session too')
-    r.press('scale', 'Terminal', 0.8)
+    r.press('scale', 'Terminal text', 0.8)
     r.say(r.until(lambda: re.search(r'URxvt.font:\s+xft:Maple Mono:size=1[5-7],xft:FreeMono:size=1[5-7]', theme())) and
           re.search(r'boldFont:.*bold:size=1[5-7]', theme()), 'the terminal gets its size: %s' % r.chosen().get('terminal_size'))
     r.say(r.read('.Xresources') == RESOURCES, '~/.Xresources stays as it is')
@@ -86,7 +86,7 @@ try:
     r.press('button', 'Normal')
     r.press('button', 'Usual')
     r.say(r.until(lambda: pointer() == small), 'the small pointer again')
-    r.press('scale', 'Terminal', 0.3)
+    r.press('scale', 'Terminal text', 0.3)
     r.until(lambda: r.chosen().get('terminal_size') is None)
     r.say(r.until(lambda: r.read('.config/xsettingsd/xsettingsd.conf') == SETTINGS), 'back to normal: the file is as it was')
     r.say(r.chosen() == {} and not os.path.exists(r.config + '/pointer-size') and not os.path.exists(r.config + '/sizes.Xresources'),

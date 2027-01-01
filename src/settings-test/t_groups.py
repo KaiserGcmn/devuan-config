@@ -25,13 +25,13 @@ try:
     r.key('ctrl+f')
     r.do('xdotool', 'type', 'night')
     # GTK takes the hidden list for shown, so look: below the few results there is nothing in its place.
-    empty = lambda: max(max(v) for v in r.picture('search').crop((14, 420, 210, 770)).getdata()) < 60
+    empty = lambda: max(max(v) for v in r.picture('search').crop((14, 420, 210, 890)).getdata()) < 60
     r.say(r.until(lambda: 'Night light' in r.texts()) and r.until(empty), 'the search shows only what it finds')
     r.key('Return')
     r.say(r.until(lambda: not empty()) and r.until(lambda: r.texts().count('Display') >= 2), 'and the groups are back after it')
-    r.do('xdotool', 'windowsize', r.windows()[0], '600', '780')
+    r.do('xdotool', 'windowsize', r.windows()[0], '600', '900')
     r.say(r.until(lambda: not any(title in r.texts() for title in TITLES)), 'no titles where the list shows only icons')
-    r.do('xdotool', 'windowsize', r.windows()[0], '1000', '780')
+    r.do('xdotool', 'windowsize', r.windows()[0], '1000', '900')
     r.say(r.until(lambda: all(title in r.texts() for title in TITLES)), 'wide again: they are back')
 finally:
     r.close()

@@ -27,11 +27,16 @@ class DisplayPage:
             self.count_trial()
         if self.night is not None:
             self.setting_switch(box, 'weather-clear-night-symbolic', 'Night light',
-                                'Warmer colours for the evening. It ends with the session', self.night,
+                                'Less blue and more orange light, which is easier on the eyes in the evening. It ends when you log out', self.night,
                                 lambda on: self.update_night(on))
             low, high = desktop.LIMITS['warmth']
             self.setting_slider(box, 'weather-clear-symbolic', 'Colour', (low, high), desktop.load()['warmth'], '%d K',
-                                self.set_warmth)
+                                self.set_warmth, about='How strong the night light is: to the left it is more orange, to the right closer to daylight')
+            self.setting_hours(box, 'night_hours', 'Night light by itself', 'It comes on and goes off at the hours you choose. You can still switch it in between', [20, 7], self.rebuild_display)
+        self.setting_choice(box, 'off', 'video-single-display-symbolic', 'Screen off when nobody is here', desktop.OFF_AFTER, desktop.load()['screen_off'],
+                            lambda minutes: desktop.save(screen_off=minutes), self.rebuild_display,
+                            about='It goes dark after this time without a key or the pointer, and the next touch brings it back. This does not lock the '
+                                  'computer; for that see Lock, shut down')
         try:
             found = screens.read()
         except (OSError, screens.Failed) as e:
@@ -44,7 +49,9 @@ class DisplayPage:
             self.setting_choice(box, 'way', 'video-joined-displays-symbolic', self.screen_name(other), screens.WAYS,
                                 screens.way_now(first, other),
                                 lambda way: self.try_picture(found, screens.way_words(first, other, way)),
-                                self.rebuild_display)
+                                self.rebuild_display,
+                                about='Choose the side where it stands on your desk: there the pointer crosses over. The same picture is for a '
+                                      'projector')
         for s in found:
             if s['size'] is None:
                 continue
@@ -52,37 +59,50 @@ class DisplayPage:
             sizes = [(size, size.replace('x', ' × ')) for size in s['modes']
                      if size == s['size'] or all(int(n) >= least for n, least in zip(size.split('x'), SMALLEST))]
             self.setting_choice(box, 'size ' + s['id'], 'view-fullscreen-symbolic', 'Size', sizes, s['size'],
-                                lambda size, s=s: self.try_mode(found, s, size, None), self.rebuild_display, 4)
+                                lambda size, s=s: self.try_mode(found, s, size, None), self.rebuild_display, 4,
+                                about='Points of the picture, across and down. The most are the sharpest, fewer make everything bigger. It goes '
+                                      'back by itself if you do not keep it')
             rates = [(rate, '%g Hz' % round(float(rate), 1)) for rate in s['modes'][s['size']]]
             if len(rates) > 1:
                 self.setting_choice(box, 'rate ' + s['id'], 'view-refresh-symbolic', 'Pictures a second', rates, s['rate'],
-                                    lambda rate, s=s: self.try_mode(found, s, s['size'], rate), self.rebuild_display, 4)
+                                    lambda rate, s=s: self.try_mode(found, s, s['size'], rate), self.rebuild_display, 4,
+                                    about='How often the screen shows a new picture. More looks smoother when something moves')
+            self.setting_choice(box, 'turn ' + s['id'], 'object-rotate-right-symbolic', 'Turned', screens.TURNS, s['turn'],
+                                lambda turn, s=s: self.try_turn(found, s, turn), self.rebuild_display, 4,
+                                about='For a screen that stands on its side or hangs upside down')
+            if s['range'] and not self.built_in(s):
+                self.setting_choice(box, 'range ' + s['id'], 'preferences-color-symbolic', 'Black and white', screens.RANGES, s['range'],
+                                    lambda value, s=s: self.set_range(s, value), self.rebuild_display,
+                                    about='For a television. Choose Full if black looks grey, Television if dark parts are lost in black')
         self.letters(box)
         box.show_all()
 
     def letters(self, box):
         now, change = desktop.load(), lambda **what: (desktop.save(**what), self.rebuild_display())
         box.pack_start(self.part('Text and pointer'), False, False, 0)
-        self.setting_chips(box, 'preferences-desktop-font-symbolic', 'Text', 'In windows and menus', LETTERS, now['text_scale'],
+        self.setting_chips(box, 'preferences-desktop-font-symbolic', 'Text', 'Letters in windows and menus. Some open programs follow only when they start again', LETTERS, now['text_scale'],
                            lambda v: change(text_scale=v))
-        self.setting_slider(box, 'utilities-terminal-symbolic', 'Terminal', TERMINAL, now['terminal_size'] or lettering.terminal_size(),
-                            '%d pt', self.set_terminal)
+        self.setting_slider(box, 'utilities-terminal-symbolic', 'Terminal text', TERMINAL, now['terminal_size'] or lettering.terminal_size(),
+                            '%d pt', self.set_terminal,
+                            about='Letters in terminals that you open from now on. In an open one Ctrl + and Ctrl − change them')
         sizes, usual = lettering.pointer_sizes(), lettering.default_pointer()
         if len(sizes) > 1:
             # A size is only a name: the pictures of a theme can be bigger than it says.
             names = {usual: 'Usual', **({max(sizes): 'Big'} if len(sizes) == 2 and max(sizes) > usual else {})}
-            self.setting_chips(box, 'input-mouse-symbolic', 'Pointer', None, [(0 if s == usual else s, names.get(s, str(s))) for s in sizes[:6]],
+            self.setting_chips(box, 'input-mouse-symbolic', 'Pointer', 'Bigger is easier to find. Some open programs follow only when '
+                               'they start again', [(0 if s == usual else s, names.get(s, str(s))) for s in sizes[:6]],
                                now['pointer_size'], lambda v: change(pointer_size=v))
-        self.note(box, 'The terminal: from the next window on; in an open one Ctrl + and Ctrl − do it. Some programs take the '
-                       'new sizes only when they start again.')
 
     def set_terminal(self, points):
         size = round(points)
         self.later('terminal', lambda: desktop.save(terminal_size=0 if size == lettering.terminal_size() else size))
 
     @staticmethod
-    def screen_name(s):
-        return 'Built-in screen' if s['name'].startswith(('eDP', 'LVDS', 'DSI')) else 'Screen on %s' % s['name']
+    def built_in(s):
+        return s['name'].startswith(('eDP', 'LVDS', 'DSI'))
+
+    def screen_name(self, s):
+        return 'Built-in screen' if self.built_in(s) else 'Screen on %s' % s['name']
 
     def set_warmth(self, kelvin):
         def use():
@@ -95,7 +115,26 @@ class DisplayPage:
     def try_mode(self, found, s, size, rate):
         words = screens.mode_words(s, size, rate)
         if [size, words[-1]] != [s['size'], s['rate']]:
-            self.try_picture(found, words, {s['id']: [size, words[-1]]})
+            self.try_picture(found, words, {s['id']: self.wish(size, words[-1], s['turn'])})
+
+    def try_turn(self, found, s, turn):
+        if turn != s['turn']:
+            self.try_picture(found, screens.turn_words(s, turn), {s['id']: self.wish(s['size'], s['rate'], turn)})
+
+    @staticmethod
+    def wish(size, rate, turn):
+        return [size, rate] + ([turn] if turn != 'normal' else [])
+
+    @staticmethod
+    def set_range(s, value):
+        """The picture stays there, so nothing has to go back by itself."""
+        try:
+            screens.xrandr(*screens.range_words(s, value))
+        except (OSError, screens.Failed) as e:
+            print('settings: %s' % e, file=sys.stderr)
+            return
+        ranges = {key: v for key, v in desktop.load()['screen_range'].items() if key != s['id']}
+        desktop.save(screen_range={**ranges, **({s['id']: value} if value != 'Automatic' else {})})
 
     def try_picture(self, found, words, keep=None):
         back = self.trial[0] if self.trial else screens.as_now(found)

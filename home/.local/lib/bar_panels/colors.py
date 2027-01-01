@@ -347,12 +347,10 @@ class Look:
             abs(new[1] - old[1]) < 0.0045 and (abs((new[2] - old[2] + 180) % 360 - 180) < 15 or new[1] < 0.002 < old[1])
             for new, old in ((self.back, DARK), (self.fore, PALE)))
         self.colour = functools.lru_cache(maxsize=None)(self._colour)
-        self.lightened = False
         if self.chosen['accent'] != GENERAL['accent'] or self.chosen['background'] != GENERAL['background']:
             light, chroma, hue = self.accent
             while light < 0.95 and contrast(to_hex(light, chroma, hue), self.chosen['background']) < READABLE:
                 light += 0.01
-                self.lightened = True
             self.accent = light, chroma, hue
 
     def _colour(self, colour):

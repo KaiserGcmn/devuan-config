@@ -1,8 +1,13 @@
 #!/usr/bin/python3
-"""Keep the two mute indicators in sync with PulseAudio's default devices."""
+"""Pause music and videos when the headphones they are heard in go away, as a phone does (2027-01-01), and keep the two
+mute lights of a laptop in sync with PulseAudio's default devices.
+
+Both need to know what changes in PulseAudio, so one program listens for both. Lights that the computer does not have,
+or that this user may not switch, are left alone; they may also come later.
+"""
 from pathlib import Path
 from contextlib import contextmanager
-import fcntl, os, select, signal, subprocess, sys, time
+import fcntl, json, os, re, select, signal, subprocess, sys, time
 
 os.environ['LC_ALL']='C'
 PACTL='/usr/bin/pactl'
@@ -32,10 +37,13 @@ def wakeup_pipe():
         os.close(writer)
 
 wanted={}
+def lights():
+    return {kind:path for kind,path in LEDS.items() if os.access(path,os.W_OK)}
+
 def verify():
     """The LEDs still show what the last sync() set."""
-    try: return len(wanted)==len(LEDS) and all(
-        LEDS[kind].read_text().strip()==value for kind,value in wanted.items())
+    there=lights()
+    try: return all(path.read_text().strip()==wanted.get(kind) for kind,path in there.items())
     except OSError: return False
 
 problems={}
@@ -47,7 +55,7 @@ def report(kind,problem):
 
 def sync():
     ok=True
-    for kind,path in LEDS.items():
+    for kind,path in lights().items():
         try:
             p=subprocess.run([PACTL,'get-'+kind+'-mute','@DEFAULT_'+kind.upper()+'@'],
                 capture_output=True,text=True,timeout=2)
@@ -65,6 +73,130 @@ def sync():
             report(kind,str(error))
     return ok
 
+class Headphones:
+    """Which headphones are there, and in which something is heard. When such ones go, all players are paused.
+
+    They are gone when the plug is pulled (PulseAudio knows that from the port), or when a Bluetooth or USB device has no
+    output any more: its card goes later, after everything was moved to the speakers. Nothing is paused when only the output was changed while they are still there, when a headset
+    changes to its mode for calls, or when PulseAudio itself starts again."""
+    SETTINGS=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'desktop.json'  # of the settings window
+    BUS=['/usr/bin/gdbus','call','--session','--timeout','1']
+    ROUNDS=8        # a browser pauses one tab after the other
+    TABS=re.compile(r'MediaPlayer2\.(firefox|floorp|librewolf|waterfox|zen)\b',re.I)
+    ANSWER=0.3      # seconds a player has for each answer
+
+    def __init__(self):
+        self.there=self.used=set()
+
+    @staticmethod
+    def ask(*words):
+        p=subprocess.run([PACTL,'-f','json',*words],capture_output=True,text=True,timeout=2)
+        return json.loads(p.stdout) if not p.returncode else None
+
+    def look(self):
+        """(headphones that are there, those of them in which something is heard); None if PulseAudio does not say."""
+        try:
+            cards,sinks=self.ask('list','cards'),self.ask('list','sinks')
+            if None in (cards,sinks): return None
+            there,ports,outlets=set(),{},{str(sink['owner_module']) for sink in sinks}
+            for card in cards:
+                module=str(card['owner_module'])        # a number for sinks, a text for cards
+                outputs={name:port for name,port in card['ports'].items() if 'output' in name.lower() or '[out]' in name.lower()}
+                if outputs and re.match(r'bluez_card\.|alsa_card\.usb-',card['name']):
+                    if module in outlets: there.add(module)     # the whole device
+                    continue
+                for name,port in outputs.items():
+                    if re.search('head(phone|set)',name+' '+str(port.get('type')),re.I):
+                        ports[module,name]=True
+                        # "availability unknown" is a socket that cannot tell: no way to notice the end either
+                        if port.get('availability')=='available': there.add((module,name))
+            if not there: return there,there            # the usual case: nothing more to ask
+            info,streams=self.ask('info'),self.ask('list','sink-inputs')
+            if None in (info,streams): return None
+            heard={stream['sink'] for stream in streams if not stream.get('corked')}
+            used=set()
+            for sink in sinks:
+                if sink['index'] in heard or sink['name']==info.get('default_sink_name'):
+                    module=str(sink['owner_module'])
+                    plug=module,sink.get('active_port')
+                    used.add(plug if plug in ports else module)
+            return there,used&there
+        except (OSError,subprocess.TimeoutExpired,ValueError,KeyError,TypeError,AttributeError) as error:
+            report('headphones',str(error) or type(error).__name__)
+            return None
+
+    def start(self):
+        """PulseAudio is there, perhaps again: only remember what there is."""
+        found=self.look()
+        self.there,self.used=found or (set(),set())
+
+    def heed(self,lines):
+        """Lines of "pactl subscribe". What the programs play is of no interest without headphones."""
+        if any(DEVICES.match(line) or self.there and STREAMS.match(line) for line in lines): self.changed()
+
+    def changed(self):
+        found=self.look()
+        if found is None: return
+        gone=self.used-found[0]
+        self.there,self.used=found
+        if 'headphones' in problems: report('headphones',None)
+        if gone and self.wanted(): self.pause()
+
+    def wanted(self):
+        try: return json.loads(self.SETTINGS.read_text()).get('pause_unplugged') is not False
+        except (OSError,ValueError,AttributeError): return True
+
+    def players(self):
+        p=subprocess.run([*self.BUS,'-d','org.freedesktop.DBus','-o','/org/freedesktop/DBus','-m','org.freedesktop.DBus.ListNames'],
+            capture_output=True,text=True,timeout=2)
+        return re.findall(r"'(org\.mpris\.MediaPlayer2\.[\w.-]+)'",p.stdout)
+
+    def call(self,players,*words):
+        """Ask all at the same time. {player: answer}, without those that do not answer in time."""
+        asked={name:subprocess.Popen([*self.BUS,'-d',name,'-o','/org/mpris/MediaPlayer2','-m',*words],
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True) for name in players}
+        end,answers=time.monotonic()+self.ANSWER,{}
+        for name,p in asked.items():
+            try: answers[name]=p.communicate(timeout=max(0.01,end-time.monotonic()))[0]
+            except subprocess.TimeoutExpired:
+                p.kill();p.communicate()
+        return answers
+
+    def playing(self,players):
+        return [name for name,answer in self.call(players,'org.freedesktop.DBus.Properties.Get',
+            'org.mpris.MediaPlayer2.Player','PlaybackStatus').items() if "'Playing'" in answer]
+
+    def is_heard(self,player):
+        """Does a program still play something, whatever it says?"""
+        p=subprocess.run([*self.BUS,'-d','org.freedesktop.DBus','-o','/org/freedesktop/DBus','-m',
+            'org.freedesktop.DBus.GetConnectionUnixProcessID',player],capture_output=True,text=True,timeout=2)
+        pid=re.search(r'uint32 (\d+)',p.stdout)
+        return bool(pid) and any(not stream.get('corked') and stream['properties'].get('application.process.id')==pid[1]
+            for stream in self.ask('list','sink-inputs') or [])
+
+    def pause(self):
+        try:
+            players=self.players()
+            for _ in range(self.ROUNDS):
+                players=list(self.call(players,'org.mpris.MediaPlayer2.Player.Pause'))
+                time.sleep(0.06)                # until it says what it does now
+                again=self.playing(players)
+                # Firefox and its relatives show only one of the tabs that play. After "Stop" for the one that is
+                # paused they show the next. Nobody else gets it: VLC would go back to the beginning of the film.
+                hidden=[name for name in players if name not in again and self.TABS.search(name) and self.is_heard(name)]
+                if hidden:
+                    self.call(hidden,'org.mpris.MediaPlayer2.Player.Stop')
+                    time.sleep(0.06)
+                    again+=self.playing(hidden)
+                players=again
+                if not players: break
+        except (OSError,subprocess.TimeoutExpired,ValueError,KeyError) as error:
+            report('headphones',str(error) or type(error).__name__)
+
+# Lines of "pactl subscribe". The volume of an output changes often and is of no interest.
+DEVICES=re.compile(rb"Event '(?:(?:new|remove)' on sink |\w+' on (?:card|server) )")
+STREAMS=re.compile(rb"Event '\w+' on sink-input ")
+
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='--once':
         return 0 if sync() else 1
@@ -78,12 +210,14 @@ def main():
         for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):
             signal.signal(sig,stop)
         restart=1.0
+        headphones=Headphones()
         while running:
             started=time.monotonic()
             subscriber=subprocess.Popen([PACTL,'subscribe'],stdout=subprocess.PIPE)
             pending=b''
             retry=RETRY_INTERVAL
             try:
+                headphones.start()
                 synced=sync()
                 next_sync=time.monotonic()+(FALLBACK_INTERVAL if synced else retry)
                 retry=RETRY_INTERVAL if synced else min(retry*2,MAX_RETRY_INTERVAL)
@@ -98,6 +232,7 @@ def main():
                         if not data: break
                         pending+=data
                         lines=pending.split(b'\n');pending=lines.pop()
+                        headphones.heed(lines)          # first: nothing should be heard
                         dirty=any(any(b' on '+kind+b' ' in line for kind in (b'sink',b'source',b'server',b'card')) for line in lines)
                     now=time.monotonic()
                     if dirty or now>=next_sync:

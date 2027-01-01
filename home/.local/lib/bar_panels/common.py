@@ -19,6 +19,11 @@ EARLY = {}          # command -> (its process, when it was started)
 FRESH = 1.0         # seconds; an older answer is not used, the command is asked again
 
 
+def english():
+    """The environment for a command whose answer is read here: in the language of the user it could not be."""
+    return dict(os.environ, LC_ALL='C.UTF-8')
+
+
 def early(*commands):
     """Start these now. run() takes their results later, so they run side by side while a window is built."""
     forget()
@@ -26,7 +31,7 @@ def early(*commands):
         if argv in EARLY:
             continue
         try:
-            EARLY[argv] = (subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True),
+            EARLY[argv] = (subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=english()),
                            time.monotonic())
         except OSError:         # run() tries again and tells
             pass
@@ -45,7 +50,7 @@ def run(argv, timeout=3):
     forget()
     process = EARLY.pop(tuple(argv), (None,))[0]
     if process is None:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=english())
     try:
         answer = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

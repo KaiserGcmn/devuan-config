@@ -8,18 +8,18 @@ import sys
 from . import choices
 
 FILE = os.path.join(choices.CONFIG, 'dunst/dunstrc.d/95-settings.conf')
-BAR = 28                # the height of dwm's bar, at the lower or the upper edge of the screen
 GAP = 16                # as in dunstrc
 PLACES = {'top-left': 'Top left', 'top-center': 'Top', 'top-right': 'Top right',
           'bottom-left': 'Bottom left', 'bottom-center': 'Bottom', 'bottom-right': 'Bottom right'}
 
 
-def text(place, seconds, quiet, bar_top=False):
+def text(place, seconds, quiet, bar_top=False, bar=28):
+    """bar is the height of dwm's bar, at the lower or the upper edge of the screen."""
     parts = []
     if place or bar_top:
         place = place or 'top-right'        # as in dunstrc, but below the bar
         parts.append('[global]\n    origin = %s\n    offset = (%d, %d)' % (
-            place, 0 if place.endswith('center') else GAP, GAP + BAR * (place.startswith('top') == bar_top)))
+            place, 0 if place.endswith('center') else GAP, GAP + bar * (place.startswith('top') == bar_top)))
     if seconds:
         parts.append('[urgency_low]\n    timeout = %ds' % max(2, round(seconds * 5 / 8)))
         parts.append('[urgency_normal]\n    timeout = %ds' % seconds)
@@ -31,9 +31,9 @@ def text(place, seconds, quiet, bar_top=False):
     return '\n\n'.join(parts)
 
 
-def use(place, seconds, quiet, bar_top=False):
+def use(place, seconds, quiet, bar_top=False, bar=28):
     """None is what dunstrc says."""
-    new = text(place, seconds, quiet, bar_top)
+    new = text(place, seconds, quiet, bar_top, bar)
     if new:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
         with open(FILE + '.new', 'w') as f:

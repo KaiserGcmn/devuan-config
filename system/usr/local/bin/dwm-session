@@ -10,12 +10,22 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 # dwm does not reparent windows. Without this, Java/Swing apps (Arduino IDE) keep their first
 # size and the rest of the window stays grey. Set here so every Java app works, not one wrapper.
 export _JAVA_AWT_WM_NONREPARENTING=1
+# The language and the formats chosen in the settings window (page Time and language).
+if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/locale.conf" ]; then
+    while IFS='=' read -r name value; do
+        case $name=$value in
+            *[!A-Za-z0-9_.=@-]*) ;;
+            LANG=?* | LC_[A-Z]*=?*) export "$name=$value" ;;
+        esac
+    done <"${XDG_CONFIG_HOME:-$HOME/.config}/locale.conf"
+fi
 unset SESSION_MANAGER
 state="${XDG_STATE_HOME:-$HOME/.local/state}/dwm-session"
 mkdir -p "$state"
 exec >>"$state/session.log" 2>&1
 printf '\ndwm session %s\n' "$(date -Is)"
 children= wm=
+run=${XDG_RUNTIME_DIR:-$state}       # the same place in dwm-restart
 start() {
     if command -v "$1" >/dev/null 2>&1; then
         "$@" &
@@ -71,6 +81,7 @@ keep() {
 }
 cleanup() {
     trap - EXIT HUP INT TERM
+    rm -f "$run/dwm-session.pid" "$run/dwm-again"
     for child in $wm $children; do kill "$child" 2>/dev/null || :; done
     stop_pulseaudio
 }
@@ -93,7 +104,8 @@ if [ -r /etc/default/keyboard ]; then
 fi
 # Publish the display to D-Bus activated applications.
 dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP \
-    XDG_SESSION_DESKTOP DESKTOP_SESSION XDG_SESSION_TYPE || :
+    XDG_SESSION_DESKTOP DESKTOP_SESSION XDG_SESSION_TYPE LANG LC_TIME LC_MONETARY \
+    LC_PAPER LC_MEASUREMENT LC_ADDRESS LC_TELEPHONE LC_NAME || :
 # Complete the PAM-started keyring before desktop applications request secrets.
 # DWM does not run GNOME's autostart entry. This never supplies a password;
 # Its encrypted keyring must still be unlocked by PAM or the user.
@@ -111,8 +123,12 @@ keep xss-lock --transfer-sleep-lock -- /usr/local/libexec/dwm-lock
 # needs is up (dwm's tray, PulseAudio) and restarts any that ends.
 keep dwm-services run --session-pid "$$"
 # dwm runs /etc/dwm/autostart.sh for the things done once at login.
-/usr/local/bin/dwm &
+dwm=/usr/local/bin/dwm
+"$dwm" &
 wm=$!
+# It tells dwm-restart that this session starts dwm again when that asks for it.
+rm -f "$run/dwm-again"
+echo "$$" >"$run/dwm-session.pid"
 read -r session_uptime session_idle < /proc/uptime
 printf 'dwm launched %s uptime=%s pid=%s\n' "$(date -Is)" "$session_uptime" "$wm"
 # dwm already runs, so this does not block the window manager. The audio helpers
@@ -123,29 +139,42 @@ if command -v pulseaudio >/dev/null 2>&1; then
     /usr/bin/timeout 15s pulseaudio --start ||
         printf 'dwm-session: pulseaudio --start failed (exit %s)\n' "$?" >&2
 fi
-# Convert the notification and volume sounds ahead of time, so the first one
-# after login is not played the slow way. The USB and charger sounds are
-# converted by usb-sounds itself.
-start dwm-sound --preload -- "$HOME/customsounds/Notificationrecieved.mp3" \
-    "$HOME/customsounds/Soundleveltest.mp3"
+# Convert the effect sounds ahead of time, so the first one after login is not
+# played the slow way.
+start dwm-sound --preload
 # The session ends when dwm is quit. If dwm crashes it is started again: the windows
 # stay open, and dwm finds their tags and places on the X server (recover.h).
-quick=0
+# dwm-restart ends dwm in the same way to put a new one in its place: it leaves the file
+# dwm-again, and the dwm that ran until then in $state/before. If the new one stops within
+# ten seconds, that one goes on.
+quick=0 new=
 began=$(date +%s)
 while :; do
     wait "$wm"
-    status=$?
+    status=$? asked=
+    if [ "$status" = 143 ] && [ -e "$run/dwm-again" ]; then asked=1; fi
+    rm -f "$run/dwm-again"          # also if it crashed in that moment: the word counts once
     case $status in
-        0 | 129 | 130 | 143) break ;;       # quit, or told to end (HUP, INT, TERM)
+        0 | 129 | 130 | 143) [ "$asked" ] || break ;;       # quit, or told to end (HUP, INT, TERM)
     esac
-    printf 'dwm-session: %s dwm ended with status %s\n' "$(date '+%F %T')" "$status"
+    printf 'dwm-session: %s dwm ended with status %s%s\n' "$(date '+%F %T')" "$status" "${asked:+, as dwm-restart asked}"
     /usr/bin/timeout 5 xset q >/dev/null || break       # the X server is gone as well
-    if [ $(( $(date +%s) - began )) -lt 10 ]; then quick=$((quick + 1)); else quick=0; fi
-    [ "$quick" -lt 5 ] || break
-    sleep 0.5
+    title='dwm crashed and was started again'
+    if [ "$asked" ]; then
+        dwm=/usr/local/bin/dwm new=1 quick=0
+    else
+        if [ $(( $(date +%s) - began )) -lt 10 ]; then quick=$((quick + 1)); else quick=0; fi
+        if [ "$new" ] && [ "$quick" -gt 0 ] && [ -x "$state/before/dwm" ]; then
+            dwm=$state/before/dwm
+            title='The new dwm stopped, the one from before runs again'
+        fi
+        new=
+        [ "$quick" -lt 5 ] || break
+        sleep 0.5
+    fi
     began=$(date +%s)
-    /usr/local/bin/dwm &
+    "$dwm" &
     wm=$!
-    notify-send -a dwm-session -u critical -i dialog-warning 'dwm crashed and was started again' \
+    [ "$asked" ] || notify-send -a dwm-session -u critical -i dialog-warning "$title" \
         "Your windows are still open. Details: $state/session.log" &
 done

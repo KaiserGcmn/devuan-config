@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -I
+"""Root's part of the settings window, started by it through pkexec, which asks for the password.
+
+  desktop-admin timezone Europe/Istanbul
+  desktop-admin hostname NAME             from the next start on: the X server knows its programs by the name of now
+"""
+import os
+import re
+import sys
+
+ZONES = '/usr/share/zoneinfo'
+
+
+def write(path, text):
+    """At once, with the rights that the file has."""
+    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644
+    with open(path + '.new', 'w') as f:
+        os.fchmod(f.fileno(), mode)
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + '.new', path)
+
+
+def timezone(name):
+    file = '%s/%s' % (ZONES, name)
+    if not re.fullmatch(r'[A-Za-z][\w+-]*(/[A-Za-z][\w+-]*){0,2}', name) or not os.path.isfile(file):
+        sys.exit('There is no time zone %r' % name)
+    with open(file, 'rb') as f:
+        if f.read(4) != b'TZif':
+            sys.exit('%r is no time zone' % name)
+    if os.path.lexists('/etc/localtime.new'):
+        os.remove('/etc/localtime.new')
+    os.symlink(file, '/etc/localtime.new')
+    os.replace('/etc/localtime.new', '/etc/localtime')
+    write('/etc/timezone', name + '\n')
+
+
+def hostname(name):
+    if not re.fullmatch(r'[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?', name):
+        sys.exit('%r cannot be the name of a computer' % name)
+    # sudo and others look both names up: the one of now, and the new one after the next start.
+    with open('/etc/hosts') as f:
+        lines = [line for line in f.read().splitlines() if line.split()[:1] != ['127.0.1.1']]
+    there = {word for line in lines for word in line.partition('#')[0].split()[1:]}
+    own = [n for n in dict.fromkeys((name, os.uname().nodename)) if n not in there]
+    if own:
+        after = [i + 1 for i, line in enumerate(lines) if line.split()[:1] == ['127.0.0.1']] or [0]
+        lines.insert(after[0], '127.0.1.1\t' + ' '.join(own))
+    write('/etc/hosts', '\n'.join(lines) + '\n')
+    write('/etc/hostname', name + '\n')
+
+
+if len(sys.argv) != 3 or sys.argv[1] not in ('timezone', 'hostname'):
+    sys.exit(__doc__.strip())
+{'timezone': timezone, 'hostname': hostname}[sys.argv[1]](sys.argv[2])

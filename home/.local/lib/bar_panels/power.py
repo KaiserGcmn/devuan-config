@@ -1,4 +1,5 @@
 """Battery, charge limit and power mode: sysfs, TLP and power-mode."""
+import functools
 import glob
 import os
 
@@ -15,6 +16,7 @@ ULTRA = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.
                      'power-mode-ultra')     # power-mode keeps it while Ultra saver is on
 NO_TURBO = '/sys/devices/system/cpu/intel_pstate/no_turbo'   # Intel: 0 = turbo on
 BOOST = '/sys/devices/system/cpu/cpufreq/boost'              # other CPUs: 1 = turbo on
+CPU = '/proc/cpuinfo'
 CLOCK = '/sys/devices/system/cpu/cpu0/cpufreq'               # the limit in effect and the highest clock
 POWER_ORDER = ('auto', 'performance', 'saver', 'turbo', 'ultra')
 EVERYDAY = ('auto', 'performance', 'saver')     # a click on the tile goes through these, like Super+P
@@ -29,6 +31,7 @@ POWER = {   # mode: (name, icon, what it does); auto shows the icon of the mode 
     'ultra': ('Ultra saver', 'battery-caution-symbolic',
               'For emergencies: dim screen, black wallpaper'),
 }
+PLUGGED_IN = {'auto': 'The usual: the same as Performance', 'saver': 'Cool and quiet, no turbo'}    # without a battery
 
 
 def supply(directory, name):
@@ -125,21 +128,28 @@ def charge_limit():
 
 
 def on_charger():
-    for d in glob.glob('/sys/class/power_supply/*'):
-        try:
-            with open(os.path.join(d, 'type')) as f:
-                kind = f.read().strip()
-            if kind == 'Mains':
-                with open(os.path.join(d, 'online')) as f:
-                    if f.read().strip() == '1':
-                        return True
-        except OSError:
-            pass
-    return False
+    """A computer without a battery always is. Some laptops that charge through USB-C have no supply of
+    the kind Mains; there the battery tells."""
+    found = find_battery()
+    if found is None:
+        return True
+    mains = [supply(d, 'online') for d in glob.glob(SUPPLIES + '/*') if supply(d, 'type') == 'Mains']
+    return '1' in mains if mains else supply(found, 'status') != 'Discharging'
+
+
+@functools.cache
+def knows_turbo():
+    """Intel's switch is there for a CPU without turbo boost as well, so the CPU is asked too: ida is Intel's word for it and
+    cpb that of AMD. Other kinds of CPU have no such list, there the switch alone counts."""
+    with open(CPU) as f:
+        flags = next((line.split() for line in f if line.startswith('flags')), None)
+    return flags is None or 'ida' in flags or 'cpb' in flags
 
 
 def turbo():
-    """Is turbo boost on, without a limit for the clock? None if this computer has no switch for it."""
+    """Is turbo boost on, without a limit for the clock? None if this computer has none, or no switch for it."""
+    if not knows_turbo():
+        return None
     for path, on in ((NO_TURBO, '0'), (BOOST, '1')):
         try:
             with open(path) as f:
@@ -160,7 +170,16 @@ def clock_limited():
 
 def power_order():
     """The modes that this computer has, in the order of the page."""
-    return [mode for mode in POWER_ORDER if mode != 'turbo' or turbo() is not None]
+    there = {'turbo': turbo() is not None, 'ultra': find_battery() is not None or os.path.exists(ULTRA)}
+    return [mode for mode in POWER_ORDER if there.get(mode, True)]
+
+
+def power_about(mode):
+    """What the mode does, in a few words, and without Turbo where there is none."""
+    words = (None if find_battery() else PLUGGED_IN.get(mode)) or POWER[mode][2]
+    if turbo() is None:
+        words = 'Fast' if mode == 'performance' else words.replace(', no turbo', '')
+    return words
 
 
 def power_mode():

@@ -94,10 +94,7 @@ class Panel(Pages, BarWindow):
     def main_page(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body = margins(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14), 16, 16, 14, 16)
-        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
-        for i, t in enumerate(self.make_tiles()):
-            grid.attach(t, i % 2, i // 2, 1, 1)
-        body.pack_start(grid, False, False, 0)
+        body.pack_start(self.make_tiles(), False, False, 0)
 
         sliders = margins(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), 0, 0, 0, 8)
         for row in self.make_sliders():

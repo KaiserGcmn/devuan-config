@@ -49,13 +49,24 @@ def look(kind, text):
         shown = [w for w in all_widgets(top) if w.get_mapped() and w.get_child_visible()]
         if kind == 'texts':
             return [w.get_text() for w in shown if isinstance(w, Gtk.Label)]
+        if kind == 'cut':               # texts that have less room than they need, on the page that is seen
+            return [w.get_text() for w in shown if isinstance(w, Gtk.Label) and w.get_line_wrap() and (
+                w.get_layout().is_ellipsized() or w.get_layout().get_pixel_size()[1] > w.get_allocated_height())]
+        if kind == 'short':             # texts whose last line is a single short word
+            return [w.get_text() for w in shown if isinstance(w, Gtk.Label) and w.get_line_wrap() and w.get_layout().get_line_count() > 1
+                    and len(w.get_text().encode()[w.get_layout().get_line_readonly(w.get_layout().get_line_count() - 1).start_index:]) < 9]
+        if kind == 'bare':              # lines with a symbol and a name, and nothing that says what it is
+            lines = [w.get_children() for w in shown if isinstance(w, Gtk.Box) and not w.get_ancestor(Gtk.ListBox)]
+            inside = [[line[1]] if isinstance(line[1], Gtk.Label) else line[1].get_children() for line in lines
+                      if len(line) > 1 and isinstance(line[0], Gtk.Image) and isinstance(line[1], (Gtk.Label, Gtk.Box))]
+            return [words[0].get_text() for words in inside if len(words) == 1 and isinstance(words[0], Gtk.Label)]
         for label in shown:
             if kind == 'entry' and isinstance(label, Gtk.Entry) and label.get_placeholder_text() == text:
-                return place(top, label)
+                return place(top, label) + [label.get_text()]
             if not isinstance(label, Gtk.Label) or label.get_text() != text:
                 continue
             if kind == 'text':
-                return place(top, label)
+                return place(top, label) + [label.get_text()]
             w = label
             while w is not None:
                 if kind == 'row' and (isinstance(w, Gtk.ListBoxRow) or w.get_style_context().has_class('qs-row')):
@@ -128,10 +139,11 @@ class Room(desk.Desk):
             with open('%s/bin/%s' % (self.home, name), 'w') as f:
                 f.write('#!/bin/sh\necho "%s $*" >>%s/calls\n' % (name, self.home))
                 if name == 'dwm-services':
-                    f.write('[ $# = 0 ] && printf "dunst running 1 2 min\\nslstatus ended - 3 s\\n"; true\n')
+                    f.write('[ $# = 0 ] && printf "dunst running 1 2 min\\nslstatus ended - 3 s\\nwallpaper       not needed       -  3 s\\nspoofdpi missing - 3 s\\n"; true\n')
             os.chmod('%s/bin/%s' % (self.home, name), 0o755)
         self.env.update(XDG_CONFIG_HOME=self.config, LOGIN_SCREEN_FOLDER=self.home, PYTHONDONTWRITEBYTECODE='1',
                         PATH='%s/bin:%s/bin:%s/.local/bin:/usr/local/bin:/usr/bin:/bin' % (self.home, LIB, REAL))
+        shutil.copy(os.environ.get('BASHRC') or REAL + '/.bashrc', self.home + '/.bashrc')     # the page Terminal is there only with it
         shutil.copy(HERE + '/xrandr.py', self.home + '/bin/xrandr')
         os.chmod(self.home + '/bin/xrandr', 0o755)
         with open(self.home + '/start.py', 'w') as f:
@@ -228,14 +240,14 @@ class Room(desk.Desk):
         return spot[4] if isinstance(spot, list) else None
 
     def picture(self, name):
-        """The settings window, 1000x780 in the middle of the screen; a place in it is a place for tap()."""
-        image = self.screen(name).crop((460, 210, 1460, 990))
+        """The settings window, 1000x900 in the middle of the screen; a place in it is a place for tap()."""
+        image = self.screen(name).crop((460, 150, 1460, 1050))
         if os.environ.get('SHOTS'):
             image.save('%s/%s.png' % (os.environ['SHOTS'], name))
         return image
 
     def tap(self, x, y):
-        self.click(460 + x, 210 + y)
+        self.click(460 + x, 150 + y)
         time.sleep(0.25)
 
     def beside(self, text, x, y):

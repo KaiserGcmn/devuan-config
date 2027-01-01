@@ -23,7 +23,7 @@
 # 'tlp start' or a reboot; plugging or unplugging the charger does not end it.
 # Turbo is the AC mode with two settings changed on TLP's command line, so it
 # also stays until the next mode change; the CPU's switch for turbo boost and the
-# limit of its clock tell it from Performance. A computer without that switch has no mode Turbo. The last
+# limit of its clock tell it from Performance. A computer without turbo boost has no mode Turbo. The last
 # choice is saved in ~/.local/state/power-mode, so 'restore' brings it back after a
 # reboot. /etc/sudoers.d/30-power-mode lets
 # this user run exactly these four TLP commands without a password.
@@ -46,13 +46,18 @@ TLP=/usr/sbin/tlp
 MANUAL=/run/tlp/manual_mode
 NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo   # Intel: 0 = turbo on
 BOOST=/sys/devices/system/cpu/cpufreq/boost              # other CPUs: 1 = turbo on
+CPU=/proc/cpuinfo       # its flags: ida (Intel) or cpb (AMD) with turbo boost; Intel's switch is there without it as well
 CLOCK=/sys/devices/system/cpu/cpu0/cpufreq               # the limit in effect and the highest clock
 SAVED="${XDG_STATE_HOME:-$HOME/.local/state}/power-mode"
 ULTRA=$SAVED-ultra
 ULTRA_LIGHT=25      # % of the screen's brightness, if it is brighter
 
-turbo() {   # on, limited (turbo up to a lower clock), off, or none if there is no switch for it
+turbo() {   # on, limited (turbo up to a lower clock), off, or none if the CPU has none or no switch for it
     local limit top
+    if grep -q -m1 '^flags' "$CPU" && ! grep -m1 '^flags' "$CPU" | grep -qwE 'ida|cpb'; then
+        echo none
+        return
+    fi
     if [ -e "$NO_TURBO" ]; then
         [ "$(cat "$NO_TURBO")" = 0 ] || { echo off; return; }
     elif [ -e "$BOOST" ]; then
@@ -78,11 +83,27 @@ current() {
     esac
 }
 
-on_charger() {
+# The computer's battery; those of mice and headsets have the scope Device.
+battery() {
+    local d
     for d in /sys/class/power_supply/*; do
-        [ "$(cat "$d/type" 2>/dev/null)" = Mains ] && [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0
+        [ "$(cat "$d/type" 2>/dev/null)" = Battery ] && [ "$(cat "$d/scope" 2>/dev/null)" != Device ] &&
+            [ "$(cat "$d/present" 2>/dev/null)" != 0 ] && echo "$d" && return 0
     done
     return 1
+}
+
+# A computer without a battery always is. Some laptops that charge through USB-C have no supply of
+# the kind Mains; there the battery tells.
+on_charger() {
+    local d cell mains=
+    cell=$(battery) || return 0
+    for d in /sys/class/power_supply/*; do
+        [ "$(cat "$d/type" 2>/dev/null)" = Mains ] || continue
+        [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0
+        mains=off
+    done
+    [ -z "$mains" ] && [ "$(cat "$cell/status" 2>/dev/null)" != Discharging ]
 }
 
 at_login() {    # the mode for a new session; nothing if none was ever chosen
@@ -113,6 +134,20 @@ title() {
 }
 
 about() {
+    if [ "$(turbo)" = none ]; then      # no word about Turbo then
+        case $1 in
+            performance) echo "Fast, with more heat and fan."; return ;;
+            saver) if battery >/dev/null; then echo "Long battery life, quiet fan."; else echo "Cool and quiet."; fi; return ;;
+        esac
+    fi
+    if ! battery >/dev/null; then
+        case $1 in
+            auto) echo "The usual: the same as Performance."; return ;;
+            performance) echo "Fast, and cooler than Turbo."; return ;;
+            turbo) echo "For heavy work: the most speed, more heat and fan."; return ;;
+            saver) echo "Cool and quiet: no turbo."; return ;;
+        esac
+    fi
     case $1 in
         auto)
             if on_charger; then

@@ -84,6 +84,8 @@
 /usr/local/libexec/nvme-shutdown-audit
 /usr/local/libexec/camera-switch
 /usr/local/libexec/charge-limit
+/usr/local/libexec/desktop-admin
+/usr/share/polkit-1/actions/local.desktop-admin.policy
 /usr/local/libexec/greetd
 /usr/local/sbin/xorg-seat-lock-fix
 

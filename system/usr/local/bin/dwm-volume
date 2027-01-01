@@ -12,16 +12,23 @@ case "${1:-show}" in
  *) exit 2;;
 esac
 sink=@DEFAULT_SINK@
+# One step of 5 %. Every speaker keeps its share of the loudest one, so the balance chosen in the
+# settings stays. Up to 100 %, or 150 % if "Louder than 100 %" is on there; a level that is already
+# above it is kept, not cut.
+step() {
+    top=100
+    ! grep -qs '"sound_loud": true' "${XDG_CONFIG_HOME:-$HOME/.config}/desktop.json" || top=150
+    pactl get-sink-volume "$sink" | awk -v step="$1" -v top="$top" '/Volume:/ {
+        for (i = 2; i <= NF; i++) if ($i == "/" && $(i - 1) ~ /^[0-9]+$/) { each[++n] = $(i - 1); if ($(i - 1) > most) most = $(i - 1) }
+        now = int(most * 100 / 65536 + .5); want = now + step
+        if (want > top) want = now > top ? now : top
+        if (want < 0) want = 0
+        for (i = 1; i <= n; i++) printf "%d ", want * 655.36 * (most ? each[i] / most : 1) + .5
+        exit }'
+}
 case "$action" in
- up) current=$(pactl get-sink-volume "$sink" | awk '/Volume:/ {gsub(/%/, "", $5); print $5; exit}')
-     # Steps up to 100 %; a level already above it (set in pavucontrol) is kept, not cut.
-     if [ "$current" -lt 100 ]; then
-         level=$((current + 5)); [ "$level" -le 100 ] || level=100
-     else
-         level=$current
-     fi
-     pactl set-sink-volume "$sink" "$level%"; pactl set-sink-mute "$sink" 0;;
- down) pactl set-sink-volume "$sink" -5%;;
+ up) pactl set-sink-volume "$sink" $(step 5); pactl set-sink-mute "$sink" 0;;
+ down) pactl set-sink-volume "$sink" $(step -5);;
  mute) pactl set-sink-mute "$sink" toggle;;
  mic-mute)
      pactl set-source-mute @DEFAULT_SOURCE@ toggle
@@ -30,7 +37,7 @@ case "$action" in
      dunstify -a dwm-volume -u low -t 1500 -h string:x-dunst-stack-tag:dwm-microphone "$label"
      exit 0;;
 esac
-level=$(pactl get-sink-volume "$sink" | awk '/Volume:/ {gsub(/%/, "", $5); print $5; exit}')
+level=$(pactl get-sink-volume "$sink" | awk '/Volume:/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/ && $i + 0 > most) most = $i + 0; print most + 0; exit}')
 state=$(pactl get-sink-mute "$sink")
 label="Volume: $level%"; icon=audio-volume-high
 case "$state" in *yes) label='Volume muted'; level=0; icon=audio-volume-muted;; esac
@@ -40,15 +47,14 @@ case "$state" in *yes) label='Volume muted'; level=0; icon=audio-volume-muted;; 
 # A separate nonblocking lock skips overlapping previews during key repeat.
 case "$action" in
  up|down)
-     feedback_sound="${DWM_VOLUME_SOUND:-$HOME/customsounds/Soundleveltest.mp3}"
-     if [ "$level" -gt 0 ] && [ -r "$feedback_sound" ] && command -v dwm-sound >/dev/null 2>&1; then
+     if [ "$level" -gt 0 ] && command -v dwm-sound >/dev/null 2>&1; then
          (
              # Do not let playback hold the volume/notification control lock.
              exec 9>&-
              flock -n 8 || exit 0
              # dwm-sound stays alive for the length of the sound, so the lock
              # above covers the whole playback.
-             exec dwm-sound --client Volume -- "$feedback_sound"
+             exec dwm-sound volume
          ) 8>"${XDG_RUNTIME_DIR:-$HOME/.cache}/dwm-volume-feedback.lock" \
              </dev/null >/dev/null &     # errors go to the session log
      fi

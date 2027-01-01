@@ -55,6 +55,17 @@ def box(cr, x, y, w, h, colour):
     cr.fill()
 
 
+ABOUT = {               # for the settings window, which has room: the page, and each of its tabs
+    '': 'The colours and shapes of the whole desktop. The picture below shows what you choose; nothing else changes until you press Apply, '
+        'and Undo goes back to the look before.',
+    'Themes': 'Ready looks for everything at once. To keep a mix of your own, write a name and press Save.',
+    'Colours': 'One colour for everywhere, or another one for a single part of the desktop. Click a dot, then choose its colour below.',
+    'Terminal': 'The window of the terminal, and the colours that programs use in it. Click a dot, then choose its colour below.',
+    'Status': 'The numbers for processor, memory and battery in the bar, and the colours of warnings. Click a dot, then choose its colour below.',
+    'Shape': 'How round the corners are, whether things move, and the pictures behind it all.',
+}
+
+
 def make_page(panel):
     vertical = Gtk.Orientation.VERTICAL
     big = panel.BIG                     # the settings window: more room, and no way back is needed
@@ -294,7 +305,7 @@ def make_page(panel):
             wrap = styled(Gtk.EventBox(), 'qs-head')
             wrap.add(head)
             if big:
-                margins(head, 18, 56, 12, 28)
+                margins(head, 18, 56, 6, 28)
                 wrap.get_style_context().remove_class('qs-head')
             else:
                 back = icon_button('go-previous-symbolic', tip='Back')
@@ -306,6 +317,8 @@ def make_page(panel):
             self.default.connect('clicked', lambda *_: self.choose(**colors.DEFAULT))
             head.pack_end(self.default, False, False, 0)
             self.pack_start(panel.clamp(wrap) if big else wrap, False, False, 0)
+            if big:
+                self.pack_start(panel.clamp(margins(panel.page_text(ABOUT['']), 0, 56, 12, 28)), False, False, 0)
 
             body = margins(Gtk.Box(orientation=vertical, spacing=12), 12, 17, 14, 17)
             if big:
@@ -317,6 +330,11 @@ def make_page(panel):
             body.pack_start(self.picture, False, False, 0)
             tabs = Gtk.Box(spacing=6, homogeneous=True)
             body.pack_start(tabs, False, False, 0)
+            if big:
+                self.about = text_label('', cls='ap-note')
+                self.about.set_ellipsize(Pango.EllipsizeMode.NONE)
+                self.about.set_line_wrap(True)
+                body.pack_start(self.about, False, False, 0)
             self.stack = Gtk.Stack()
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(120)
@@ -360,6 +378,8 @@ def make_page(panel):
         # -------- tabs
         def go(self, name):
             self.tab = name
+            if big:
+                self.about.set_text(ABOUT[name])    # the tab
             self.stack.set_visible_child_name(name)
             for title, button in self.tabs.items():
                 set_class(button, 'on', title == name)
@@ -443,7 +463,8 @@ def make_page(panel):
                 row.pack_start(b, True, True, 0)
             page.pack_start(self.group('Corners', row), False, False, 0)
             row = Gtk.Box(spacing=6)
-            row.pack_start(text_label('Animations', cls='ap-name'), True, True, 0)
+            row.pack_start(panel.setting_texts('Animations', 'Menus and panels slide and fade. Off: they are there at once') if big else
+                           text_label('Animations', cls='ap-name'), True, True, 0)
             self.motion = Gtk.Switch()
             self.motion.set_valign(Gtk.Align.CENTER)
             self.motion.set_can_focus(False)
@@ -452,9 +473,11 @@ def make_page(panel):
             row.pack_end(self.motion, False, False, 0)
             page.pack_start(row, False, False, 0)
             row = Gtk.Box(spacing=6)
-            row.pack_start(text_label('Wallpaper', cls='ap-name'), True, True, 0)
+            row.pack_start(panel.setting_texts('Wallpaper', 'A picture or a video for the desktop. Login and lock screen have one of their own') if big else
+                           text_label('Wallpaper', cls='ap-name'), True, True, 0)
             for where, label in (('desktop', 'Desktop…'), ('login', 'Login…'), ('lock', 'Lock…')):
                 b = styled(Gtk.Button(label=label), 'qs-btn')
+                b.set_valign(Gtk.Align.CENTER)
                 b.connect('clicked', lambda _b, w=where: self.wallpaper(w))
                 row.pack_start(b, False, False, 0)
             page.pack_start(row, False, False, 0)

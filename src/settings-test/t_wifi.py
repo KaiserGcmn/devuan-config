@@ -10,7 +10,7 @@ try:
     subprocess.run(['nmcli', 'connection', 'add', 'type', 'wifi', 'con-name', NAME, 'ssid', NAME, 'autoconnect', 'no'], check=True, stdout=subprocess.DEVNULL)
     r.page('wifi')
     r.say(r.press('row', NAME) and r.shows('Connect by itself'), 'a saved network opens')
-    r.press('button', 'Connect by itself')
+    r.press('switch', 'Connect by itself')
     r.say(r.until(lambda: field('connection.autoconnect') == 'yes'), 'it may connect by itself')
     r.press('button', 'Forget')
     if not r.shows('Forget it and its password'):       # a network that was just found moved the list under the click

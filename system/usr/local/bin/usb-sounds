@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Play user-provided sounds for external USB devices and the charger."""
+"""Play the effect sounds for external USB devices and the charger."""
 import argparse
 import fcntl
 import os
@@ -9,15 +9,15 @@ import signal
 import stat
 import subprocess
 import sys
-import threading
 import time
 
 
-SOUNDS = {
-    'add': 'Usbdeviceconnected.mp3',
-    'remove': 'Usbdevicedisconnected.mp3',
-    'charge': 'Charging.mp3',
-    'discharge': 'NoCharging.mp3',
+# What dwm-sound calls them; the settings window chooses the files.
+EFFECTS = {
+    'add': 'usb-in',
+    'remove': 'usb-out',
+    'charge': 'charger-in',
+    'discharge': 'charger-out',
 }
 # A removal is held this long: devices that re-enumerate right after arriving
 # (rtw88 Wi-Fi switching USB 2 -> 3, a loose contact) then make one sound.
@@ -190,30 +190,10 @@ class Events:
                 self.properties[key] = value
 
 
-SOUND_PLAYER = '/usr/local/bin/dwm-sound'
-# The effects are 6 dB quieter than the other sounds.
-GAIN_DB = '-6'
-
-
-def player_command(sound):
+def player_command(action):
     # dwm-sound plays a cached WAV with paplay, so there is no player
     # start-up delay, and it trims only the leading near-silence of the file.
-    return [SOUND_PLAYER, '--client', 'USB Sounds', '--gain', GAIN_DB,
-            '--', str(sound)]
-
-
-def preload(sounds):
-    """Convert the sounds now so the first one is not played the slow way."""
-    files = [str(sounds / name) for name in SOUNDS.values() if (sounds / name).is_file()]
-    if not files:
-        return None
-    process = subprocess.Popen(
-        [SOUND_PLAYER, '--preload', '--gain', GAIN_DB, '--', *files],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-    # The event loop can sleep for a long time; a thread reaps the finished
-    # child so it does not stay behind as a zombie.
-    threading.Thread(target=process.wait, daemon=True).start()
-    return process
+    return ['/usr/local/bin/dwm-sound', EFFECTS[action]]
 
 
 def stop(process):
@@ -245,8 +225,8 @@ def acquire_lock(runtime):
     return fd
 
 
-def monitor(sounds, session_pid):
-    monitor_process = player = preloader = None
+def monitor(session_pid):
+    monitor_process = player = None
     player_fd = session_fd = None
     with selectors.DefaultSelector() as selector:
         try:
@@ -260,7 +240,6 @@ def monitor(sounds, session_pid):
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 env=dict(os.environ, LC_ALL='C'), bufsize=0)
             selector.register(monitor_process.stdout, selectors.EVENT_READ, 'usb')
-            preloader = preload(sounds)
             devices, events, replug = Devices(), Events(), Replug()
             power, charger = Power(), ChargerHold()
             last_action, last_time = None, 0
@@ -273,9 +252,6 @@ def monitor(sounds, session_pid):
                 if action == last_action and now - last_time < window:
                     return
                 last_action, last_time = action, now
-                sound = sounds / SOUNDS[action]
-                if not sound.is_file():
-                    return
                 if player_fd is not None:
                     selector.unregister(player_fd)
                     os.close(player_fd)
@@ -283,7 +259,7 @@ def monitor(sounds, session_pid):
                 stop(player)
                 try:
                     player = subprocess.Popen(
-                        player_command(sound), stdin=subprocess.DEVNULL,
+                        player_command(action), stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL)
                 except OSError as error:   # no player: no sound, but go on
                     print(f'usb-sounds: {error}', file=sys.stderr, flush=True)
@@ -329,7 +305,6 @@ def monitor(sounds, session_pid):
                             announce(action)
         finally:
             stop(player)
-            stop(preloader)
             stop(monitor_process)
             if monitor_process and monitor_process.stdout:
                 monitor_process.stdout.close()
@@ -340,15 +315,13 @@ def monitor(sounds, session_pid):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sounds-dir', type=Path,
-                        default=Path.home() / 'customsounds')
     parser.add_argument('--session-pid', type=int,
                         help='Exit when this desktop-session process exits')
-    parser.add_argument('--preview', choices=SOUNDS,
+    parser.add_argument('--preview', choices=EFFECTS,
                         help='Play one sound without monitoring devices')
     args = parser.parse_args()
     if args.preview:
-        return subprocess.run(player_command(args.sounds_dir / SOUNDS[args.preview]),
+        return subprocess.run(player_command(args.preview),
                               stdin=subprocess.DEVNULL, check=False).returncode
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
     try:
@@ -369,7 +342,7 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, terminate)
     try:
-        monitor(args.sounds_dir, args.session_pid)
+        monitor(args.session_pid)
     finally:
         os.close(lock)
     return 0

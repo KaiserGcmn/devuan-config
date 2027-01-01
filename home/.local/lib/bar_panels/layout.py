@@ -16,6 +16,8 @@ NAMES = '/usr/share/X11/xkb/rules/evdev.lst'
 LAYOUTS = [('tr', 'Turkish Q'), ('tr(f)', 'Turkish F'), ('us', 'English US'), ('gb', 'English UK'), ('de', 'German'),
            ('fr', 'French'), ('es', 'Spanish'), ('it', 'Italian')]
 CAPS = {'lock': None, 'escape': 'caps:escape', 'ctrl': 'ctrl:nocaps', 'off': 'caps:none'}
+COMPOSE = {'off': None, 'menu': 'compose:menu', 'rctrl': 'compose:rctrl', 'rwin': 'compose:rwin'}     # this key, then ' and e: é
+CAPS_LOCK, NUM_LOCK = 1 << 1, 1 << 4        # LockMask, Mod2Mask
 
 
 def system():
@@ -97,7 +99,7 @@ def valid(name):
     return isinstance(name, str) and (not name or re.fullmatch(r'[a-z]{2,12}(\([\w-]+\))?', name) is not None)
 
 
-def command(name, caps):
+def command(name, caps, compose='off'):
     now = system()
     if name:
         layout, _, variant = name.rstrip(')').partition('(')
@@ -106,27 +108,29 @@ def command(name, caps):
     options = [o for o in (now.get('XKBOPTIONS') or '').split(',') if o]
     if CAPS[caps]:
         options = [o for o in options if not o.startswith('caps:') and o != 'ctrl:nocaps'] + [CAPS[caps]]
+    if COMPOSE[compose]:
+        options = [o for o in options if not o.startswith('compose:')] + [COMPOSE[compose]]
     return ['setxkbmap', '-model', now.get('XKBMODEL') or 'pc105', '-layout', layout, '-variant', variant, '-option', '',
             *(word for o in options for word in ('-option', o))]
 
 
-def use(name, caps):
-    if caps != 'lock':
-        caps_lock_off()
+def use(name, caps, compose='off'):
+    if caps != 'lock':                  # if it is on now, no key could switch it off afterwards
+        lock_keys(CAPS_LOCK, False)
     try:
-        done = subprocess.run(command(name, caps), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        done = subprocess.run(command(name, caps, compose), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
         if done.returncode:
             print('setxkbmap: %s' % (done.stderr or done.stdout).strip(), file=sys.stderr, flush=True)
     except (OSError, subprocess.TimeoutExpired) as e:
         print('setxkbmap: %s' % e, file=sys.stderr, flush=True)
 
 
-def caps_lock_off():
-    """If it is on now, no key could switch it off afterwards."""
-    x, core, lock = C.CDLL('libX11.so.6'), 0x100, 1 << 1        # XkbUseCoreKbd, LockMask
+def lock_keys(which, on):
+    """Switches Caps Lock or Num Lock."""
+    x, core = C.CDLL('libX11.so.6'), 0x100      # XkbUseCoreKbd
     x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = C.c_void_p, [C.c_char_p]
     x.XkbLockModifiers.argtypes, x.XCloseDisplay.argtypes = [C.c_void_p] + [C.c_uint] * 3, [C.c_void_p]
     d = x.XOpenDisplay(None)
     if d:
-        x.XkbLockModifiers(d, core, lock, 0)
+        x.XkbLockModifiers(d, core, which, which if on else 0)
         x.XCloseDisplay(d)

@@ -1,8 +1,8 @@
 """The look of the panels and their window: it stands on dwm's bar, is the only one of its bus
 name and closes on a click outside it or when the keyboard takes the focus away."""
 import ctypes
+import locale
 import os
-import re
 import signal
 import sys
 import time
@@ -10,7 +10,12 @@ import time
 import gi
 gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
+# GTK 3 loads the graphics library (Mesa and LLVM, about 9 MB for each process) when it opens the display, and no
+# panel draws with it. Only for this moment: programs that are started from here must not get it.
+os.environ['GDK_GL'] = 'disable'
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+del os.environ['GDK_GL']
+locale.setlocale(locale.LC_TIME, 'C')      # GTK took the language of the user, but the panels and the bar speak English
 
 from . import colors  # noqa: E402
 from . import ready  # noqa: E402
@@ -138,12 +143,20 @@ def text_label(markup, xalign=0.0, cls=None):
     return lab
 
 
+def show_if(widget, wanted):
+    """Show or hide it, also against show_all() of what it is in."""
+    if widget.get_no_show_all() == wanted or widget.get_visible() != wanted:
+        widget.set_no_show_all(not wanted)
+        (widget.show_all if wanted else widget.hide)()
+
+
 class Tile(Gtk.Box):
     """A card with an icon, a name and what it is set to; blue while it is on. A click switches it; the
     arrow, if there is one, opens its page."""
 
     def __init__(self, icon, name, on_toggle, on_more=None):
         super().__init__()
+        self.here = True
         styled(self, 'qs-card')
         self.main = styled(Gtk.Button(), 'qs-tile')
         self.main.set_relief(Gtk.ReliefStyle.NONE)
@@ -177,6 +190,8 @@ class Tile(Gtk.Box):
             self.title.set_markup(esc(name))
 
     def set(self, on, status, icon=None, sensitive=True, tip=None):
+        """Not sensitive: this computer has no such thing. Then the tile is not shown, see Pages.place_tiles()."""
+        self.here = sensitive
         ctx = self.get_style_context()
         for name, wanted in (('on', on and sensitive), ('off', not sensitive)):
             (ctx.add_class if wanted else ctx.remove_class)(name)

@@ -171,6 +171,7 @@ static int applysizehints(Client *c, int *x, int *y, int *w, int *h, int interac
 static void arrange(Monitor *m);
 static void arrangemon(Monitor *m);
 static void attach(Client *c);
+static void attachnew(Client *c);
 static void attachstack(Client *c);
 static void buttonpress(XEvent *e);
 static void checkotherwm(void);
@@ -227,6 +228,8 @@ static void restoreorder(void);
 static int restoreviews(void);
 static void restorewindow(Client *c);
 static void runautostart(void);
+static void savefocus(void);
+static void saveback(Client *c);
 static void savestate(void);
 static void scan(void);
 static int sendevent(Window w, Atom proto, int m, long d0, long d1, long d2, long d3, long d4);
@@ -275,6 +278,8 @@ static void makeviews(Monitor *m);
 /* function declarations: tagcolors.h */
 static void tagcolorsload(void);
 static void placebars(void);
+static void placewindows(void);
+static int sizebar(void);
 
 /* function declarations: panels.h */
 static void loadrampfree(void);
@@ -292,6 +297,7 @@ static int getpinwidth(void);
 static void checkpinroom(void);
 static void removesystrayicon(Client *i);
 static void resizerequest(XEvent *e);
+static int resizesystray(void);
 static void resizesystrayicon(Client *i, int w, int h);
 static void setupsystray(void);
 static void systraychanged(void);
@@ -330,7 +336,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 	[UnmapNotify] = unmapnotify
 };
 static Atom wmatom[WMLast], netatom[NetLast], xatom[XLast];
-static Atom recoveratom, viewsatom;
+static Atom recoveratom, viewsatom, nowatom, focusatom, backatom;
 static KeySym keymeaning[256]; /* by keycode, see readkeys() */
 static Atom appearanceatom, barcoloratom; /* colours changed; the bar's background */
 static int running = 1;
@@ -344,6 +350,11 @@ static Window root, wmcheckwin;
 
 /* configuration, allows nested code to access above variables */
 #include "config.h"
+
+/* how the windows are laid out; tagcolors.h reads it */
+static float mainwish;  /* share of the master area */
+static int gappx, newlast, follow;
+static const Layout *firstlayout;
 
 /* compile-time check if all tags fit into an unsigned int bit array. */
 struct NumTags { char limitexceeded[LENGTH(tags) > 31 ? -1 : 1]; };
@@ -483,6 +494,21 @@ attach(Client *c)
 	c->mon->clients = c;
 }
 
+/* A window that is new on this monitor. */
+void
+attachnew(Client *c)
+{
+	Client **last;
+
+	if (!newlast) {
+		attach(c);
+		return;
+	}
+	for (last = &c->mon->clients; *last; last = &(*last)->next);
+	c->next = NULL;
+	*last = c;
+}
+
 void
 attachstack(Client *c)
 {
@@ -572,6 +598,8 @@ cleanup(void)
 	XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 	XDeleteProperty(dpy, root, recoveratom);
 	XDeleteProperty(dpy, root, viewsatom);
+	XDeleteProperty(dpy, root, nowatom);
+	XDeleteProperty(dpy, root, focusatom);
 	XDeleteProperty(dpy, root, barcoloratom);
 }
 
@@ -661,7 +689,7 @@ configurenotify(XEvent *e)
 			updatesystray();
 		}
 	} else if (systray && (c = wintosystrayicon(ev->window)) && c->tags
-	&& (ev->x != c->x || ev->y != 0 || ev->width != c->w || ev->height != c->h))
+	&& (ev->x != c->x || ev->y != (bh - c->h) / 2 || ev->width != c->w || ev->height != c->h))
 		systray->stale = 1; /* put back with the next status text */
 }
 
@@ -724,13 +752,13 @@ createmon(void)
 
 	m = ecalloc(1, sizeof(Monitor));
 	m->tagset[0] = m->tagset[1] = 1;
-	m->mfact = mfact;
+	m->mfact = mainwish;
 	m->nmaster = nmaster;
 	m->showbar = showbar;
 	m->topbar = topbar;
-	m->lt[0] = &layouts[0];
-	m->lt[1] = &layouts[1 % LENGTH(layouts)];
-	strncpy(m->ltsymbol, layouts[0].symbol, sizeof m->ltsymbol);
+	m->lt[0] = firstlayout;
+	m->lt[1] = &layouts[firstlayout == &layouts[0]];
+	strncpy(m->ltsymbol, m->lt[0]->symbol, sizeof m->ltsymbol);
 	makeviews(m);
 	return m;
 }
@@ -800,6 +828,7 @@ drawbar(Monitor *m)
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
 	Clr *own;
+	const int mark = MAX(2, (int)drw->fonts->h / 11);
 
 	if (!m->showbar)
 		return;
@@ -823,12 +852,12 @@ drawbar(Monitor *m)
 		if (m->tagset[m->seltags] & 1 << i) {
 			drw_setscheme(drw, own = tagscheme(i, SchemeTagSel));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-			fillrect(x + 4, m->topbar ? bh - 2 : 0, w - 8, 2, &own[ColBorder]); /* towards the windows */
+			fillrect(x + 4, m->topbar ? bh - mark : 0, w - 8, mark, &own[ColBorder]); /* towards the windows */
 		} else {
 			drw_setscheme(drw, own = tagscheme(i, SchemeNorm));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
 			if (occ & ~urg & 1 << i) /* it has windows */
-				fillrect(x + (w - 6) / 2, m->topbar ? 3 : bh - 5, 6, 2, &own[ColFg]);
+				fillrect(x + (w - 3 * mark) / 2, m->topbar ? 3 : bh - 3 - mark, 3 * mark, mark, &own[ColFg]);
 		}
 		x += w;
 	}
@@ -871,9 +900,9 @@ enternotify(XEvent *e)
 	if (m != selmon) {
 		unfocus(selmon->sel, 1);
 		selmon = m;
-	} else if (!c || c == selmon->sel)
+	} else if (!c || c == selmon->sel || !follow)
 		return;
-	focus(c);
+	focus(follow ? c : NULL);
 }
 
 void
@@ -908,6 +937,7 @@ focus(Client *c)
 		XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 	}
 	selmon->sel = c;
+	savefocus();
 	drawbars();
 }
 
@@ -1211,7 +1241,7 @@ manage(Window w, XWindowAttributes *wa)
 		c->isfloating = c->oldstate = trans != None || c->isfixed;
 	if (c->isfloating)
 		XRaiseWindow(dpy, c->win);
-	attach(c);
+	attachnew(c);
 	attachstack(c);
 	XChangeProperty(dpy, root, netatom[NetClientList], XA_WINDOW, 32, PropModeAppend,
 		(unsigned char *) &(c->win), 1);
@@ -1469,9 +1499,10 @@ reloadcolors(void)
 			                 scheme[c == selmon->sel ? SchemeSel : SchemeNorm][ColBorder].pixel);
 		XSetWindowBackground(dpy, m->barwin, scheme[SchemeNorm][ColBg].pixel);
 	}
-	systraycolors();
 	publishbarcolor();
 	placebars();
+	placewindows();
+	systraycolors(); /* after the icons have their size: they draw themselves for it */
 	drawbars();
 }
 
@@ -1616,7 +1647,8 @@ scan(void)
 				manage(wins[i], &wa);
 		}
 		for (i = 0; i < num; i++) { /* now the transients */
-			if (!XGetWindowAttributes(dpy, wins[i], &wa))
+			if (!XGetWindowAttributes(dpy, wins[i], &wa)
+			|| wa.override_redirect) /* an open menu or a hint */
 				continue;
 			if (XGetTransientForHint(dpy, wins[i], &d1)
 			&& (wa.map_state == IsViewable || getstate(wins[i]) == IconicState))
@@ -1637,7 +1669,7 @@ sendmon(Client *c, Monitor *m)
 	detachstack(c);
 	c->mon = m;
 	c->tags = m->tagset[m->seltags]; /* assign tags of target monitor */
-	attach(c);
+	attachnew(c);
 	attachstack(c);
 	if (c->isfullscreen)
 		resizeclient(c, m->mx, m->my, m->mw, m->mh);
@@ -1712,10 +1744,14 @@ setfullscreen(Client *c, int fullscreen)
 		c->bw = 0;
 		c->isfloating = 1;
 		resizeclient(c, c->mon->mx, c->mon->my, c->mon->mw, c->mon->mh);
+		saveback(c);
 		XRaiseWindow(dpy, c->win);
+		if (!ISVISIBLE(c)) /* it is on another workspace: it must not cover this one */
+			XMoveWindow(dpy, c->win, WIDTH(c) * -2, c->y);
 	} else if (!fullscreen && c->isfullscreen){
 		XChangeProperty(dpy, c->win, netatom[NetWMState], XA_ATOM, 32,
 			PropModeReplace, (unsigned char*)0, 0);
+		XDeleteProperty(dpy, c->win, backatom);
 		c->isfullscreen = 0;
 		c->isfloating = c->oldstate;
 		c->bw = c->oldbw;
@@ -1738,8 +1774,10 @@ setlayout(const Arg *arg)
 	strncpy(selmon->ltsymbol, selmon->lt[selmon->sellt]->symbol, sizeof selmon->ltsymbol);
 	if (selmon->sel)
 		arrange(selmon);
-	else
+	else {
 		drawbar(selmon);
+		savestate();
+	}
 }
 
 /* arg > 1.0 will set mfact absolutely */
@@ -1807,9 +1845,11 @@ setup(void)
 	drw = drw_create(dpy, screen, root, sw, sh);
 	if (!drw_fontset_create(drw, fonts, LENGTH(fonts)))
 		die("no fonts could be loaded.");
-	lrpad = drw->fonts->h;
-	bh = drw->fonts->h + barpadding;
-	tagcolorsload(); /* also the place of the bar */
+	tagcolorsload(); /* also the place and the size of the bar, and how the windows are laid out */
+	usedmain = mainwish;
+	usedlayout = firstlayout;
+	usedgap = gappx;
+	sizebar();
 	updategeom();
 	/* init atoms */
 	utf8string = XInternAtom(dpy, "UTF8_STRING", False);
@@ -1953,27 +1993,33 @@ void
 tile(Monitor *m)
 {
 	unsigned int i, n, h, mw, my, ty;
+	int g, x, y, w, high; /* the gap; the area whose every part ends with a gap */
 	Client *c;
 
 	for (n = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), n++);
 	if (n == 0)
 		return;
 
+	g = n > 1 ? gappx : 0;
+	x = m->wx + g;
+	y = m->wy + g;
+	w = m->ww - g;
+	high = m->wh - g;
 	if (n > m->nmaster)
-		mw = m->nmaster ? m->ww * m->mfact : 0;
+		mw = m->nmaster ? w * m->mfact : 0;
 	else
-		mw = m->ww;
+		mw = w;
 	for (i = my = ty = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), i++)
 		if (i < m->nmaster) {
-			h = (m->wh - my) / (MIN(n, m->nmaster) - i);
-			resize(c, m->wx, m->wy + my, mw - (2*c->bw), h - (2*c->bw), 0);
-			if (my + HEIGHT(c) < m->wh)
-				my += HEIGHT(c);
+			h = (high - my) / (MIN(n, m->nmaster) - i);
+			resize(c, x, y + my, mw - g - (2*c->bw), h - g - (2*c->bw), 0);
+			if (my + HEIGHT(c) + g < high)
+				my += HEIGHT(c) + g;
 		} else {
-			h = (m->wh - ty) / (n - i);
-			resize(c, m->wx + mw, m->wy + ty, m->ww - mw - (2*c->bw), h - (2*c->bw), 0);
-			if (ty + HEIGHT(c) < m->wh)
-				ty += HEIGHT(c);
+			h = (high - ty) / (n - i);
+			resize(c, x + mw, y + ty, w - mw - g - (2*c->bw), h - g - (2*c->bw), 0);
+			if (ty + HEIGHT(c) + g < high)
+				ty += HEIGHT(c) + g;
 		}
 }
 
@@ -2058,6 +2104,7 @@ unmanage(Client *c, int destroyed)
 		XConfigureWindow(dpy, c->win, CWBorderWidth, &wc); /* restore border */
 		XUngrabButton(dpy, AnyButton, AnyModifier, c->win);
 		XDeleteProperty(dpy, c->win, recoveratom);
+		XDeleteProperty(dpy, c->win, backatom);
 		setclientstate(c, WithdrawnState);
 		XSync(dpy, False);
 		XSetErrorHandler(xerror);
@@ -2154,8 +2201,19 @@ updategeom(void)
 		for (i = 0, j = 0; i < nn; i++)
 			if (isuniquegeom(unique, j, &info[i]))
 				memcpy(&unique[j++], &info[i], sizeof(XineramaScreenInfo));
-		XFree(info);
+		if (info)
+			XFree(info);
 		nn = j;
+		if (!nn) { /* every output is off at the moment: the windows need a monitor to be on */
+			free(unique);
+			if (mons)
+				return 0;
+			mons = selmon = createmon();
+			mons->mw = mons->ww = sw;
+			mons->mh = mons->wh = sh;
+			updatebarpos(mons);
+			return 1;
+		}
 
 		/* new monitors if nn > n */
 		for (i = n; i < nn; i++) {

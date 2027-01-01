@@ -4,9 +4,9 @@ import json
 from gi.repository import GLib
 
 from .common import out
-from .pulse import SERVER, SINK, SOURCE, STREAM, Pulse
+from .pulse import RECORD, SERVER, SINK, SOURCE, STREAM, Pulse
 
-EFFECTS = ('Volume', 'Notifications', 'Alerts', 'USB Sounds')      # clients of dwm-sound: over in a moment
+EFFECTS = ('Volume', 'Notifications', 'Alerts', 'Timer', 'USB Sounds')     # clients of dwm-sound: over in a moment
 
 
 def volume_icon(volume, muted):
@@ -25,6 +25,7 @@ class Audio:
         self.asked = False          # the answer to read() is still to come
         self.has_sink = self.has_mic = self.muted = self.mic_muted = False
         self.volume = self.mic_volume = 0
+        self.channels = []          # the volume of each speaker, 65536 is 100 %
         self.news, self.before, self.pulse = False, None, None
         self.connect()
 
@@ -34,7 +35,7 @@ class Audio:
 
     def connected(self):
         if self.listening:
-            self.pulse.listen(SINK, SOURCE, SERVER, *([STREAM] if self.on_streams else []))
+            self.pulse.listen(SINK, SOURCE, SERVER, *([STREAM, RECORD] if self.on_streams else []))
         if self.listening or self.wanted:
             self.read()
 
@@ -73,11 +74,13 @@ class Audio:
             self.pulse.ask(SINK, self.sink)
             self.pulse.ask(SOURCE, self.source)
 
-    def sink(self, volume, muted):
+    def sink(self, volume, muted, channels):
         self.before = self.state()
         self.has_sink, self.volume, self.muted = volume is not None, volume or 0, bool(muted)
+        if any(channels) or len(channels) != len(self.channels):        # at 0 % the balance is still known from before
+            self.channels = channels
 
-    def source(self, volume, muted):
+    def source(self, volume, muted, _channels):
         self.has_mic, self.mic_volume, self.mic_muted = volume is not None, volume or 0, bool(muted)
         self.asked = False
         if self.news or self.state() != self.before:
@@ -85,10 +88,26 @@ class Audio:
             self.on_change()
 
     def state(self):
-        return self.has_sink, self.volume, self.muted, self.has_mic, self.mic_volume, self.mic_muted
+        return self.has_sink, self.volume, self.muted, self.balance(), self.has_mic, self.mic_volume, self.mic_muted
+
+    def balance(self):
+        """-100: only the left speaker, 0: both, 100: only the right one; None if there are not two."""
+        if len(self.channels) != 2:
+            return None
+        left, right = self.channels
+        return round(100 * (right - left) / max(left, right, 1))
+
+    def levels(self, volume, balance=None):
+        """The words for pactl for this volume in percent; each speaker keeps its share, or gets the one of a new balance."""
+        if balance is not None:
+            shares = min(1, 1 - balance / 100), min(1, 1 + balance / 100)
+        else:
+            top = max(self.channels, default=0)
+            shares = [c / top for c in self.channels] if top and len(set(self.channels)) > 1 else [1]
+        return ['%d' % round(volume * 655.36 * share) for share in shares]
 
     def changed(self, what):
-        if what == STREAM:
+        if what in (STREAM, RECORD):
             self.on_streams()
         elif not self.queued:           # moving the slider brings many
             self.queued = True
@@ -108,21 +127,21 @@ class Audio:
             self.pulse = None
 
     @staticmethod
-    def streams():
-        """What plays now, program by program: index, name, icon, volume, muted."""
+    def streams(record=False):
+        """What plays now, or what records, program by program: index, name, icon, volume, muted, device."""
         try:
-            data = json.loads(out(['pactl', '-f', 'json', 'list', 'sink-inputs']) or '[]')
+            data = json.loads(out(['pactl', '-f', 'json', 'list', 'source-outputs' if record else 'sink-inputs']) or '[]')
         except ValueError:
             data = []
         found = []
         for s in data:
             about = s.get('properties') or {}
             name = about.get('application.name') or about.get('application.process.binary') or about.get('media.name') or 'Program'
-            if name in EFFECTS:
+            if name in EFFECTS or about.get('media.name') == 'Peak detect':     # that only shows a level
                 continue
             loud = [int(v['value_percent'].rstrip('%')) for v in (s.get('volume') or {}).values()]
             found.append({'index': s['index'], 'name': name, 'icon': about.get('application.icon_name'),
-                          'volume': max(loud, default=0), 'muted': bool(s.get('mute'))})
+                          'volume': max(loud, default=0), 'muted': bool(s.get('mute')), 'on': s.get('source' if record else 'sink')})
         return found
 
     @staticmethod
@@ -143,7 +162,7 @@ class Audio:
             icon = 'audio-headphones-symbolic' if ('headphone' in kind or 'headset' in kind) \
                 else 'audio-speakers-symbolic'
             res.append({'name': s.get('name', ''), 'desc': s.get('description') or s.get('name', ''),
-                        'icon': icon})
+                        'icon': icon, 'index': s.get('index')})
         return res, default
 
     @staticmethod

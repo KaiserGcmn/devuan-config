@@ -65,7 +65,7 @@ try:
     r.say(r.until(lambda: bar()[1] == 0) and r.until(lambda: tiled()[1] == high) and tiled()[1] + tiled()[3] > 1170, 'the bar is at the top, the windows below it: %s %s' % (bar(), tiled()))
     r.say(offset() == [('top-right', '(16, 44)')], 'the notifications are below it: %s' % offset())
     tray = r.start([room.LIB + '/bin/quick-tray'], env=dict(r.env, DBUS_SYSTEM_BUS_ADDRESS='unix:path=/nonexistent'), stderr=subprocess.DEVNULL)
-    r.until(lambda: len(set(r.screen('tray').crop((0, 0, 62, 28)).getdata())) > 5)
+    r.until(lambda: any(g[0] < 10 and g[2] < 80 for g in map(geometry, r.windows('quick-settings'))), 15)      # the two buttons are there
     time.sleep(0.5)
     r.click(16, 14)
     panel = lambda: [g[:2] for g in map(geometry, r.windows('quick-settings')) if g[2] > 300]       # the two buttons have this class too

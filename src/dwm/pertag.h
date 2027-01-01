@@ -44,7 +44,7 @@ putviewaway(Monitor *m)
 	v->mfact = m->mfact;
 }
 
-/* A new monitor: every workspace starts with the values of config.h. */
+/* A new monitor: every workspace starts with the values of config.h, or those of the settings (tagcolors.h). */
 void
 makeviews(Monitor *m)
 {
@@ -55,22 +55,29 @@ makeviews(Monitor *m)
 	m->views->now = viewnumber(m);
 }
 
-/* Called when m shows other workspaces than before. */
-void
-changeview(Monitor *m)
+/* The fields of m get the values of the workspace that it shows. */
+static void
+takeview(Monitor *m)
 {
-	struct TagView *v;
-	int next = viewnumber(m);
+	const struct TagView *v = &m->views->of[m->views->now];
 
-	if (next == m->views->now)
-		return;
-	putviewaway(m);
-	m->views->now = next;
-	v = &m->views->of[next];
 	m->lt[0] = v->lt[0];
 	m->lt[1] = v->lt[1];
 	m->sellt = v->sellt;
 	m->nmaster = v->nmaster;
 	m->mfact = v->mfact;
 	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, sizeof m->ltsymbol); /* it may have no window */
+}
+
+/* Called when m shows other workspaces than before. */
+void
+changeview(Monitor *m)
+{
+	int next = viewnumber(m);
+
+	if (next == m->views->now)
+		return;
+	putviewaway(m);
+	m->views->now = next;
+	takeview(m);
 }

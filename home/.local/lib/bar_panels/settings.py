@@ -6,6 +6,7 @@ float, because it says that it is a dialog."""
 import cairo
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -15,23 +16,33 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import computer, desktop, popups, ready, ui  # noqa: E402
+from . import computer, desktop, popups, printers, prompt, ready, ui  # noqa: E402
+from .clockwork import languages  # noqa: E402
 from .common import DND_LEVEL, HERE, STATE, early, esc, run_async, spawn  # noqa: E402
-from .devices import XRANDR, camera_state, kbd_light  # noqa: E402
+from .devices import XRANDR, backlight, camera_state, kbd_light, night_light  # noqa: E402
+from .hours import has_lid  # noqa: E402
 from .motion import Cutter, bigger  # noqa: E402
 from .page_bar import BarPage  # noqa: E402
+from .page_clock import ClockPage  # noqa: E402
 from .page_display import DisplayPage  # noqa: E402
+from .page_effects import EffectsPage  # noqa: E402
 from .page_keyboard import KeyboardPage  # noqa: E402
 from .page_lock import LockPage  # noqa: E402
+from .page_mixer import MixerPage  # noqa: E402
+from .page_paired import PairedPage  # noqa: E402
+from .page_printers import PrintersPage  # noqa: E402
 from .page_programs import ProgramsPage  # noqa: E402
+from .page_saved import SavedPage  # noqa: E402
 from .page_storage import StoragePage  # noqa: E402
+from .page_terminal import TerminalPage  # noqa: E402
+from .page_windows import WindowsPage  # noqa: E402
 from .pages import Pages  # noqa: E402
-from .power import battery  # noqa: E402
+from .power import battery, charge_limit  # noqa: E402
 from .touchpad import Touchpads  # noqa: E402
-from .ui import icon_button, margins, set_class, styled, text_label  # noqa: E402
+from .ui import icon_button, margins, set_class, show_if, styled, text_label  # noqa: E402
 
 APP = 'local.settings'
-SIZE = 1000, 780
+SIZE = 1000, 900
 WIDEST = 780            # of a page: longer lines are hard to follow
 NARROW = 720            # below this width the list shows only its icons
 GROUPS = (              # title of the group, and its pages: name for the command, title, icon
@@ -45,52 +56,112 @@ GROUPS = (              # title of the group, and its pages: name for the comman
     ('Desktop', (
         ('appearance', 'Appearance', 'applications-graphics-symbolic'),
         ('bar', 'Bar', 'bottom-bar-symbolic'),
+        ('windows', 'Windows', 'view-grid-symbolic'),
+        ('terminal', 'Terminal', 'utilities-terminal-symbolic'),
         ('notifications', 'Notifications', 'preferences-system-notifications-symbolic'))),
     ('Devices', (
         ('keyboard', 'Keyboard and mouse', 'input-keyboard-symbolic'),
         ('touchpad', 'Touchpad', 'input-touchpad-symbolic'),
-        ('privacy', 'Camera, microphone', 'camera-web-symbolic'))),
+        ('privacy', 'Camera, microphone', 'camera-web-symbolic'),
+        ('printers', 'Printers', 'printer-symbolic'))),
     ('System', (
         ('power', 'Power and battery', 'battery-good-symbolic'),
-        ('programs', 'Default programs', 'preferences-desktop-apps-symbolic'),
+        ('programs', 'Programs', 'preferences-desktop-apps-symbolic'),
+        ('clock', 'Time and language', 'preferences-system-time-symbolic'),
         ('storage', 'Storage', 'drive-harddisk-symbolic'),
         ('session', 'Lock, shut down', 'system-shutdown-symbolic'),
         ('about', 'About', 'help-about-symbolic'))),
 )
 PAGES = tuple(page for _, pages in GROUPS for page in pages)
+ABOUT = {               # below the title of the page: what it is for
+    'main': 'The switches that are needed most, and how this computer is doing. A click on a tile switches it, its arrow opens more about it.',
+    'wifi': 'Networks in reach, the ones this computer remembers, VPN and cable. Click a network to join it or to change how it is used. '
+            'The switch above turns Wi-Fi off and on.',
+    'bluetooth': 'Headphones, speakers, mice, keyboards and gamepads without a cable. Click a device to connect it or to change how it is used.',
+    'display': 'Light and colours of the screen, the size of the picture, the text and the pointer, and a second screen.',
+    'sound': 'Where sound comes out, which microphone is used, how loud each program is, and the short sounds of the desktop.',
+    'bar': 'The strip at the edge of the screen: where it is, how big it is and what it shows. It follows every change at once.',
+    'windows': 'How windows share the screen. At any time Alt+T, Alt+M and Alt+F change the arrangement of the workspace you are on.',
+    'terminal': 'What stands before each command, and how a terminal begins. Open terminals follow with their next line. '
+                'Colours are on Appearance, the size of the text is on Display.',
+    'notifications': 'The messages that appear in a corner of the screen: when, where, for how long, and from which programs.',
+    'keyboard': 'Layout and behaviour of the keys, and the speed and the buttons of the mouse. A keyboard or a mouse that you connect later '
+                'gets the same settings.',
+    'touchpad': 'Speed, clicks and scrolling, and what swipes with three and four fingers do.',
+    'privacy': 'Whether programs can see and hear you. What is off here is off for every program until you switch it on again.',
+    'printers': 'Printers on a USB cable or in the network. Nearly all that were made since 2012 work without a driver.',
+    'power': 'How fast the computer works, and so how warm and how loud it gets.',
+    'programs': 'Which program opens a link or a file when you click it, and which ones start by themselves after the login.',
+    'clock': 'The time zone, the language of programs, and how they write dates and money.',
+    'storage': 'How full the disks are, what waits in the trash, and which folders take the most room.',
+    'session': 'Leave the computer, choose when it locks, and what the locked screen shows.',
+    'about': 'What is in this computer, how busy and how warm it is, and whether everything that belongs to the desktop runs.',
+}
 FIND = (                # page, what is on it, other words for it
     ('wifi', 'Networks', 'internet wireless connect password'), ('wifi', 'IP address, router', 'dns speed signal mac details'),
     ('wifi', 'Own address, name servers', 'fixed static ip dns router'), ('wifi', 'Cable', 'ethernet wired lan'),
     ('wifi', 'Saved networks', 'forget password'), ('wifi', 'USB or built-in adapter', 'tp-link intel'),
+    ('wifi', 'Hidden network', 'another ssid add'), ('wifi', 'Network of a school or company', 'eduroam user name enterprise wpa 802.1x'),
+    ('wifi', 'Show a password', 'saved qr code phone share'), ('wifi', 'Band, adapter address', 'mac random private 5 ghz 2.4'),
+    ('wifi', 'Connect by itself, before the others', 'priority prefer automatic'), ('wifi', 'Network that costs money', 'metered limited data mobile'),
+    ('wifi', 'IPv6', 'internet protocol'), ('wifi', 'VPN', 'wireguard openvpn tunnel'),
     ('main', 'Airplane mode', 'flight radio off'), ('main', 'System check', 'problems repair'),
     ('bluetooth', 'Pair a device', 'headphones gamepad controller add'),
+    ('bluetooth', 'Bluetooth name of this computer', 'rename alias'), ('bluetooth', 'Let others find it', 'visible discoverable phone'),
+    ('bluetooth', 'Rename a device', 'name'), ('bluetooth', 'Music or calls, codec', 'headset a2dp ldac aac sbc microphone profile'),
+    ('bluetooth', 'Ask before a device connects', 'trust automatic'),
+    ('sound', 'Balance', 'left right'), ('sound', 'Louder than 100 %', 'boost amplify'), ('sound', 'Sound card', 'profile output hdmi headphones'),
+    ('sound', 'Where a program plays', 'output device move'), ('sound', 'Programs that record', 'microphone use'),
     ('sound', 'Volume', 'loud speaker output headphones hdmi'), ('sound', 'Volume of one program', 'mixer application'),
-    ('sound', 'Microphone level', 'input recording'), ('sound', 'Effect sounds', 'volume keys charger usb notification mute'),
-    ('sound', 'Test the speakers', 'left right'),
+    ('sound', 'Microphone level', 'input recording'), ('sound', 'Effect sounds', 'volume keys charger usb device notification alert timer mute own file mp3 change loudness'),
+    ('sound', 'Test the speakers', 'left right'), ('sound', 'Pause without headphones', 'unplug bluetooth music video stop'),
     ('display', 'Brightness', 'light dark backlight'), ('display', 'Night light', 'blue warm colour evening eyes'),
     ('display', 'Size of the picture', 'resolution'), ('display', 'Pictures a second', 'refresh rate hz'),
     ('display', 'Second screen', 'monitor projector hdmi mirror extend'),
     ('display', 'Size of the text', 'letters font bigger scale zoom'), ('display', 'Text in the terminal', 'letters font size'),
     ('display', 'Size of the pointer', 'mouse cursor bigger'),
-    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'), ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
+    ('display', 'Night light by the clock', 'evening hours automatic schedule'), ('display', 'Turn the picture', 'rotate portrait upside down'),
+    ('display', 'Screen off by itself', 'time idle energy dpms'), ('display', 'Black and white of a television', 'hdmi range grey limited full'),
+    ('windows', 'How a workspace begins', 'layout tile mono float'), ('windows', 'Share of the main window', 'master size'),
+    ('windows', 'Gap between windows', 'space distance'), ('windows', 'Place of a new window', 'order last master'),
+    ('windows', 'Active under the pointer', 'focus follows mouse click'), ('bar', 'Tiles of quick settings', 'buttons hide'),
+    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'),
+    ('bar', 'Size of the bar', 'height higher bigger smaller thick'), ('bar', 'Text and symbols of the bar', 'size icons letters font bigger smaller'),
+    ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),
     ('notifications', 'How long notifications stay', 'time seconds'), ('notifications', 'Quiet programs', 'mute block'),
+    ('notifications', 'Quiet by the clock', 'do not disturb night hours schedule'),
     ('power', 'Power mode', 'performance turbo ultra saver emergency auto speed fan'), ('power', 'Battery care', 'charge limit 80'),
     ('power', 'Low battery warning', 'level percent alert'), ('power', 'Battery health', 'capacity cycles'),
     ('privacy', 'Camera on or off', 'webcam'), ('privacy', 'Microphone on or off', 'mute'),
     ('keyboard', 'Keyboard light', 'backlight'), ('keyboard', 'Key repeat', 'delay speed hold'),
     ('keyboard', 'Layout of the keys', 'language turkish english qwerty input'), ('keyboard', 'Caps Lock key', 'escape ctrl control remap'), ('keyboard', 'Layout of the login screen', 'greetd password'),
     ('keyboard', 'Mouse speed', 'pointer acceleration'), ('keyboard', 'Left-handed mouse', 'buttons'),
-    ('touchpad', 'Touchpad speed', 'pointer scrolling'), ('touchpad', 'Tap to click', ''), ('touchpad', 'Swipes', 'gestures fingers workspace'),
+    ('keyboard', 'Num Lock from the start', 'number pad digits'), ('keyboard', 'Key for signs', 'compose accent special letters'),
+    ('keyboard', 'Keys one after the other', 'sticky accessibility shift one hand'), ('keyboard', 'Pointer with the number pad', 'mouse keys accessibility'),
+    ('keyboard', 'Scroll with the middle button', 'mouse trackball'), ('keyboard', 'Middle button', 'mouse left right both emulation'),
+    ('touchpad', 'Touchpad speed', 'pointer scrolling'), ('touchpad', 'Tap to click', ''),
+    ('touchpad', 'Rests while you type', 'palm disable'), ('touchpad', 'Right click', 'press two fingers corner'), ('touchpad', 'Scroll at the edge', 'one finger'), ('touchpad', 'Swipes', 'gestures fingers workspace'),
     ('appearance', 'Themes', 'colour scheme dark look'), ('appearance', 'Wallpaper', 'background picture login lock'),
+    ('terminal', 'Prompt of the terminal', 'bash shell ps1 date time name host flag git branch'), ('terminal', 'Mark and lines of the prompt', 'arrow two lines folders path error red'),
+    ('terminal', 'My own prompt', 'ps1 bash custom write paste'), ('terminal', 'Logo when a terminal opens', 'fastfetch greeting'),
     ('appearance', 'Terminal colours', ''), ('appearance', 'Corners and motion', 'round square animation shape'),
     ('programs', 'Browser', 'web links http'), ('programs', 'PDF, pictures, videos, music, text', 'open with viewer player editor'),
+    ('programs', 'Start with the session', 'autostart login startup begin'), ('clock', 'Time zone', 'city country hour'),
+    ('clock', 'Is the clock right', 'internet ntp chrony date'), ('clock', 'Language', 'locale turkish english translate'),
+    ('clock', 'Dates, money, paper', 'format region locale'), ('printers', 'Add a printer', 'usb network cups driver'),
+    ('printers', 'Test page', 'print queue jobs'), ('about', 'Name of this computer', 'hostname rename'),
     ('storage', 'Free space', 'disk ssd full'), ('storage', 'Trash', 'empty delete'), ('storage', 'Biggest folders', 'size'),
     ('about', 'System, kernel, processor, BIOS', 'version computer model devuan'), ('about', 'Temperature', 'heat hot'),
     ('about', 'Memory in use', 'ram'), ('about', 'Helpers of the desktop', 'services restart'),
     ('session', 'Lock by itself', 'idle time screen saver'), ('session', 'What the lock screen shows', 'plan month battery network'),
+    ('session', 'When the lid closes', 'laptop cover'), ('session', 'Change your password', 'passwd account user'),
     ('session', 'Fingerprints', 'finger reader add forget'), ('session', 'Restart, shut down, log out', 'power off reboot'),
 )
+ONLY_WITH = {           # found only on a computer that has it
+    'Battery care': lambda: charge_limit() is not None, 'Low battery warning': battery, 'Battery health': battery,
+    'When the lid closes': has_lid, 'Night light by the clock': lambda: night_light() is not None, 'Language': lambda: len(languages()) > 1,
+    'Dates, money, paper': lambda: len(languages()) > 1, 'Brightness': lambda: backlight()[1], 'Keyboard light': kbd_light, 'Temperature': computer.heat}
 HISTORY = os.path.join(os.path.dirname(STATE), 'notification-center', 'history.json')      # notif-recorder writes it
 OTHER_NAMES = {'input': 'sound'}        # pages that are one here and two in quick settings
 
@@ -98,7 +169,7 @@ CSS = b"""
 .qs .st-frame { border: 1px solid #3a4045; }      /* a border of the window itself would lie under the list */
 .qs .st-side { background-color: #0e1115; border-right: 1px solid #1a1e22; }
 .qs .st-side list { background-color: transparent; }
-.qs .st-side row { background-color: transparent; border-radius: 6px; padding: 6px 12px; margin: 1px 0; outline: none;
+.qs .st-side row { background-color: transparent; border-radius: 6px; padding: 5px 12px; margin: 1px 0; outline: none;
   box-shadow: none; border: none; color: #8a959d; }
 .qs .st-side row label { color: #c0c6cb; }
 .qs .st-side row:hover { background-color: #14181d; }
@@ -131,6 +202,13 @@ class Clamp(Gtk.Bin):
     """Its content is not wider than WIDEST and stands in the middle."""
     __gtype_name__ = 'SettingsClamp'
 
+    def do_get_preferred_height_for_width(self, width):
+        """Text that wraps needs more lines in the width that it gets than in the one of the window."""
+        child = self.get_child()
+        if not child or not child.get_visible():
+            return 0, 0
+        return child.get_preferred_height_for_width(min(width, max(WIDEST, child.get_preferred_width()[0])))
+
     def do_size_allocate(self, room):
         self.set_allocation(room)
         child = self.get_child()
@@ -150,7 +228,8 @@ def programs_seen():
         return set()
 
 
-class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, StoragePage, Pages, Gtk.Window):
+class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockPage, MixerPage, PairedPage, PrintersPage, ProgramsPage, SavedPage, StoragePage,
+               TerminalPage, WindowsPage, Pages, Gtk.Window):
     letter_watch = None                  # what tells of other letters
     BIG = True
     STYLE = CSS                     # for the Appearance page, which gives the window other colours
@@ -233,7 +312,8 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
     def is_right(self):
         """Has it been made for the devices that are here now?"""
         with Touchpads() as pads:
-            return bool(pads.ids) == ('touchpad' in self.rows)
+            return bool(pads.ids) == ('touchpad' in self.rows) and prompt.is_read() == ('terminal' in self.rows) \
+                and printers.here() == ('printers' in self.rows)
 
     def start(self, page):
         """It was asked for: show what is true now."""
@@ -311,8 +391,10 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         self.rows, self.row_names, self.group_names = {}, [], []
         self.list.set_header_func(self.group_header)
         for group, (name, title, icon) in ((group, page) for group, pages in GROUPS for page in pages):
-            if name == 'touchpad' and not has_pad:
+            if name == 'touchpad' and not has_pad or name == 'terminal' and not prompt.is_read() or name == 'printers' and not printers.here():
                 continue
+            if name == 'power' and not battery():
+                title, icon = 'Power', 'power-profile-balanced-symbolic'
             row = Gtk.ListBoxRow()
             line = Gtk.Box(spacing=14)
             img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
@@ -358,8 +440,9 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
     def show_found(self):
         words = self.find.get_text().lower().split()
         self.clear(self.found)
-        titles = {name: title for name, title, _ in PAGES if name in self.rows}
-        things = [(name, title, '') for name, title in titles.items()] + [f for f in FIND if f[0] in titles]
+        titles = {name: row.about for name, row in self.rows.items()}
+        things = [(name, title, '') for name, title in titles.items()] + [
+            f for f in FIND if f[0] in titles and (f[1] not in ONLY_WITH or ONLY_WITH[f[1]]())]
         hits = [(name, title) for name, title, more in things
                 if words and all(w in ('%s %s %s' % (title, more, titles[name])).lower() for w in words)]
         for name, title in hits[:14]:
@@ -413,8 +496,12 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
 
     def frame(self, name, title, *parts, on_switch=None, more=None):
         """A page: its title, a switch for all of it, and the parts below each other. Returns the switch."""
-        head = margins(Gtk.Box(spacing=14), 18, 56, 12, 28)
+        head = Gtk.Box(spacing=14)
         head.pack_start(text_label(title, cls='st-title'), True, True, 0)
+        top = margins(Gtk.Box(orientation=VERTICAL, spacing=6), 18, 56, 12, 28)
+        top.pack_start(head, False, False, 0)
+        if name in ABOUT:
+            top.pack_start(self.page_text(ABOUT[name]), False, False, 0)
         switch = None
         if on_switch:
             switch = Gtk.Switch()
@@ -435,10 +522,18 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(self.clamp(body))
         page = Gtk.Box(orientation=VERTICAL)
-        page.pack_start(self.clamp(head), False, False, 0)
+        page.pack_start(self.clamp(top), False, False, 0)
         page.pack_start(scroll, True, True, 0)
         self.stack.add_named(page, name)
         return switch
+
+    @staticmethod
+    def page_text(text):
+        """What a page is for, below its title."""
+        label = text_label("<span foreground='#8a959d'>%s</span>" % esc(text))
+        label.set_ellipsize(Pango.EllipsizeMode.NONE)
+        label.set_line_wrap(True)
+        return label
 
     @staticmethod
     def clamp(content):
@@ -451,34 +546,37 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         return Gtk.Box(orientation=VERTICAL, spacing=2)
 
     def make_pages(self):
-        boxes = [self.rows_box() for _ in range(23)]
+        boxes = [self.rows_box() for _ in range(29)]
         (self.main_box, self.wifi_box, self.bt_box, self.sound_box, self.input_box, self.display_box, self.notify_box,
          self.power_box, self.privacy_box, self.touchpad_box, self.about_box, self.session_box, self.keyboard_box,
-         self.programs_box, self.storage_box, self.streams_box, self.effects_box, self.warn_box, self.lock_box, self.heat_box,
-         self.helper_box, self.bar_box, self.finger_box) = boxes
+         self.programs_box, self.storage_box, self.streams_box, self.effects_box, self.warn_box, self.lock_box,
+         self.helper_box, self.bar_box, self.finger_box, self.pause_box, self.terminal_box,
+         self.output_box, self.windows_box, self.clock_box, self.printers_box, self.name_box) = boxes
         light, volume, mic = self.make_sliders(arrows=False)
         for row in (light, volume, mic):
             margins(row, 4, 12, 4, 8)
-        tiles = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
-        for i, tile in enumerate(self.make_tiles()):
-            tiles.attach(tile, i % 2, i // 2, 1, 1)
-        self.frame('main', 'Overview', tiles, self.part('This computer'), self.main_box)
+        self.frame('main', 'Overview', self.make_tiles(), self.part('This computer'), self.main_box)
         self.wifi_switch = self.frame('wifi', 'Wi-Fi, cable', self.wifi_box, on_switch=self.net.set_wifi,
                                       more=('More network settings', ['nm-connection-editor']))
         self.bt_switch = self.frame('bluetooth', 'Bluetooth', self.bt_box, on_switch=self.bt.set_power)
-        self.frame('sound', 'Sound', self.part('Output'), volume, self.sound_box, self.part('Input'), mic, self.input_box,
+        self.frame('sound', 'Sound', self.part('Output'), volume, self.sound_box, self.output_box, self.pause_box, self.part('Input'), mic, self.input_box,
                    self.part('Programs'), self.streams_box, self.part('Effects'), self.effects_box,
                    more=('More volume settings', ['pavucontrol']))
-        self.frame('display', 'Display', self.part('Brightness'), light, self.display_box)
+        self.light_title = self.part('Brightness')
+        self.frame('display', 'Display', self.light_title, light, self.display_box)
         self.frame('bar', 'Bar', self.bar_box)
+        self.frame('windows', 'Windows', self.windows_box)
+        self.frame('terminal', 'Terminal', self.terminal_box)
         self.frame('notifications', 'Notifications', self.notify_box)
-        self.frame('power', 'Power and battery', margins(self.power_bat, 2, 12, 4, 12), self.power_box, self.warn_box)
+        self.frame('power', 'Power and battery' if battery() else 'Power', margins(self.power_bat, 2, 12, 4, 12), self.power_box, self.warn_box)
         self.frame('privacy', 'Camera, microphone', self.privacy_box)
         self.frame('touchpad', 'Touchpad', self.touchpad_box)
         self.frame('keyboard', 'Keyboard and mouse', self.keyboard_box)
-        self.frame('programs', 'Default programs', self.programs_box)
+        self.frame('programs', 'Programs', self.programs_box)
+        self.frame('clock', 'Time and language', self.clock_box)
+        self.frame('printers', 'Printers', self.printers_box)
         self.frame('storage', 'Storage', self.storage_box)
-        self.frame('about', 'About', self.about_box, self.helper_box)
+        self.frame('about', 'About', self.name_box, self.about_box, self.helper_box)
         self.frame('session', 'Lock, shut down', self.session_box, self.lock_box, self.finger_box)
 
     # ---------------------------------------------------------------- what Pages asks for
@@ -495,7 +593,7 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         name = OTHER_NAMES.get(name, name)
         if name not in self.rows:
             name = 'main'
-        self.opened = self.sure = self.form = None
+        self.opened = self.sure = self.form = self.shown = self.renaming = self.nearby = None
         self.leave_fingers()
         self.bring_back(name)
         self.going = True
@@ -504,9 +602,10 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         self.open_page(name)
         if name == 'sound':
             self.streams_seen = None
-        for make in {'main': (self.rebuild_main,), 'about': (self.rebuild_about, self.rebuild_helpers), 'power': (self.rebuild_warn,),
-                     'sound': (self.rebuild_input, self.rebuild_streams, self.rebuild_effects), 'session': (self.rebuild_lock, self.look_for_fingers),
-                     'bar': (self.rebuild_bar,),
+        for make in {'main': (self.rebuild_main,), 'about': (self.rebuild_name, self.rebuild_about, self.rebuild_helpers), 'power': (self.rebuild_warn,),
+                     'sound': (self.rebuild_input, self.rebuild_streams, self.rebuild_pause, self.rebuild_effects), 'session': (self.rebuild_lock, self.look_for_fingers),
+                     'bar': (self.rebuild_bar,), 'terminal': (self.rebuild_terminal,), 'windows': (self.rebuild_windows,),
+                     'clock': (self.rebuild_clock,), 'printers': (self.rebuild_printers,),
                      'programs': (self.rebuild_programs,), 'storage': (self.rebuild_storage,)}.get(name, ()):
             make()
         self.small_sig = None
@@ -536,8 +635,8 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         return True
 
     # ---------------------------------------------------------------- pages that follow what the tiles show
-    def update_tiles(self):
-        super().update_tiles()
+    def update_tiles(self, afresh=False):
+        super().update_tiles(afresh)
         self.show_small()
 
     def update_camera(self):
@@ -548,6 +647,10 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         super().update_kbd(level)
         self.kbd_wish = level       # the driver needs a moment for it
         self.show_small()
+
+    def show_light(self):
+        super().show_light()
+        show_if(self.light_title, self.light_row[2].get_visible())
 
     def update_night(self, on=None):
         super().update_night(on)
@@ -575,24 +678,28 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         box, now = self.notify_box, desktop.load()
         self.clear(box)
         self.setting_switch(box, 'notifications-disabled-symbolic', 'Do not disturb',
-                            'Only alerts get through, such as a low battery (Alt+N)', self.dnd >= DND_LEVEL,
+                            'No pop-ups and no sound for them; only alerts get through, such as a low battery. What you missed waits in the list. '
+                            'Alt+N does the same', self.dnd >= DND_LEVEL,
                             lambda _on: self.toggle_dnd())
-        self.row(box, 'view-list-symbolic', 'Show the list', 'Everything that came in, also while it was quiet (Super+N)', False,
+        self.setting_hours(box, 'quiet_hours', 'Quiet by itself', 'Do not disturb comes on and goes off at the hours you choose, for example at night. '
+                           'In between you can still switch it yourself', [22, 7], self.rebuild_notify)
+        self.row(box, 'view-list-symbolic', 'Show the list', 'Opens all messages that came in, also those that made no pop-up (Super+N)', False,
                  lambda: spawn([os.path.join(HERE, 'notif-center')]))
         box.pack_start(self.part('Pop-ups'), False, False, 0)
         change = lambda **what: (desktop.save(**what), self.show_popup())
         self.setting_choice(box, 'popup place', 'view-grid-symbolic', 'Place', list(popups.PLACES.items()), now['popup_place'],
-                            lambda v: change(popup_place=v), self.rebuild_notify)
-        self.setting_chips(box, 'preferences-system-time-symbolic', 'They stay for', 'Alerts stay until they are clicked',
+                            lambda v: change(popup_place=v), self.rebuild_notify,
+                            about='The corner or the edge of the screen where they appear. A sample shows you the new place at once')
+        self.setting_chips(box, 'preferences-system-time-symbolic', 'They stay for', 'Then they go by themselves and can be read in the list. Alerts stay until you click them',
                            [(4, '4 s'), (8, '8 s'), (15, '15 s'), (30, '30 s')], now['popup_time'],
                            lambda v: (change(popup_time=v), self.rebuild_notify()))
         names = sorted({*programs_seen(), *now['popup_quiet']}, key=str.lower)
         box.pack_start(self.part('Programs'), False, False, 0)
+        self.part_note(box, 'Switched off, a program only reaches the list, without a pop-up. Its alerts still appear.' if names else
+                  'Every program that sends a notification appears here, and you can make it quiet.')
         for name in names:
             self.setting_switch(box, 'preferences-desktop-apps-symbolic', name, None, name not in now['popup_quiet'],
                                 lambda on, n=name: self.set_quiet(n, not on))
-        self.note(box, 'Off: they only reach the list. Alerts always appear.' if names
-                  else 'The programs that send notifications appear here.')
         box.show_all()
 
     @staticmethod
@@ -612,17 +719,19 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
             self.note(box, 'No camera.')
         else:
             about = 'Switching...' if self.cam_busy else self.cam_error or (
-                'Programs can use it' if state == 'on' else 'Off for every program, its light cannot come on')
+                'Programs can use it. Switch it off when nobody should see you, whatever a program does' if state == 'on' else
+                'Off for every program, and its light cannot come on. In a video call you have no picture until you switch it on')
             self.setting_switch(box, 'camera-web-symbolic', 'Camera', about, (self.cam_busy or state) == 'on',
                                 lambda _on: self.toggle_camera())
         if self.audio.has_mic:
             self.setting_switch(box, 'audio-input-microphone-symbolic', 'Microphone',
-                                'Off, programs hear silence' if self.audio.mic_muted else 'Programs can use it',
+                                'Programs hear only silence. In a call nobody hears you until you switch it on' if self.audio.mic_muted else
+                                'Programs can hear you. Switch it off and they record only silence',
                                 not self.audio.mic_muted, lambda _on: self.toggle_mic())
         else:
             self.note(box, 'No microphone.')
         if GLib.find_program_in_path('camera'):
-            self.row(box, 'camera-photo-symbolic', 'Open the camera program', 'Photo, video, QR code, document', False,
+            self.row(box, 'camera-photo-symbolic', 'Open the camera program', 'Takes photos and videos, reads QR codes and scans documents', False,
                      self.open_camera)
         box.show_all()
 
@@ -665,14 +774,17 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
         box.pack_start(self.part('In use'), False, False, 0)
         for name, used, both in [('Memory', *computer.memory())] + computer.storage():
             self.uses.append(self.use_line(box, name, used, both))
-        box.pack_start(self.part('Temperature'), False, False, 0)
-        self.heat = {name: self.fact(box, name, '') for name, _ in computer.heat()}
+        heat = computer.heat()
+        if heat:
+            box.pack_start(self.part('Temperature'), False, False, 0)
+        self.heat = {name: self.fact(box, name, '') for name, _ in heat}
         checks = computer.checks()
         if checks:
             box.pack_start(self.part('System check'), False, False, 0)
-            self.row(box, 'object-select-symbolic' if checks[0] else 'dialog-warning-symbolic', checks[1],
-                     'Watches what was repaired or added on this computer', False,
-                     lambda: spawn([os.path.join(HERE, 'bar-panel'), 'check']))
+            self.row(box, 'object-select-symbolic' if checks[0] else 'dialog-warning-symbolic', checks[1], None, False,
+                     lambda: spawn([os.path.join(HERE, 'bar-panel'), 'check']),
+                     about='It looks at everything that was repaired or added on this computer, and tells you when something is no longer as it '
+                           'should be, for example after an update. A click shows the list')
         self.show_use()
         box.show_all()
 
@@ -696,20 +808,24 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
             listing = subprocess.run(['dwm-services'], capture_output=True, text=True, timeout=3).stdout
         except (OSError, subprocess.TimeoutExpired):
             return
-        found = [line.split(None, 2) for line in listing.splitlines() if len(line.split(None, 2)) > 1]
+        found = re.findall(r'(?m)^(\S+)\s+(not needed|\S+)', listing)
+        # Not installed, or with nothing to do on this computer, such as battery-alerts without a battery.
+        found = [(name, state) for name, state in found if state not in ('missing', 'not needed', 'finished')]
         if not found:
             return
         box.pack_start(self.part('Helpers of the desktop'), False, False, 0)
-        down, is_open = [name for name, state, *_ in found if state != 'running'], self.opened == 'helpers'
+        down, is_open = [name for name, state in found if state != 'running'], self.opened == 'helpers'
 
         def click():
             self.opened = None if is_open else 'helpers'
             self.rebuild_helpers()
         self.row(box, 'dialog-warning-symbolic' if down else 'object-select-symbolic',
                  '%d of %d run' % (len(found) - len(down), len(found)),
-                 'Not running: ' + ', '.join(down) if down else 'Each is started again if it ends. Click to see them', False, click,
-                 mark='pan-up-symbolic' if is_open else 'pan-down-symbolic')
-        for name, state, *_ in found if is_open else ():
+                 None, False, click, mark='pan-up-symbolic' if is_open else 'pan-down-symbolic',
+                 about='Not running: ' + ', '.join(down) if down else
+                       'Small programs that the desktop needs all the time, for example for the wallpaper, the buttons in the bar and the sounds. '
+                       'One that ends is started again by itself. A click shows them')
+        for name, state in found if is_open else ():
             self.setting_chips(box, 'system-run-symbolic', name, state, [(name, 'Start again')], None, self.restart_helper)
         box.show_all()
 
@@ -723,8 +839,8 @@ class Settings(BarPage, DisplayPage, KeyboardPage, LockPage, ProgramsPage, Stora
             return
         box.pack_start(self.part('Warnings'), False, False, 0)
         self.setting_slider(box, 'battery-caution-symbolic', 'Battery low', (low, high), desktop.load()['battery_low'], '%d %%',
-                            lambda v: self.later('low', lambda: desktop.save(battery_low=round(v))))
-        self.note(box, 'A second warning comes at 10 % and stays until the charger is connected.')
+                            lambda v: self.later('low', lambda: desktop.save(battery_low=round(v))),
+                            about='At this charge a message tells you to connect the charger. A second one comes at 10 % and stays until you do')
         box.show_all()
 
     @staticmethod
