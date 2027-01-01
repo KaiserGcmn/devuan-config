@@ -4,7 +4,7 @@ wide. The outer edges stay where 3-column.patch puts them (2026-12-30).
 --- a/power_button.h
 +++ b/power_button.h
 @@ -22,7 +22,7 @@
- static int power_buttons_active;
+ static Atom power_ui_atom = None, power_ui_shown_atom = None;
  static int power_button_x, power_button_y, power_horizontal;
  static int power_local_x[POWER_ACTION_COUNT], power_local_y[POWER_ACTION_COUNT];
 -static const unsigned int power_button_width = 120, power_button_height = 32;

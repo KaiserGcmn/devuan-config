@@ -38,6 +38,7 @@ sys.exit(1)
 
 HIDDEN_PARENT = """
 import ctypes, time
+ctypes.CDLL(None).prctl(1, 15)        # it ends with the test, also when that is killed
 x = ctypes.CDLL('libX11.so.6'); x.XOpenDisplay.restype = ctypes.c_void_p
 d = ctypes.c_void_p(x.XOpenDisplay(None)); r = x.XDefaultRootWindow(d)
 w = x.XCreateSimpleWindow(d, r, 0, 0, %d, %d, 0, 0, 0); x.XSync(d, 0)
@@ -110,6 +111,18 @@ class Desk:
         for p in reversed(self.procs):
             p.terminate()
             p.wait()
+        self.sweep()
+
+    def sweep(self):
+        """Ends what a killed lock leaves behind (pgrp_placeholder), known by the home folder of this display."""
+        mine = f'HOME={self.home}'.encode()
+        for pid in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                with open(f'/proc/{pid}/environ', 'rb') as f:
+                    if mine in f.read().split(b'\0'):
+                        os.kill(int(pid), signal.SIGKILL)
+            except OSError:         # of somebody else, or gone already
+                pass
 
     def do(self, *args):
         env = {'DISPLAY': self.display, 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}

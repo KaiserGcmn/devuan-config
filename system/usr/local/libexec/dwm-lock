@@ -222,7 +222,7 @@ class Input:
             if self.wait_free(0.08):
                 return True
         # dmenu does not listen while it waits for its list
-        subprocess.run(['/usr/bin/pkill', '-x', '-U', str(os.getuid()), 'dmenu'], check=False)
+        subprocess.run(['/usr/bin/pkill', '-x', '-U', str(os.getuid()), 'dmenu'], check=False, timeout=1)
         return self.wait_free(0.1)
 
 
@@ -231,7 +231,7 @@ def release_input():
     source = Input()
     try:
         return source.release()
-    except OSError as e:            # no libXtst: the locker tries to take them by force
+    except (OSError, subprocess.SubprocessError) as e:      # no libXtst: the locker tries to take them by force
         print('dwm-lock: %s' % e, flush=True)
         return False
     finally:

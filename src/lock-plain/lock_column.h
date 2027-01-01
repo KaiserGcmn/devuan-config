@@ -96,7 +96,9 @@ static void LockInfoFolder(char *path, size_t size) {
 
 static void LockCopy(char *to, size_t size, const char *from) {
   char *valid = g_utf8_make_valid(from, -1);
+  const char *end;
   g_strlcpy(to, valid, size);
+  if (!g_utf8_validate(to, -1, &end)) to[end - to] = 0; /* it was cut inside a letter */
   g_free(valid);
 }
 

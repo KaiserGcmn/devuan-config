@@ -3,9 +3,9 @@
 # A timeout or an unavailable reader falls through to the password stack.
 # After the fingerprint stage failed, later attempts in the next two minutes
 # (for example after a wrong password) ask for the password only.
-# The gate never authenticates: `check` can only skip the fingerprint line,
-# and any helper error keeps the normal order (fingerprint, then password).
-auth [success=1 default=ignore] pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate check
+# The gate never authenticates: `scan` can only skip the fingerprint line, and
+# without a working gate only the password is asked for.
+auth [success=ignore default=1] pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate scan
 auth sufficient pam_fprintd.so max-tries=3 timeout=10
 auth optional pam_exec.so quiet /usr/local/libexec/dwm-lock-fingerprint-gate mark
 # The password. These are the lines of common-auth, but a wrong password waits about

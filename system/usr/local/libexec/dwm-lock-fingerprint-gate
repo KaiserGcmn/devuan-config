@@ -5,13 +5,16 @@ Used by the `dwm-fingerprint` PAM service through pam_exec. Every failed
 password makes XSecureLock start a new PAM transaction, which would run the
 fingerprint scan again. After a failed scan only the password is wanted, so:
 
-  check  exit 0 if the fingerprint stage failed less than --ttl seconds ago
+  scan   exit 0 if the finger may be asked for, 1 if that stage failed less than
+         --ttl seconds ago
   mark   record a failed fingerprint stage (refreshes the time)
   clear  forget it after a successful unlock
 
-The helper never authenticates anyone. `check` only lets PAM skip the
-fingerprint module; any error or doubt leaves the normal order unchanged
-(fingerprint first, then password).
+The helper never authenticates anyone. `scan` only lets PAM skip the
+fingerprint module; any doubt about the marker leaves the normal order
+unchanged (fingerprint first, then password). pam_exec writes "failed" into
+auth.log for every other exit code than 0, so the usual answer has to be 0.
+If the helper itself is missing or broken, only the password is asked for.
 """
 import argparse
 import os
@@ -49,7 +52,7 @@ def fresh(path, ttl, now=None):
     return 0 <= age < ttl
 
 
-def check(directory, ttl):
+def failed_lately(directory, ttl):
     return private_dir(directory) and fresh(os.path.join(directory, MARKER), ttl)
 
 
@@ -87,7 +90,7 @@ def clear(directory):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('action', choices=('check', 'mark', 'clear'))
+    parser.add_argument('action', choices=('scan', 'mark', 'clear'))
     parser.add_argument('--ttl', type=int, default=DEFAULT_TTL,
                         help='seconds a failed fingerprint stage is remembered')
     parser.add_argument('--state-dir', help='directory for the marker (tests)')
@@ -96,8 +99,8 @@ def main(argv=None):
     except SystemExit:
         return 2
     directory = state_dir(args.state_dir)
-    if args.action == 'check':
-        ok = check(directory, max(args.ttl, 0))
+    if args.action == 'scan':
+        ok = not failed_lately(directory, max(args.ttl, 0))
     elif args.action == 'mark':
         ok = mark(directory)
     else:

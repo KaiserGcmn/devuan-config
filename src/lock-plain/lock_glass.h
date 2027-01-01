@@ -193,6 +193,17 @@ __attribute__((optimize("O3"))) static void LockGlassRows(struct LockGlass *g, i
   cairo_surface_mark_dirty_rectangle(g->image, 0, from, g->w, to - from);
 }
 
+/* Plain black in place of the glass. A new pixmap holds whatever was in that memory, such
+ * as an old picture of the desktop: on a locked screen no part may stay unpainted. */
+static inline void LockPaintNoGlass(cairo_t *cr, int w, int h) {
+  cairo_save(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgb(cr, 0, 0, 0);
+  cairo_rectangle(cr, 0, 0, w, h);
+  cairo_fill(cr);
+  cairo_restore(cr);
+}
+
 /* Paint the column over the background. The surface is w x h pixels, its top
  * left corner is at (ox, oy) of a monitor of mw x mh pixels. */
 static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
@@ -201,7 +212,11 @@ static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
   int from = 0, to = 0;
   w = MIN(w, COLUMN_W - ox);
   h = MIN(h, mh - oy);
-  if (w < 1 || h < 1 || ox < 0 || oy < 0 || LockIsBlack()) return;
+  if (w < 1 || h < 1 || ox < 0 || oy < 0) return;
+  if (LockIsBlack()) {
+    LockPaintNoGlass(cr, w, h);
+    return;
+  }
   if (!g->server || g->x != ox || g->y != oy || g->w != w || g->h != h ||
       g->mw != mw || g->mh != mh) {
     LockGlassFree(g);
@@ -218,6 +233,7 @@ static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
     if (!g->nodes || !g->fresh || !g->work ||
         cairo_surface_status(g->image) != CAIRO_STATUS_SUCCESS) {
       LockGlassFree(g);
+      LockPaintNoGlass(cr, w, h);
       return;
     }
   }
