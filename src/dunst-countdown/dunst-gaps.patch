@@ -1,6 +1,6 @@
---- a/src/draw.c	2026-12-22 11:58:29.438499789 +0300
-+++ b/src/draw.c	2026-12-22 11:59:10.189983590 +0300
-@@ -1048,6 +1048,8 @@
+--- a/src/draw.c
++++ b/src/draw.c
+@@ -1054,6 +1054,8 @@
          }
  }
  
@@ -9,7 +9,7 @@
  void draw(void)
  {
          assert(queues_length_displayed() > 0);
-@@ -1068,6 +1070,10 @@
+@@ -1074,6 +1076,10 @@
                                                                      round(dim.w * scale),
                                                                      round(dim.h * scale));
  
@@ -20,7 +20,7 @@
          enum corner_pos corners = (settings.corners & C_TOP) | _C_FIRST;
          for (GSList *iter = layouts; iter; iter = iter->next) {
  
-@@ -1079,7 +1085,10 @@
+@@ -1085,7 +1091,10 @@
                  else if (!cl_next)
                          corners |= (settings.corners & C_BOT) | _C_LAST;
  
@@ -31,9 +31,9 @@
                  corners &= ~(C_TOP | _C_FIRST);
          }
  
---- a/src/draw.h	2026-12-22 11:58:29.436326054 +0300
-+++ b/src/draw.h	2026-12-22 11:59:10.186417879 +0300
-@@ -85,5 +85,15 @@
+--- a/src/draw.h
++++ b/src/draw.h
+@@ -94,4 +94,14 @@
  
  void calc_window_pos(const struct screen_info *scr, int width, int height, int *ret_x, int *ret_y);
  
@@ -48,10 +48,9 @@
 +extern GArray *draw_cards;
 +
  #endif
- /* vim: set ft=c tabstop=8 shiftwidth=8 expandtab textwidth=0: */
---- a/src/x11/x.c	2026-12-22 11:58:29.438358040 +0300
-+++ b/src/x11/x.c	2026-12-22 11:59:10.190093108 +0300
-@@ -118,11 +118,25 @@
+--- a/src/x11/x.c
++++ b/src/x11/x.c
+@@ -124,11 +124,25 @@
          cairo_paint(cr);
          cairo_set_source_rgba(cr, 1, 1, 1, 1);
  

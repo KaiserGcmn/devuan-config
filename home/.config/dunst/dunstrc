@@ -46,6 +46,10 @@
     mouse_left_click = close_current
     mouse_right_click = close_all
 
+[experimental]
+    # the time stops while the pointer moves on a notification, and begins again when it leaves
+    pause_on_mouse_over = yes
+
 [urgency_low]
     background = "#121519"
     foreground = "#c0c6cb"

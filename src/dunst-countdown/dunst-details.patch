@@ -1,6 +1,6 @@
 --- a/src/draw.c
 +++ b/src/draw.c
-@@ -264,6 +264,12 @@
+@@ -270,6 +270,12 @@
          pango_layout_set_ellipsize(layout, ellipsize_mode);
  
          pango_layout_set_alignment(layout, alignment);
@@ -13,7 +13,7 @@
  }
  
  // Set up the layout of a single notification
-@@ -777,6 +783,18 @@
+@@ -783,6 +789,18 @@
                                                    round(width * scale), round(height * scale));
  }
  
@@ -32,7 +32,7 @@
  static void render_content(cairo_t *c, struct colored_layout *cl, int width, int height, double scale)
  {
          // Redo layout setup, while knowing the width. This is to make
-@@ -827,7 +845,9 @@
+@@ -833,7 +851,9 @@
                                          image_y -= (image_height + v_padding) / 2;
                                          text_y += (image_height + v_padding) / 2;
                                  } else {
@@ -43,7 +43,7 @@
                                  }
                                  break;
                          case VERTICAL_BOTTOM:
-@@ -899,6 +919,9 @@
+@@ -905,6 +925,9 @@
                  cairo_set_source_rgba(c, COLOR(cl, bg.r), COLOR(cl, bg.g), COLOR(cl, bg.b), COLOR(cl, bg.a));
                  draw_rounded_rect(c, x_bar_2, frame_y, progress_width_2, progress_height,
                          settings.progress_bar_corner_radius, scale, settings.progress_bar_corners);
@@ -55,7 +55,7 @@
                  // top layer (fill)
 --- a/src/x11/x.c
 +++ b/src/x11/x.c
-@@ -197,7 +197,8 @@
+@@ -203,7 +203,8 @@
          cairo_paint(win->c_ctx);
          cairo_show_page(win->c_ctx);
  

@@ -11,8 +11,6 @@ case "${DUNST_STACK_TAG:-}" in
     dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac|expertbook-usbc-watch) exit 0 ;;
 esac
 
-sound="${DWM_NOTIFICATION_SOUND:-$HOME/customsounds/Notificationrecieved.mp3}"
-[ -r "$sound" ] || exit 0
 for command in dwm-sound flock dunstctl; do
     command -v "$command" >/dev/null 2>&1 || exit 0
 done
@@ -28,7 +26,8 @@ exec 9>"${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/dunst-notification-s
 flock -n 9 || exit 0
 # dwm-sound stays alive for the length of the sound, so the lock above still
 # covers the whole playback.
-# Alerts are heard even when the sound of notifications is off in the settings.
-client=Notifications
-[ "${DUNST_URGENCY:-}" != CRITICAL ] || client=Alerts
-exec dwm-sound --client "$client" -- "$sound" </dev/null >/dev/null 2>&1
+# Alerts have a sound of their own: they are heard even when the one of
+# notifications is off in the settings.
+effect=notification
+[ "${DUNST_URGENCY:-}" != CRITICAL ] || effect=alert
+exec dwm-sound "$effect" </dev/null >/dev/null 2>&1

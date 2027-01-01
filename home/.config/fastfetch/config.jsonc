@@ -31,10 +31,8 @@
     },
     "bar": {
       "width": 18,
-      "charElapsed": "━",
-      "charTotal": "\u001b[38;2;59;65;71m━",
-      "borderLeft": "",
-      "borderRight": ""
+      "char": { "elapsed": "━", "total": "\u001b[38;2;59;65;71m━" },
+      "border": { "left": "", "right": "" }
     }
   },
   "modules": [

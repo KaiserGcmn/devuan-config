@@ -1,0 +1,65 @@
+--- a/docs/dunst.5.pod
++++ b/docs/dunst.5.pod
+@@ -715,7 +715,7 @@
+ =item B<pause_on_mouse_over> (default: false)
+ 
+ Pause notification timeout when hovering with the mouse pointer.
+-This setting is currently implemented only for Wayland.
++On X11 the pause begins when the pointer moves on the notification.
+ 
+ =item B<enable_pcre_regex> (default: false)
+ 
+--- a/src/settings_data.h
++++ b/src/settings_data.h
+@@ -1277,7 +1277,7 @@
+         {
+                 .name = "pause_on_mouse_over",
+                 .section = "experimental",
+-                .description = "Pause notification timeout when mouse is over the notification window. Only works on Wayland.",
++                .description = "Pause notification timeout when mouse is over the notification window.",
+                 .type = TYPE_CUSTOM,
+                 .default_value = "false",
+                 .value = &settings.pause_on_mouse_over,
+--- a/src/x11/x.c
++++ b/src/x11/x.c
+@@ -333,6 +333,23 @@
+                                 wake_up();
+                         }
+                         break;
++                case MotionNotify:
++                        /* Not EnterNotify: a pointer that was only left where the window
++                         * appears would keep the notification for ever. */
++                        if (settings.pause_on_mouse_over && ev.xmotion.window == win->xwin
++                            && !dunst_status_get().mouse_over) {
++                                dunst_status(S_MOUSE_OVER, true);
++                                wake_up();
++                        }
++                        break;
++                case LeaveNotify:
++                        /* A click or a grab of another program is not the pointer going away. */
++                        if (ev.xcrossing.window == win->xwin && ev.xcrossing.mode == NotifyNormal
++                            && dunst_status_get().mouse_over) {
++                                dunst_status(S_MOUSE_OVER, false);
++                                wake_up();
++                        }
++                        break;
+                 case KeyPress:
+                         LOG_D("XEvent: processing 'KeyPress'");
+                         state = ev.xkey.state;
+@@ -689,6 +706,8 @@
+         wa.event_mask =
+             ExposureMask | KeyPressMask | VisibilityChangeMask |
+             ButtonReleaseMask | FocusChangeMask| StructureNotifyMask;
++        if (settings.pause_on_mouse_over)
++                wa.event_mask |= PointerMotionMask | LeaveWindowMask;
+ 
+         const struct screen_info *scr = get_active_screen();
+         win->xwin = XCreateWindow(xctx.dpy,
+@@ -803,6 +822,7 @@
+         XUnmapWindow(xctx.dpy, win->xwin);
+         XFlush(xctx.dpy);
+         win->visible = false;
++        dunst_status(S_MOUSE_OVER, false);      // the window went away under the pointer
+ }
+ 
+ /*

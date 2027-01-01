@@ -3,7 +3,7 @@
 A 3 px bar on the bottom edge of the notification fills from left to right over the
 notification's timeout (urgency highlight gradient: ice → cobalt); when it is full the notification closes.
 
-- Patch: `dunst-countdown.patch` (dunst 1.12.2, 8 files). New settings:
+- Patch: `dunst-countdown.patch` (dunst 1.13.2, 10 files). New settings:
   - `[global] countdown_bar_height = 3` (0 = off, default 0)
   - rule key `countdown_bar = no`: no bar is drawn for the notifications of that rule
   - Not drawn for notifications without a timeout (timeout 0, e.g. critical) and for notifications
@@ -16,14 +16,17 @@ notification's timeout (urgency highlight gradient: ice → cobalt); when it is 
 - dunstrc: `countdown_bar_height = 3`; low 5 s, normal 8 s; in the `[hud-osd]` and
   `[dwm-dnd]` rules `countdown_bar = no`.
 
-## Rebuild (if the dunst package is updated)
+## Build
 
     sh ~/.local/src/desktop-patches/dunst-countdown/build.sh
 
-Downloads the source of the installed Debian version from deb.debian.org, verifies it with the .dsc SHA-256,
-applies the patch, builds with Debian's hardening flags, runs the upstream
+Downloads the release named in `build.sh` (1.13.2 since 2027-01-01, Devuan 6 has 1.12.2), compares its SHA-256,
+applies the four patches, builds with Debian's hardening flags, runs the upstream
 tests (does not install if they fail) and replaces `~/.local/bin/dunst`.
 Then: `dwm-services restart dunst`
+
+For a newer release change `UP` and `SUM` in `build.sh`. apt does not update this dunst. `built-from` holds the version of
+Devuan's package at the time of the build; when that changes, system-check asks to have a look.
 
 ## Rollback
 
@@ -31,7 +34,7 @@ Then: `dwm-services restart dunst`
     dwm-services restart dunst
 
 The packaged dunst does not recognise the new keys and only gives a warning; if wanted, the
-`countdown_bar_height` and `countdown_bar` lines are deleted from dunstrc.
+`countdown_bar_height`, `countdown_bar` and `pause_on_mouse_over` lines are deleted from dunstrc.
 
 2026-12-17, two fixes in dunst-countdown.patch:
 - queues.c: the first version put the countdown check between an `if` and its `else`. A popup without the bar (volume, brightness) then made dunst loop about 25,000 times a second while it was shown. `test_datachange_countdown` in test/queues.c catches this; build.sh runs it.
@@ -51,3 +54,10 @@ The packaged dunst does not recognise the new keys and only gives a warning; if 
 - Beside a long text the icon stays at the first three lines instead of the middle of the card.
 
 `xwd` shows the gaps black even when they are see-through (it reads windows with another visual as whole rectangles). Take test pictures of the root window with GDK.
+
+## Pause under the pointer (2027-01-01)
+
+`dunst-hover.patch`, applied last. dunst 1.13 can stop the time of a notification under the pointer
+(`[experimental] pause_on_mouse_over`), but only on Wayland; the patch does it on X11 too. The pause begins when the pointer moves
+on a notification, not when one appears under a pointer that was left there: that one would stay for ever. When the pointer
+leaves, the time begins again from the start.
