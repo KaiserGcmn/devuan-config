@@ -629,26 +629,51 @@ panelgap(int x)
 
 /* ---- do not disturb ---- */
 
-/* A disc with a bar across it, the usual sign for it (a crescent looked like the night light).
- * dwm-dnd holds the notifications while it is there. */
+/* A cat asleep (a crescent looked like the night light), or the sign that was chosen in the settings,
+ * see tagcolors.h. dwm-dnd holds the notifications while it is there. */
 static int
 quietpanel(int x, int render)
 {
 	const int w = SYM(ICON) + 2 * (statuspadding + 2);
+	double size;
 	cairo_t *cr;
+	int eye;
 
 	if (!render)
 		return w;
 	fillrect(x, 0, w, bh, &scheme[SchemePanel][ColBg]);
 	cr = pen(x + statuspadding + 2);
 	ink(cr, &scheme[SchemePanelAccent][ColFg]);
-	cairo_arc(cr, 8, 8, 8, 0, FULLTURN);
-	cairo_fill(cr);
-	ink(cr, &scheme[SchemePanel][ColBg]);
-	cairo_set_line_width(cr, 2); /* on whole pixels */
-	cairo_move_to(cr, 5, 8);
-	cairo_line_to(cr, 11, 8);
+	if (quietsign) {
+		size = cairo_image_surface_get_width(quietsign);
+		cairo_scale(cr, ICON / size, ICON / size);
+		if (quietshape) {
+			cairo_mask_surface(cr, quietsign, 0, 0);
+		} else {
+			cairo_set_source_surface(cr, quietsign, 0, 0);
+			cairo_paint(cr);
+		}
+		penup(cr);
+		return w;
+	}
+	cairo_move_to(cr, 1.45, 1.7);
+	cairo_line_to(cr, 5.25, 4.2);
+	cairo_curve_to(cr, 7, 3.7, 9, 3.7, 10.75, 4.2);
+	cairo_line_to(cr, 14.55, 1.7);
+	cairo_line_to(cr, 14.55, 8.75);
+	cairo_curve_to(cr, 14.55, 12.7, 11.5, 14.55, 8, 14.55);
+	cairo_curve_to(cr, 4.5, 14.55, 1.45, 12.7, 1.45, 8.75);
+	cairo_close_path(cr);
+	cairo_fill_preserve(cr);
+	cairo_set_line_width(cr, 1); /* round corners */
 	cairo_stroke(cr);
+	ink(cr, &scheme[SchemePanel][ColBg]);
+	cairo_set_line_width(cr, LINEW);
+	for (eye = 5; eye <= 11; eye += 6) {
+		cairo_move_to(cr, eye - 1.6, 8.2);
+		cairo_curve_to(cr, eye - 0.96, 9.9, eye + 0.96, 9.9, eye + 1.6, 8.2);
+		cairo_stroke(cr);
+	}
 	penup(cr);
 	return w;
 }

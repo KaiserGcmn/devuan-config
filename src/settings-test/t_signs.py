@@ -1,4 +1,5 @@
-"""The symbols of the two buttons in the bar: chosen on the Bar page, drawn by quick-tray at once, the logo of the system, a
+"""The logos in the bar, chosen on the Bar page: those of the two buttons, drawn by quick-tray at once, the logo of the system,
+the sign for do not disturb, drawn by dwm, a
 picture of the user, and what happens when that is gone or none."""
 import os
 import subprocess
@@ -10,7 +11,7 @@ import room
 
 sys.path.insert(0, room.LIB + '/lib')
 r = room.Room(293)
-os.environ.update({key: r.env[key] for key in ('HOME', 'XDG_CONFIG_HOME')})
+os.environ.update({key: r.env[key] for key in ('HOME', 'XDG_CONFIG_HOME', 'DISPLAY')})       # save() tells dwm
 from bar_panels import desktop, signs  # noqa: E402
 
 notes = open(r.home + '/notes', 'w')
@@ -58,7 +59,7 @@ try:
     r.do('xdotool', 'mousemove', '900', '500')
     room.time.sleep(1)
     first = quick(), notif()
-    r.say(r.shows('Buttons') and r.shows('Power') and r.shows('Bell'), 'the page shows them')
+    r.say(r.shows('Logos') and r.shows('Power') and r.shows('Bell'), 'the page shows them')
     r.picture('signs')
     seen = {first[0]}
     for name in signs.names('quick')[1:]:
@@ -81,7 +82,7 @@ try:
 
     shape = paint('../Pictures/shape.png', 'RGBA', (0, 0, 0, 0), ((100, 50, 200, 150), (255, 0, 0, 255)))
     r.beside('Quick settings', 938, 17)
-    dialog = lambda: r.do('xdotool', 'search', '--onlyvisible', '--name', '^Picture for the button$').stdout.split()
+    dialog = lambda: r.do('xdotool', 'search', '--onlyvisible', '--name', '^Picture for the bar$').stdout.split()
     r.until(dialog)
     room.time.sleep(0.6)
     r.screen('dialog')
@@ -152,8 +153,44 @@ try:
     r.do('dunstctl', 'set-pause-level', '0')
     desktop.save(sign_notif='bell')
     r.say(r.until(lambda: notif() == first[1]), 'and not after it')
+
+    # ---- the sign for do not disturb, which dwm draws
+    sign = lambda: r.screen('sign').crop((1500, 1172, 1920, 1200))
+    look = lambda: sign().tobytes()
+    blue = lambda: sum(b > 150 and red < 130 for red, _, b in sign().crop((200, 0, 330, 28)).getdata())
+    r.do('xsetroot', '-name', 'TIME 12:00:00')
+    room.time.sleep(0.3)
+    without = look()
+    r.do('xsetroot', '-name', 'DND|TIME 12:00:00')
+    r.say(r.until(lambda: look() != without) and not os.path.exists(desktop.QUIET), 'the usual sign for do not disturb needs no file')
+    usual, seen = look(), {look()}
+    for place in (730, 782, 834, 886):
+        r.beside('Do not disturb', place, 17)
+        r.until(lambda: look() not in seen, 2)
+        seen.add(look())
+    r.say(len(seen) == len(signs.names('quiet')) == 5 and r.chosen() == {'sign_quiet': 'sleep'} and r.shows('Zz'), 'five signs, each at once')
+    r.picture('signs-quiet')
+    desktop.save(bar_symbols=24)
+    r.say(r.until(lambda: Image.open(desktop.QUIET).size == (24, 24)) and r.until(lambda: look() not in seen), 'it grows with the other symbols')
+    desktop.save(bar_symbols=16)
+    use('quiet', shape)
+    mine = signs.own('quiet')
+    r.say(r.until(lambda: blue() > 80) and r.chosen() == {'sign_quiet': mine[0]}, 'a shape of the user has the colour of the bar: %d pixels' % blue())
+    desktop.save(sign_tint=False)
+    red = lambda: sum(a > 200 and b < 60 for a, _, b in sign().getdata())
+    r.say(r.until(lambda: red() > 80), 'or its own: %d pixels' % red())
+    with open(desktop.QUIET, 'wb') as f:
+        f.write(b'\x89PNG nothing')
+    r.do('xprop', '-root', '-f', '_APPEARANCE_CHANGED', '32c', '-set', '_APPEARANCE_CHANGED', '1')
+    r.say(r.until(lambda: look() == usual), 'a damaged file: the usual one')
+    desktop.save(sign_tint=True)
+    r.say(r.until(lambda: look() != usual), 'and the picture again after the next change')
+    r.press('row', 'Form of the date')          # the page is made anew
+    r.press('row', 'Form of the date')
+    r.beside('Do not disturb', 899, 4)          # the cross
+    r.say(r.until(lambda: look() == usual) and r.chosen() == {} and not os.listdir(signs.FOLDER), 'the cross brings the usual one back, nothing is left')
     with open(r.config + '/desktop.json', 'w') as f:
-        f.write('{"sign_quick": "nonsense", "sign_notif": 7}')
+        f.write('{"sign_quick": "nonsense", "sign_notif": 7, "sign_quiet": "../x"}')
     room.time.sleep(0.4)
     r.say((quick(), notif()) == first and tray.poll() is None, 'nonsense in the file does no harm')
     tray.terminate()

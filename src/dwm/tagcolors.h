@@ -7,6 +7,8 @@
  *   bar height 34    pixels; without this line as the text needs it
  *   bar text 14      points
  *   bar symbols 20   pixels
+ *   bar quiet shape  the sign for do not disturb is bar-signs/shown-quiet.png in the same folder, in the
+ *                    colour of the bar; picture: in its own colours
  *   window layout mono   tile, float or mono, for workspaces without windows
  *   window main 60   percent of the screen for the main window
  *   window gap 8     pixels between two windows, and around them if there is more than one
@@ -25,14 +27,34 @@ static int usedgap;             /* what the windows have now, see placewindows()
 static float usedmain;
 static const Layout *usedlayout;
 
+static cairo_surface_t *quietsign; /* NULL for the usual one */
+static int quietshape;
+
 static Clr tagcolor[LENGTH(tags)];
 static int tagcolored[LENGTH(tags)];
+
+/* The picture at path as the sign for do not disturb; the usual one if it is none. */
+static void
+quietsignload(const char *path, int shape)
+{
+	cairo_surface_t *s = cairo_image_surface_create_from_png(path);
+	const int size = cairo_image_surface_get_width(s); /* 0 if it was not read */
+
+	if (size < 1 || size > 256 || size != cairo_image_surface_get_height(s)) {
+		cairo_surface_destroy(s);
+		return;
+	}
+	if (quietsign)
+		cairo_surface_destroy(quietsign);
+	quietsign = s;
+	quietshape = shape;
+}
 
 void
 tagcolorsload(void)
 {
 	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-	char path[4096], line[64], name[8];
+	char path[4096], picture[4128], line[64], name[8];
 	FILE *f;
 	int i, n;
 	static int usual = -1, usualsymbols;
@@ -47,6 +69,9 @@ tagcolorsload(void)
 	follow = 1;
 	mainwish = mfact;
 	firstlayout = &layouts[0];
+	if (quietsign)
+		cairo_surface_destroy(quietsign);
+	quietsign = NULL;
 	for (i = 0; i < LENGTH(tags); i++) {
 		if (tagcolored[i])
 			drw_clr_free(drw, &tagcolor[i]);
@@ -67,6 +92,11 @@ tagcolorsload(void)
 			textwish = i;
 		if (sscanf(line, "bar symbols %d", &i) == 1 && i >= 8 && i <= 64)
 			symbolsize = i;
+		if (!strncmp(line, "bar quiet ", 10)) {
+			snprintf(picture, sizeof(picture), "%.*sbar-signs/shown-quiet.png",
+			         (int)(strrchr(path, '/') + 1 - path), path);
+			quietsignload(picture, !strncmp(line + 10, "shape", 5));
+		}
 		if (!strncmp(line, "window layout float", 19))
 			firstlayout = &layouts[1];
 		if (!strncmp(line, "window layout mono", 18))

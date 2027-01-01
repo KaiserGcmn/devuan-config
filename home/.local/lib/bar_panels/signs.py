@@ -1,5 +1,6 @@
-"""The symbols of the two buttons at the left end of the bar (2026-12-31): quick settings and the notifications. They are
-chosen on the Bar page of the settings window; quick-tray draws them.
+"""The symbols of the two buttons at the left end of the bar (2026-12-31), quick settings and the notifications, and the sign
+that stands in the bar while do not disturb is on (2027-01-02). They are chosen on the Bar page of the settings window.
+quick-tray draws those of the buttons; dwm draws the sign (quietpanel() in its panels.h), from a picture if it is not the usual one.
 
 All are drawn like those of dwm's panels (panels.h), 16 pixels high with lines of 1.5. Besides them there is the logo of
 the system, if it comes with one, and pictures of the user: "own-" and a number, kept as ~/.config/bar-signs/BUTTON-NUMBER.png.
@@ -132,13 +133,75 @@ def flag(cr):
     lines(cr, ((3, 14.75), (3, 1.75), (13.25, 1.75), (10.75, 5.5), (13.25, 9.25), (3, 9.25)))
 
 
+def cat(cr):
+    """Asleep: a head with closed eyes. dwm's panels.h has the same lines."""
+    cr.push_group()
+    cr.move_to(1.45, 1.7)
+    cr.line_to(5.25, 4.2)
+    cr.curve_to(7, 3.7, 9, 3.7, 10.75, 4.2)
+    cr.line_to(14.55, 1.7)
+    cr.line_to(14.55, 8.75)
+    cr.curve_to(14.55, 12.7, 11.5, 14.55, 8, 14.55)
+    cr.curve_to(4.5, 14.55, 1.45, 12.7, 1.45, 8.75)
+    cr.close_path()
+    cr.fill_preserve()
+    cr.set_line_width(1)                        # round corners
+    cr.stroke()
+    cr.set_operator(cairo.OPERATOR_CLEAR)
+    cr.set_line_width(1.5)
+    for x in (5, 11):
+        cr.move_to(x - 1.6, 8.2)
+        cr.curve_to(x - 0.96, 9.9, x + 0.96, 9.9, x + 1.6, 8.2)
+        cr.stroke()
+    cr.pop_group_to_source()
+    cr.paint()
+
+
+def enso(cr):
+    """The circle of Zen, one stroke of a brush that runs dry."""
+    steps, begin, turn = 60, -0.95, 5.7
+    for side, order in ((1, range(steps + 1)), (-1, range(steps, -1, -1))):
+        for i in order:
+            part, a = i / steps, begin + turn * i / steps
+            wide = 2.9 * (part / 0.06) ** 0.5 if part < 0.06 else 2.9 * (1 - part) ** 0.8 + 0.35
+            r = 6.1 + side * wide / 2
+            cr.line_to(8 + r * math.cos(a), 8 + r * math.sin(a))
+    cr.close_path()
+    cr.fill()
+
+
+def gate(cr):
+    """A torii: behind it, it is quiet."""
+    cr.set_line_width(2)
+    cr.move_to(1, 1.75)
+    cr.curve_to(4, 3.1, 12, 3.1, 15, 1.75)
+    cr.stroke()
+    cr.set_line_width(1.5)
+    lines(cr, ((2.5, 6.75), (13.5, 6.75)), ((4.25, 3.2), (3.75, 14.75)), ((11.75, 3.2), (12.25, 14.75)), ((8, 3.3), (8, 6.2)))
+
+
+def eye(cr):
+    cr.set_line_width(1.75)
+    cr.move_to(1, 5.5)
+    cr.curve_to(4, 11.3, 12, 11.3, 15, 5.5)
+    cr.stroke()
+    cr.set_line_width(1.5)
+    lines(cr, ((2.9, 8.2), (1.5, 10.4)), ((5.3, 9.4), (4.4, 12)), ((8, 10), (8, 12.9)), ((10.7, 9.4), (11.6, 12)), ((13.1, 8.2), (14.5, 10.4)))
+
+
+def sleep(cr):
+    lines(cr, ((1.75, 6.25), (8.25, 6.25), (1.75, 14.25), (8.25, 14.25)), ((10.25, 1.75), (14.25, 1.75), (10.25, 6.75), (14.25, 6.75)))
+
+
 DRAWN = {'quick': {'power': power, 'menu': menu, 'tiles': tiles, 'dots': dots, 'sliders': sliders, 'gear': gear},
-         'notif': {'bell': bell, 'bubble': bubble, 'letter': letter, 'tray': tray, 'flag': flag}}
+         'notif': {'bell': bell, 'bubble': bubble, 'letter': letter, 'tray': tray, 'flag': flag},
+         'quiet': {'cat': cat, 'enso': enso, 'gate': gate, 'eye': eye, 'sleep': sleep}}
 NAMES = {'power': 'Power', 'menu': 'Menu', 'tiles': 'Tiles', 'dots': 'Dots', 'sliders': 'Sliders', 'gear': 'Gear',
          'bell': 'Bell', 'bubble': 'Message', 'letter': 'Letter', 'tray': 'Inbox', 'flag': 'Flag',
+         'cat': 'Sleeping cat', 'enso': 'Zen circle', 'gate': 'Torii', 'eye': 'Closed eye', 'sleep': 'Zz',
          'system': 'Logo of the system', 'own': 'Own picture'}
-PICTURES = {'quick': ('system',), 'notif': ()}
-USUAL = {'quick': 'power', 'notif': 'bell'}
+PICTURES = {'quick': ('system',), 'notif': (), 'quiet': ()}
+USUAL = {'quick': 'power', 'notif': 'bell', 'quiet': 'cat'}
 
 
 # ---------------------------------------------------------------- pictures
@@ -254,6 +317,21 @@ def draw(cr, slot, name, colour, one_colour=True, scale=1.0):
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
     DRAWN[slot][name](cr)
     cr.restore()
+
+
+def for_dwm(path, name, one_colour, size):
+    """Keep the sign for do not disturb as a picture for dwm, in so many pixels. The line that tells dwm what it is: a shape
+    that gets the colour of the bar, or a picture with colours of its own."""
+    if name not in names('quiet'):              # it is gone
+        name = USUAL['quiet']
+    picture, scale = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size), size / SIZE
+    cr = cairo.Context(picture)
+    cr.scale(scale, scale)
+    draw(cr, 'quiet', name, (1, 1, 1), one_colour, scale)
+    os.makedirs(FOLDER, exist_ok=True)
+    picture.write_to_png(path + '.new')
+    os.replace(path + '.new', path)
+    return 'bar quiet %s\n' % ('shape' if name in DRAWN['quiet'] or one_colour and is_shape('quiet', name) else 'picture')
 
 
 def stamp(slot, name):

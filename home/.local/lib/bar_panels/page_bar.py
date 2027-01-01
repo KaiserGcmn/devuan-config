@@ -48,10 +48,11 @@ class BarPage:
         self.setting_numbers(box, now['tag_colours'])
         box.pack_start(self.part('What quick settings shows'), False, False, 0)
         self.tile_choice(box)
-        box.pack_start(self.part('Buttons'), False, False, 0)
-        self.part_note(box, 'The two symbols at the left end of the bar. Choose another one, or add a picture of your own with the plus.')
+        box.pack_start(self.part('Logos'), False, False, 0)
+        self.part_note(box, 'The two buttons at the left end of the bar, and the sign that is there only while Do not disturb is on (Alt+N). Choose another one, or add a picture of your own with the plus.')
         self.setting_sign(box, 'quick', 'Quick settings', now)
         self.setting_sign(box, 'notif', 'Notifications', now)
+        self.setting_sign(box, 'quiet', 'Do not disturb', now)
         if any(signs.is_shape(slot, now['sign_' + slot]) for slot in signs.USUAL):
             self.setting_switch(box, 'applications-graphics-symbolic', 'Logos in one colour',
                                 'They look like the other symbols of the bar. Off: each keeps its own colours', now['sign_tint'],
@@ -186,7 +187,7 @@ class BarPage:
         else:
             set_class(entry, 'error', True)
 
-    # -------- the symbols of the buttons
+    # -------- the logos
     sign_error = None
 
     def setting_sign(self, box, slot, name, now):
@@ -265,7 +266,7 @@ class BarPage:
         kinds = Gtk.FileFilter()
         kinds.set_name('Pictures')
         kinds.add_pixbuf_formats()
-        self.choose_file('Picture for the button', 'Use', GLib.UserDirectory.DIRECTORY_PICTURES, lambda path: self.use_picture(slot, path), kinds)
+        self.choose_file('Picture for the bar', 'Use', GLib.UserDirectory.DIRECTORY_PICTURES, lambda path: self.use_picture(slot, path), kinds)
 
     def use_picture(self, slot, path):
         try:

@@ -36,7 +36,7 @@ DEFAULTS = {
     'bar_height': 0, 'bar_text': tagline.TEXT, 'bar_symbols': tagline.SYMBOLS,     # pixels, points, pixels; 0 is as the text needs it
     'pause_unplugged': True,                    # music and videos, when the headphones go (audio-leds reads it)
     'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
-    'sign_quick': 'power', 'sign_notif': 'bell', 'sign_tint': True,     # the two buttons in the bar (signs.py)
+    'sign_quick': 'power', 'sign_notif': 'bell', 'sign_quiet': 'cat', 'sign_tint': True,     # the symbols in the bar (signs.py)
     **prompt.DEFAULTS,                          # what bash writes before a command
     'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
 }
@@ -48,7 +48,8 @@ KEYBOARD, MOUSE, POPUPS = ('repeat_delay', 'repeat_rate'), *(tuple(k for k in DE
 BAR = 'bar_hide', 'bar_date', 'bar_seconds', 'bar_order', 'bar_uptime'       # slstatus writes these
 SIZE = tuple(tagline.SIZES)
 SIGNS = {'sign_quick': ('power', 'menu', 'tiles', 'dots', 'sliders', 'gear', 'system'),      # as in signs.py
-         'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag')}
+         'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag'), 'sign_quiet': ('cat', 'enso', 'gate', 'eye', 'sleep')}
+QUIET = os.path.join(choices.CONFIG, 'bar-signs', 'shown-quiet.png')     # the sign for do not disturb as dwm draws it, if it is not the usual one
 LETTERS = 'text_scale', 'terminal_size', 'pointer_size'
 KEYS = 'key_layout', 'key_caps', 'key_compose'
 HELP = 'key_sticky', 'key_pointer'
@@ -209,13 +210,23 @@ def save(**changes):
                    wish['popup_quiet'], wish['bar_top'], tagline.height(*(wish[key] for key in SIZE)))
     if set(changes) & set(BAR):
         barline.use(*(wish[key] for key in BAR))
-    if set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS}:
-        tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE), more=windows.lines(wish))
+    if set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS, 'sign_quiet', 'sign_tint'}:
+        tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE), more=windows.lines(wish) + quiet_sign(wish))
     if set(changes) & set(prompt.DEFAULTS):
         prompt.use({key: wish[key] for key in prompt.DEFAULTS})
     if set(changes) & set(LETTERS):
         lettering.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in LETTERS),
                       wish['pointer_size'] != before.get('pointer_size', 0))
+
+
+def quiet_sign(wish):
+    """The line for dwm about its sign for do not disturb; nothing for the usual one, which it draws by itself."""
+    if wish['sign_quiet'] != DEFAULTS['sign_quiet']:
+        from . import signs         # needs GTK
+        return signs.for_dwm(QUIET, wish['sign_quiet'], wish['sign_tint'], wish['bar_symbols'])
+    if os.path.exists(QUIET):
+        os.remove(QUIET)
+    return ''
 
 
 def set_keys():
