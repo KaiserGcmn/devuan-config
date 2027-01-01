@@ -75,6 +75,20 @@ try:
     choose(accent='#e0483e')
     say(read('qt5ct/qt5ct.conf') == other, 'another palette chosen in qt5ct stays')
 
+    # the themes
+    c = ap.colors
+    ready = {name: c.clean(theme) for name, theme in c.THEMES.items()}
+    terminal = lambda settings: {name: new for name, _, _, new in ap.terminal_colours(c.Look(settings, 'term'))}
+    greys = [terminal(ready['Batman'])['color%d' % i] for i in range(1, 16)]
+    say(len(set(greys)) == 15 and all(g[1:3] == g[3:5] == g[5:] for g in greys) and min(c.contrast(g, '#000000') for g in greys) > 2.5,
+        'Batman: as many greys as there are colours, all to be seen on black')
+    say(not c.shades(c.clean({**ready['Batman'], 'term_red': '#e5646e'})) and c.shades({**ready['Batman'], 'alert': '#ff8a1f', 'corners': 'round'})
+        and not any(c.shades(s) for name, s in ready.items() if name != 'Batman'), 'they belong to its terminal only')
+    far = lambda a, b: sum(weight * sum((int(a[k][i:i + 2], 16) - int(b[k][i:i + 2], 16)) ** 2 for i in (1, 3, 5)) ** 0.5
+                           for k, weight in (('accent', 1), ('background', 2), ('text', 0.5)))
+    near = min((far(ready[a], ready[b]), a, b) for a in ready for b in ready if a < b)
+    say(near[0] > 50, 'no two themes look alike; the nearest: %.0f %s, %s' % near)
+
     # which file btm gets
     script = open(LIB + '/bin/btm').read().replace('exec "$real"', 'printf "%s|"')
     called = lambda *a: subprocess.run(['sh', '-c', script, 'btm', *a], capture_output=True, text=True).stdout

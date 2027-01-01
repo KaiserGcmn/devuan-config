@@ -185,6 +185,7 @@ My own scripts and settings are under the MIT licence (`LICENSE`). The rest keep
 `licenses/`:
 
 - dwm and dmenu: MIT. slstatus: ISC.
+- The theme Batman has the greys of [bedeaf/batman](https://github.com/bedeaf/batman): MIT, see `licenses/batman.txt`.
 - xsecurelock and `src/lock-plain`, which is based on it: Apache 2.0, changed by me.
 - xwinwrap: see `licenses/xwinwrap.txt`. snixembed: ISC.
 - `system/etc/init.d/eudev`: the start script of the eudev package, LGPL 2.1 or later, changed by me.

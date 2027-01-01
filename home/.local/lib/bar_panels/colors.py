@@ -73,27 +73,24 @@ SUGGESTED = {'accent': ACCENTS, 'background': BACKGROUNDS, 'text': TEXTS,
 # kind: (least lightness, greatest lightness, greatest strength of the slider). The limits keep text
 # readable on every background that can be chosen.
 LIMITS = {'accent': (0.40, 0.95, 0.17), 'background': (0.0, 0.33, 0.06), 'text': (0.80, 1.0, 0.06),
-          'signal': (0.50, 0.97, 0.30), 'terminal': (0.45, 0.97, 0.22)}
+          'signal': (0.50, 0.97, 0.30), 'terminal': (0.43, 0.97, 0.22)}
 # One accent, background and text; the terminal keeps its colours.
 SIMPLE = {
     'Original': {},
     'Midnight': {'accent': '#8cc8e8', 'background': '#020305'},
-    'Mono': {'accent': '#c3cad0', 'background': '#050506', 'text': '#dedede'},
-    'Steel': {'accent': '#93aabf', 'background': '#12161a', 'text': '#d7dde3'},
     'Graphite': {'accent': '#a9bbc5', 'background': '#1c1d1f', 'text': '#dedede'},
-    'Slate': {'accent': '#8cc8e8', 'background': '#1b232b', 'text': '#d5dee6'},
-    'Navy': {'accent': '#5b9bf0', 'background': '#0a1220', 'text': '#cfdbe8'},
     'Abyss': {'accent': '#4fb8ac', 'background': '#061012', 'text': '#cfdcdc'},
     'Pine': {'accent': '#7dbb7a', 'background': '#101a16', 'text': '#d3dfd3'},
-    'Olive': {'accent': '#a8b05e', 'background': '#13150d', 'text': '#dcdccf'},
     'Sand': {'accent': '#cbb07a', 'background': '#17140f', 'text': '#e4ded5'},
     'Amber': {'accent': '#f0a830', 'background': '#0d0b07', 'text': '#e6dfd0'},
     'Copper': {'accent': '#c98250', 'background': '#140f0c', 'text': '#e2d9d0'},
-    'Ember': {'accent': '#e08a55', 'background': '#1a1512', 'text': '#e4ded5'},
     'Crimson': {'accent': '#dc5f5f', 'background': '#120e0f', 'text': '#dedede'},
     'Carbon': {'accent': '#e0483e', 'background': '#020305', 'text': '#dedede'}}
 # Palettes that editors and terminals share, with their own colours for the terminal.
 PALETTES = {
+    'Batman': {'accent': '#e0e0e0', 'background': '#000000', 'text': '#c0c0c0',     # github.com/bedeaf/batman (MIT)
+               'term_red': '#505050', 'term_green': '#686868', 'term_yellow': '#808080', 'term_blue': '#585858',
+               'term_magenta': '#707070', 'term_cyan': '#888888'},
     'Nord': {'accent': '#88c0d0', 'background': '#2e3440', 'text': '#d8dee9', 'term_background': '#2e3440',
              'term_red': '#bf616a', 'term_green': '#a3be8c', 'term_yellow': '#ebcb8b', 'term_blue': '#81a1c1',
              'term_magenta': '#b48ead', 'term_cyan': '#88c0d0'},
@@ -115,9 +112,6 @@ PALETTES = {
     'One Dark': {'accent': '#61afef', 'background': '#21252b', 'text': '#abb2bf', 'term_background': '#21252b',
                  'term_red': '#e06c75', 'term_green': '#98c379', 'term_yellow': '#e5c07b', 'term_blue': '#61afef',
                  'term_magenta': '#c678dd', 'term_cyan': '#56b6c2'},
-    'GitHub Dark': {'accent': '#58a6ff', 'background': '#0d1117', 'text': '#f0f6fc', 'term_background': '#0d1117',
-                    'term_red': '#ff7b72', 'term_green': '#3fb950', 'term_yellow': '#d29922', 'term_blue': '#58a6ff',
-                    'term_magenta': '#be8fff', 'term_cyan': '#39c5cf'},
     'Solarized': {'accent': '#268bd2', 'background': '#002b36', 'text': '#93a1a1', 'term_background': '#002b36',
                   'term_red': '#dc322f', 'term_green': '#859900', 'term_yellow': '#b58900', 'term_blue': '#268bd2',
                   'term_magenta': '#d33682', 'term_cyan': '#2aa198'},
@@ -130,18 +124,18 @@ PALETTES = {
     'Material': {'accent': '#ff9800', 'background': '#212121', 'text': '#eeffff', 'term_background': '#212121',
                  'term_red': '#ff5370', 'term_green': '#c3e88d', 'term_yellow': '#ffcb6b', 'term_blue': '#82aaff',
                  'term_magenta': '#c792ea', 'term_cyan': '#89ddff'},
-    'Nightfox': {'accent': '#719cd6', 'background': '#192330', 'text': '#cdcecf', 'term_background': '#192330',
-                 'term_red': '#c94f6d', 'term_green': '#81b29a', 'term_yellow': '#dbc074', 'term_blue': '#719cd6',
-                 'term_magenta': '#9d79d6', 'term_cyan': '#63cdcf'},
     'Night Owl': {'accent': '#82aaff', 'background': '#011627', 'text': '#d6deeb', 'term_background': '#011627',
                   'term_red': '#ef5350', 'term_green': '#22da6e', 'term_yellow': '#addb67', 'term_blue': '#82aaff',
                   'term_magenta': '#c792ea', 'term_cyan': '#21c7a8'},
-    'Iceberg': {'accent': '#84a0c6', 'background': '#161821', 'text': '#c6c8d1', 'term_background': '#161821',
-                'term_red': '#e27878', 'term_green': '#b4be82', 'term_yellow': '#e2a478', 'term_blue': '#84a0c6',
-                'term_magenta': '#a093c7', 'term_cyan': '#89b8c2'},
     'Moonfly': {'accent': '#79dac8', 'background': '#080808', 'text': '#bdbdbd', 'term_background': '#080808',
                 'term_red': '#ff5454', 'term_green': '#8cc85f', 'term_yellow': '#e3c78a', 'term_blue': '#80a0ff',
                 'term_magenta': '#cf87e8', 'term_cyan': '#79dac8'}}
+# What a palette has beyond that, by the names of the terminal; the others get theirs from the six above and the text.
+# 8 is #383838 in the original, which cannot be read on black: here it is the step that was free.
+SHADES = {'Batman': {'foreground': '#a0a0a0', 'cursorColor': '#a0a0a0', 'colorUL': '#c0c0c0', 'highlightColor': '#202020',
+                     'highlightTextColor': '#e0e0e0', 'color7': '#a0a0a0', 'color8': '#606060', 'color9': '#787878',
+                     'color10': '#909090', 'color11': '#b0b0b0', 'color12': '#989898', 'color13': '#a8a8a8', 'color14': '#c0c0c0',
+                     'color15': '#e0e0e0'}}
 THEMES = {**SIMPLE, **PALETTES}
 OWN_THEMES = os.path.join(FOLDER, 'themes.json')
 MOST_THEMES = 20
@@ -287,6 +281,16 @@ def with_theme(settings, theme):
     """settings with the colours of a theme; corners and animations stay."""
     keep = {key: value for key, value in settings.items() if key not in COLOURS}
     return clean({**theme, **keep})
+
+
+def shades(settings):
+    """The SHADES of the palette that the terminal has now, {} if it has none or a colour was changed."""
+    keys = (*TERMINAL, 'term_accent', 'term_background', 'term_text')
+    for name, found in SHADES.items():
+        theme = clean(PALETTES[name])
+        if all(shown(settings, key) == shown(theme, key) for key in keys):
+            return found
+    return {}
 
 
 def own_themes():

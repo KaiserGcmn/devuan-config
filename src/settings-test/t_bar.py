@@ -8,7 +8,7 @@ import time
 import room
 from watch import Watch
 
-r = room.Room(270)
+r = room.Room(270, {'background': '#0f1216'})       # watch.py cannot tell a black window from the black desktop
 SOCKET = r.env['XDG_RUNTIME_DIR'] + '/bar-panels'
 with open(r.home + '/bin/bar-panel', 'w') as f:
     f.write('#!/bin/sh\necho "bar-panel $*" >>%s/calls\nexec %s/bin/bar-panel "$@"\n' % (r.home, room.LIB))

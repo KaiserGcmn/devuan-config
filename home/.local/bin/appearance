@@ -134,7 +134,8 @@ def terminal_colours(look):
             *colors.related(bright, colors.to_lch(old), colors.to_lch(new)))
         result += [('color%d' % number, '4;%d' % number, old, new),
                    ('color%d' % (number + 8), '4;%d' % (number + 8), bright, pale)]
-    return result
+    more = colors.shades(settings)
+    return [(name, code, old, more.get(name, new)) for name, code, old, new in result]
 
 
 def terminal(look):
