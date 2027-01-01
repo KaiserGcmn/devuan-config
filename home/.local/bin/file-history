@@ -316,14 +316,15 @@ def main(argv):
         count = table[command][0](*args)
         if command == 'save' and sys.stdout.isatty():
             print(f'{count} changed files recorded' if count else 'nothing has changed')
+        sys.stdout.flush()
+    except BrokenPipeError:             # the reader, such as head, has enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
     except (Problem, OSError) as e:
         if command == 'save' and os.path.isdir(STORE):
             with open(LAST_ERROR, 'w') as f:
                 f.write(f'{stamp(time.time())}  {e}\n')
         print(f'file-history: {e}', file=sys.stderr)
         return 1
-    except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
     return 0
 
 

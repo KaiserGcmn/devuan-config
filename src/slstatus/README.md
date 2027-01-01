@@ -22,4 +22,5 @@ name of the root window, where dwm reads it (`../dwm/panels.h`).
 - `components/ram.c` (`ram_perc`): the formula of htop (Shmem and SReclaimable).
 
 This source was recovered from the installed binary on 2026-12-22; the original was lost.
-`config.def.h`, the man page and the install targets of upstream are left out.
+`config.def.h`, the man page and the install targets of upstream are left out, and since 2027-01-01
+also its components that this bar does not show (wifi, volume, disk, ...) and the parts for the BSDs.

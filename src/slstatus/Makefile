@@ -8,28 +8,10 @@ REQ = util
 COM =\
 	choice\
 	components/battery\
-	components/cat\
 	components/cpu\
 	components/datetime\
-	components/disk\
 	components/dnd\
-	components/entropy\
-	components/hostname\
-	components/ip\
-	components/kernel_release\
-	components/keyboard_indicators\
-	components/keymap\
-	components/load_avg\
-	components/netspeeds\
-	components/num_files\
-	components/ram\
-	components/run_command\
-	components/swap\
-	components/temperature\
-	components/uptime\
-	components/user\
-	components/volume\
-	components/wifi
+	components/ram
 
 all: slstatus
 

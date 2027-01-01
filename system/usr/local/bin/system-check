@@ -47,7 +47,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
 VERSION = '1.0.0'
 CONF = '/etc/system-check/checks.conf'
@@ -86,7 +85,6 @@ WATCH_EVERY = 600
 WATCH_POLL = 30
 PACKAGE_QUIET = 20              # seconds without a package tool before checking after an update
 REMIND_DISK = 20 * 3600
-MINUTE = 60
 DAY = 24 * 3600
 
 SBIN = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
@@ -619,6 +617,7 @@ def hook():
 def kernel_releases():
     """kernel.org's release list, fetched at most once a day."""
     if (time.time() - (mtime(RELEASES) or 0)) >= DAY:
+        import urllib.request       # only here: it takes 2 MB, and --watch stays running
         try:
             req = urllib.request.Request(RELEASES_URL, headers={'User-Agent': 'system-check'})
             with urllib.request.urlopen(req, timeout=20) as resp:
