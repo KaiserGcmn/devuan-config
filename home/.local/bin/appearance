@@ -37,7 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '../lib'))
-from bar_panels import colors, picture  # noqa: E402
+from bar_panels import colors, picture, tagline  # noqa: E402
 
 HOME, FOLDER = colors.HOME, colors.FOLDER
 CONFIG = os.path.dirname(FOLDER)
@@ -337,12 +337,12 @@ def bar_colour():
 def tell_dwm(look):
     """Ask dwm to read its colours again and wait until it has."""
     known = bar_colour()
-    run('xprop', '-root', '-f', '_APPEARANCE_CHANGED', '32c', '-set', '_APPEARANCE_CHANGED',
-        str(int(time.time()) & 0x7fffffff))
+    run(*tagline.TELL, str(int(time.time()) & 0x7fffffff))
     wanted, end = look.colour('#101216'), time.monotonic() + 1
     while known and known != wanted and time.monotonic() < end:
         time.sleep(0.03)
         known = bar_colour()
+    tagline.renew()
 
 
 def apply(settings, resume=False):

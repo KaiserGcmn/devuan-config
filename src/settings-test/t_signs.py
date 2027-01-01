@@ -1,4 +1,4 @@
-"""The logos in the bar, chosen on the Bar page: those of the two buttons, drawn by quick-tray at once, the logo of the system,
+"""The logos in the bar, chosen on the Bar page: those of the two buttons, drawn by quick-tray at once, the eye, the logo of the system,
 the sign for do not disturb, drawn by dwm, a
 picture of the user, and what happens when that is gone or none."""
 import os
@@ -75,10 +75,47 @@ try:
     r.say(len(seen) == len(signs.names('notif')), '%d for the notifications' % len(seen))
     desktop.save(sign_quick='power', sign_notif='bell')
     r.say(r.until(lambda: (quick(), notif()) == first) and r.chosen() == {}, 'and back')
-    r.beside('Quick settings', 732, 17)
+    r.beside('Quick settings', 707, 17)
     r.say(r.until(lambda: r.chosen() == {'sign_quick': 'dots'}) and r.until(lambda: quick() != first[0]) and r.shows('Dots'), 'a click on the page')
-    r.beside('Quick settings', 576, 17)
+    r.beside('Quick settings', 569, 17)
     r.say(r.until(lambda: quick() == first[0]) and r.chosen() == {}, 'and on the usual one')
+
+    desktop.save(sign_quick='iris')
+    r.say(r.until(lambda: quick() != first[0]) and min(pixel('quick')) > 180, 'the eye has the colour of the bar: %s' % (pixel('quick'),))
+    desktop.save(sign_tint=False)
+    r.say(r.until(lambda: pixel('quick')[0] > 180 and pixel('quick')[1] < 90), 'or its own red: %s' % (pixel('quick'),))
+    r.press('row', 'Form of the date')          # the page is made anew
+    r.press('row', 'Form of the date')
+    r.picture('signs-eye')
+
+    # ---- a colour of their own
+    place = lambda x, y: (r.beside('Colours of the logos', x, y), room.time.sleep(0.3))
+    place(434, 105)                             # green, for the eye
+    green = r.chosen().get('sign_colours', {}).get('quick')
+    near = lambda slot, colour: any(max(abs(a - b) for a, b in zip(p, signs.rgb(colour))) < 12 / 255 for p in (
+        tuple(v / 255 for v in p) for p in buttons().crop((2, 0, 30, 28) if slot == 'quick' else (32, 0, 60, 28)).getdata()))     # the bell is empty in the middle
+    r.say(green and r.until(lambda: near('quick', green)) and notif() == first[1], 'a colour for one of them, also for a picture with its own: %s %s' % (green, pixel('quick')))
+    place(320, 67)                              # the bell
+    place(472, 105)
+    amber = r.chosen()['sign_colours'].get('notif')
+    r.say(amber not in (None, green) and r.until(lambda: near('notif', amber)) and near('quick', green), 'and one for the other: %s' % amber)
+    r.picture('signs-colours')
+    r.do('dunstctl', 'set-pause-level', '60')
+    r.say(r.until(lambda: not near('notif', amber)), 'crossed out and darker while do not disturb is on')
+    r.do('dunstctl', 'set-pause-level', '0')
+    r.until(lambda: near('notif', amber))
+    place(866, 67)
+    r.say(r.chosen()['sign_colours'] == {'quick': amber, 'notif': amber} and r.until(lambda: near('quick', amber)), 'the same for both')
+    use('notif', paint('full.png', 'RGB', (0, 0, 200)))
+    r.press('row', 'Form of the date')          # the page is made anew
+    r.press('row', 'Form of the date')
+    place(434, 105)
+    r.say(r.chosen()['sign_colours']['notif'] == amber and r.until(lambda: pixel('notif')[2] > 150), 'a picture that fills its ground keeps its colours')
+    r.picture('signs-full')
+    signs.remove('notif', desktop.load()['sign_notif'])
+    desktop.save(sign_notif='bell', sign_quick='power', sign_tint=True)
+    place(937, 67)
+    r.say(r.until(lambda: (quick(), notif()) == first) and r.chosen() == {}, 'and as the bar again')
 
     shape = paint('../Pictures/shape.png', 'RGBA', (0, 0, 0, 0), ((100, 50, 200, 150), (255, 0, 0, 255)))
     r.beside('Quick settings', 938, 17)
@@ -133,7 +170,7 @@ try:
     drawn = quick()
     r.beside('Quick settings', 899, 4)                             # the cross of the last one
     r.say(r.until(lambda: signs.own('quick') == mine[:2]) and r.chosen()['sign_quick'] == mine[0] and quick() == drawn, 'the cross removes one that is not used')
-    r.beside('Quick settings', 847, 4)
+    r.beside('Quick settings', 853, 4)
     r.say(r.until(lambda: signs.own('quick') == mine[1:2]) and r.until(lambda: quick() == first[0]) and r.chosen() == {},
           'and the one in use: the usual symbol is back')
     r.beside('Quick settings', 899, 4)
@@ -153,6 +190,7 @@ try:
     r.do('dunstctl', 'set-pause-level', '0')
     desktop.save(sign_notif='bell')
     r.say(r.until(lambda: notif() == first[1]), 'and not after it')
+    r.say(not any(desktop.valid('sign_colours', wrong) for wrong in ([], {'quick': 'red'}, {'quiet': '#ffffff'}, {'notif': None})), 'nonsense is no colour')
 
     # ---- the sign for do not disturb, which dwm draws
     sign = lambda: r.screen('sign').crop((1500, 1172, 1920, 1200))
@@ -164,7 +202,7 @@ try:
     r.do('xsetroot', '-name', 'DND|TIME 12:00:00')
     r.say(r.until(lambda: look() != without) and not os.path.exists(desktop.QUIET), 'the usual sign for do not disturb needs no file')
     usual, seen = look(), {look()}
-    for place in (730, 782, 834, 886):
+    for place in (753, 799, 845, 891):
         r.beside('Do not disturb', place, 17)
         r.until(lambda: look() not in seen, 2)
         seen.add(look())

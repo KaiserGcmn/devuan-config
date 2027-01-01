@@ -45,7 +45,7 @@ class BarPage:
                             lambda on: desktop.save(bar_seconds=on))
         box.pack_start(self.part('Numbers of the workspaces'), False, False, 0)
         self.part_note(box, 'Click a number, then a colour for it. So you find the workspace with the browser at a glance.')
-        self.setting_numbers(box, now['tag_colours'])
+        self.setting_colours(box, 'tag_colours', {str(n): 'Workspace %d' % n for n in range(1, tagline.COUNT + 1)}, self.draw_number)
         box.pack_start(self.part('What quick settings shows'), False, False, 0)
         self.tile_choice(box)
         box.pack_start(self.part('Logos'), False, False, 0)
@@ -57,6 +57,10 @@ class BarPage:
             self.setting_switch(box, 'applications-graphics-symbolic', 'Logos in one colour',
                                 'They look like the other symbols of the bar. Off: each keeps its own colours', now['sign_tint'],
                                 lambda on: desktop.save(sign_tint=on))
+        box.pack_start(self.part('Colours of the logos'), False, False, 0)
+        self.part_note(box, 'Click one of the two buttons of the bar, then a colour for it.')
+        self.setting_colours(box, 'sign_colours', {'quick': 'Quick settings', 'notif': 'Notifications'}, self.draw_logo,
+                             [slot for slot in ('quick', 'notif') if not signs.can_colour(slot, now['sign_' + slot])])
         box.show_all()
 
     # -------- the size
@@ -98,25 +102,37 @@ class BarPage:
         desktop.save(**{key: desktop.DEFAULTS[key] for key in tagline.SIZES})
         self.after_click(self.rebuild_bar)
 
-    # -------- the colours of the numbers
-    number = '1'            # the one that gets a colour
+    # -------- the colours of the numbers and the logos
+    marked = {'tag_colours': '1', 'sign_colours': 'quick'}         # what gets a colour
 
-    def setting_numbers(self, box, wish):
-        """The numbers as they are in the bar; below them the colours for the one that is marked."""
+    def setting_colours(self, box, key, names, draw, fixed=()):
+        """Things of the bar as they look there, with names {thing: what it is}; below them the colours for the one that is
+        marked. key is the setting, {thing: colour}. Those in fixed cannot have another colour."""
+        marked, wish = self.marked[key], desktop.load()[key]
+
+        def mark(thing):
+            self.marked = {**self.marked, key: thing}
+            self.after_click(self.rebuild_bar)
+
+        def use(wish):
+            desktop.save(**{key: {thing: colour for thing, colour in wish.items() if colour}})
+            self.after_click(self.rebuild_bar)
+
+        def give(colour):
+            use({**desktop.load()[key], marked: colour})
+
+        def on_code(entry):
+            text = entry.get_text().strip()
+            text = text if text.startswith('#') or not text else '#' + text
+            if not text or colors.is_colour(text):
+                give(tagline.fit(text) if text else None)
+            else:
+                set_class(entry, 'error', True)
         line = margins(Gtk.Box(spacing=6), 8, 12, 4, 12)
-        for number in map(str, range(1, tagline.COUNT + 1)):
-            b = styled(Gtk.Button(), 'st-pick')
-            set_class(b, 'on', number == self.number)
-            b.set_tooltip_text('Workspace %s' % number)
-            area = Gtk.DrawingArea()
-            area.set_size_request(30, 28)
-            area.connect('draw', self.draw_number, number, wish.get(number))
-            b.add(area)
-            b.connect('clicked', lambda *_a, n=number: self.pick_number(n))
-            line.pack_start(b, False, False, 0)
-        for label, act, wanted in (('Reset', lambda: self.set_numbers({}), bool(wish)),
-                                   ('Use for all', lambda: self.set_numbers(dict.fromkeys(
-                                       map(str, range(1, tagline.COUNT + 1)), wish[self.number])), self.number in wish)):
+        for thing, name in names.items():
+            self.pick(line, name, thing == marked, lambda area, cr, t=thing: draw(area, cr, t, wish.get(t)), lambda t=thing: mark(t))
+        for label, act, wanted in (('Reset', lambda: use({}), bool(wish)),
+                                   ('Use for all', lambda: use(dict.fromkeys(names, wish[marked])), marked in wish)):
             b = styled(Gtk.Button(label=label), 'qs-link')
             b.set_sensitive(wanted)
             b.connect('clicked', lambda *_a, act=act: act())
@@ -124,32 +140,39 @@ class BarPage:
         box.pack_start(line, False, False, 0)
 
         line = margins(Gtk.Box(spacing=6), 2, 12, 8, 12)
-        now = wish.get(self.number)
         for name, colour in (('As the bar', None), *tagline.COLOURS):
-            b = styled(Gtk.Button(), 'st-pick')
-            set_class(b, 'on', colour == now)
-            b.set_tooltip_text(name)
-            area = Gtk.DrawingArea()
-            area.set_size_request(30, 28)
-            area.connect('draw', self.draw_colour, colour)
-            b.add(area)
-            b.connect('clicked', lambda *_a, c=colour: self.set_number(c))
-            line.pack_start(b, False, False, 0)
+            self.pick(line, name, colour == wish.get(marked), lambda area, cr, c=colour: self.draw_colour(area, cr, c), lambda c=colour: give(c))
         code = Gtk.Entry()
         code.set_width_chars(8)
         code.set_max_length(7)
         code.set_placeholder_text('#rrggbb')
         code.set_tooltip_text('Any colour as #rrggbb, then Return')
-        code.set_text(now or '')
-        code.connect('activate', self.on_number_code)
+        code.set_text(wish.get(marked, ''))
+        code.connect('activate', on_code)
         line.pack_end(code, False, False, 0)
+        if marked in fixed:
+            line.set_sensitive(False)
+            line.set_opacity(0.4)
+            line.set_tooltip_text('This picture keeps its own colours')
         box.pack_start(line, False, False, 0)
+
+    def pick(self, line, name, on, draw, act):
+        """A small button with something drawn on it."""
+        b = styled(Gtk.Button(), 'st-pick')
+        set_class(b, 'on', on)
+        b.set_tooltip_text(name)
+        area = Gtk.DrawingArea()
+        area.set_size_request(30, 28)
+        area.connect('draw', draw)
+        b.add(area)
+        b.connect('clicked', lambda *_: act())
+        line.pack_start(b, False, False, 0)
 
     def draw_number(self, area, cr, number, colour):
         layout = area.create_pango_layout(number)
         layout.set_font_description(Pango.FontDescription.from_string('Maple Mono SemiBold 12'))
         w, h = layout.get_pixel_size()
-        cr.set_source_rgb(*(tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)) if colour else colors.LOOK.rgb('#a9bbc5')))
+        cr.set_source_rgb(*(signs.rgb(colour) if colour else colors.LOOK.rgb('#a9bbc5')))
         cr.move_to((area.get_allocated_width() - w) // 2, (area.get_allocated_height() - h) // 2)
         PangoCairo.show_layout(cr, layout)
 
@@ -157,7 +180,7 @@ class BarPage:
         x, y = area.get_allocated_width() / 2, area.get_allocated_height() / 2
         cr.arc(x, y, 8, 0, 6.2832)
         if colour:
-            cr.set_source_rgb(*(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+            cr.set_source_rgb(*signs.rgb(colour))
             cr.fill()
         else:                   # a ring with a line through it: none of its own
             cr.set_source_rgb(*colors.LOOK.rgb('#8a959d'))
@@ -166,26 +189,6 @@ class BarPage:
             cr.move_to(x - 5.3, y + 5.3)
             cr.line_to(x + 5.3, y - 5.3)
             cr.stroke()
-
-    def pick_number(self, number):
-        self.number = number
-        self.after_click(self.rebuild_bar)
-
-    def set_number(self, colour):
-        wish = {**desktop.load()['tag_colours'], self.number: colour}
-        self.set_numbers({number: c for number, c in wish.items() if c})
-
-    def set_numbers(self, wish):
-        desktop.save(tag_colours=wish)
-        self.after_click(self.rebuild_bar)
-
-    def on_number_code(self, entry):
-        text = entry.get_text().strip()
-        text = text if text.startswith('#') or not text else '#' + text
-        if not text or colors.is_colour(text):
-            self.set_number(tagline.fit(text) if text else None)
-        else:
-            set_class(entry, 'error', True)
 
     # -------- the logos
     sign_error = None
@@ -202,7 +205,7 @@ class BarPage:
         line.pack_start(title, True, True, 0)
         for sign in signs.names(slot):
             chosen = sign == now['sign_' + slot]
-            b = styled(Gtk.Button(), 'qs-btn')
+            b = styled(Gtk.Button(), 'qs-btn', 'st-sign')
             set_class(b, 'primary', chosen)
             b.set_tooltip_text(signs.title(sign))
             area = Gtk.DrawingArea()
@@ -222,11 +225,16 @@ class BarPage:
         line.pack_start(more, False, False, 0)
         box.pack_start(line, False, False, 0)
 
-    def draw_sign(self, area, cr, slot, sign, one_colour):
+    def draw_logo(self, area, cr, slot, colour):
+        """The logo in use, as it is in the bar."""
+        now = desktop.load()
+        self.draw_sign(area, cr, slot, now['sign_' + slot], now['sign_tint'], colour)
+
+    def draw_sign(self, area, cr, slot, sign, one_colour, colour=None):
         w, h, scale = area.get_allocated_width(), area.get_allocated_height(), 1.25
         cr.translate(round((w - signs.SIZE * scale) / 2), round((h - signs.SIZE * scale) / 2))
         cr.scale(scale, scale)
-        signs.draw(cr, slot, sign, colors.LOOK.rgb('#e2e4e8'), one_colour, scale)
+        signs.draw(cr, slot, sign, signs.rgb(colour) if colour else colors.LOOK.rgb('#e2e4e8'), one_colour or bool(colour), scale)
 
     def set_sign(self, slot, sign):
         self.sign_error = None

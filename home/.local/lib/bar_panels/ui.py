@@ -81,6 +81,7 @@ button.qs-btn { background-image: none; background-color: #13161c; color: #a9bbc
   border-radius: 6px; padding: 3px 12px; min-height: 0; box-shadow: none; text-shadow: none;
   font-family: "Maple Mono"; font-size: 9pt; }
 button.qs-btn:hover { background-color: #1a1f26; border-color: #394047; color: #e2e4e8; }
+button.qs-btn.st-sign { padding: 3px 9px; }
 button.qs-btn.primary { background-color: #3760a3; border-color: #3760a3; color: #e2e4e8; }
 button.qs-btn.primary:hover { background-color: #416cb2; border-color: #416cb2; }
 button.qs-link { background-image: none; background-color: transparent; border: none; box-shadow: none;

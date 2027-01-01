@@ -3,6 +3,7 @@ used, one that stops later is given up for the one from before; quitting still e
 SESSION=/file and RESTART=/file try other versions of the two."""
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -96,6 +97,8 @@ try:
         with open('%s/.local/bin/%s' % (r.home, program), 'w') as f:
             f.write('#!/bin/sh\nexec sleep 1000\n')
         os.chmod('%s/.local/bin/%s' % (r.home, program), 0o755)
+    with open(r.home + '/.local/bin/xss-lock', 'w') as f:       # one that nobody may look at, as the keyring is
+        f.write('#!/usr/bin/python3\nimport ctypes, time\nctypes.CDLL(None).prctl(4, 0)\ntime.sleep(1000)\n')
     session_file, restart = copy(SESSION, 'dwm-session'), copy(RESTART, 'dwm-restart')
     install()
     code, said = again()
@@ -115,6 +118,36 @@ try:
     before, pid, started = windows(), dwm(), r.read('calls').count('power-mode restore')
     code, said = again()
     r.say(code == 0 and 'already' in said and dwm() == pid, 'the same dwm is left alone: %s' % said)
+
+    # ---- what the settings window does, when a setting is for dwm
+    shutil.copy(restart, r.home + '/bin/dwm-restart')
+    def save(*changes):
+        """One after the other in one program, as a slider does."""
+        p = subprocess.run(['/usr/bin/python3', '-c', 'import sys, time; sys.path.insert(0, %r)\nfrom bar_panels import desktop\n'
+                            'for c in %r: desktop.save(**c); time.sleep(0.2)' % (room.LIB + '/lib', changes)], env=r.env, capture_output=True, text=True)
+        return p.stderr.strip()
+    blue = {'tag_colours': {'9': '#6baaee'}}
+    said = save(blue)
+    time.sleep(1)
+    r.say(not said and dwm() == pid, 'a setting does nothing to the newest dwm: %s' % said)
+    install(more=b'for a setting')
+    said = save({'lock_after': 5})
+    time.sleep(1)
+    r.say(not said and dwm() == pid, 'nor does one that is not for dwm')
+    said = save({'tag_colours': {}}, blue, {'tag_colours': {}}, {'bar_seconds': False})
+    r.say(r.until(lambda: dwm() not in (None, pid) and up(), 15) and not said, 'one for dwm brings the dwm that was installed meanwhile %s' % said)
+    time.sleep(1)
+    r.say(windows() == before and all(t.poll() is None for t in terms) and not calls(), 'with all windows, and without a word')
+    pid = dwm()
+    install(more=b'for a colour')
+    subprocess.run([room.LIB + '/bin/appearance', 'set', 'accent=#dba94f'], env=r.env, capture_output=True)
+    r.say(r.until(lambda: dwm() not in (None, pid) and up(), 15), 'so does a colour')
+    time.sleep(1)
+    pid = dwm()
+    install('#!/bin/sh\n[ "$1" = -v ] && echo tried >>%s/calls && exit 1\nexit 3\n' % r.home)
+    save(blue, {'tag_colours': {}}, blue, {'tag_colours': {}})
+    time.sleep(3)
+    r.say(dwm() == pid and r.read('calls').splitlines().count('tried') == 1, 'a broken one is tried once, not with every change')
 
     install(more=b'another one')
     code, said = again()

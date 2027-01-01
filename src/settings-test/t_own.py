@@ -66,7 +66,8 @@ try:
     r.page('terminal')
     r.press('button', 'My own')
     r.say(r.until(lambda: own() == '{date}/{time}/{user}/{host}/{flag} {folder}{git} {mark} '), 'it starts with the parts: %s' % own())
-    r.say(plain(bash())[5:] == plain(parts)[5:] and plain(bash()).split('/', 2)[2] == example().split('/', 2)[2], 'and looks the same: %r' % plain(bash()))
+    # without the date and the time, as a minute can begin meanwhile
+    r.say(plain(bash()).split('/', 2)[2] == plain(parts).split('/', 2)[2] == example().split('/', 2)[2], 'and looks the same: %r' % plain(bash()))
     r.picture('own')
     write('ben@{host} {folder} ')
     r.say(own().startswith('{date}') and r.shows('ben@'), 'what is written is shown, and not used before it is asked for')

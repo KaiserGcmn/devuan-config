@@ -629,7 +629,7 @@ panelgap(int x)
 
 /* ---- do not disturb ---- */
 
-/* A cat asleep (a crescent looked like the night light), or the sign that was chosen in the settings,
+/* A bell crossed out (a crescent looked like the night light), or the sign that was chosen in the settings,
  * see tagcolors.h. dwm-dnd holds the notifications while it is there. */
 static int
 quietpanel(int x, int render)
@@ -637,7 +637,7 @@ quietpanel(int x, int render)
 	const int w = SYM(ICON) + 2 * (statuspadding + 2);
 	double size;
 	cairo_t *cr;
-	int eye;
+	int line;
 
 	if (!render)
 		return w;
@@ -656,22 +656,21 @@ quietpanel(int x, int render)
 		penup(cr);
 		return w;
 	}
-	cairo_move_to(cr, 1.45, 1.7);
-	cairo_line_to(cr, 5.25, 4.2);
-	cairo_curve_to(cr, 7, 3.7, 9, 3.7, 10.75, 4.2);
-	cairo_line_to(cr, 14.55, 1.7);
-	cairo_line_to(cr, 14.55, 8.75);
-	cairo_curve_to(cr, 14.55, 12.7, 11.5, 14.55, 8, 14.55);
-	cairo_curve_to(cr, 4.5, 14.55, 1.45, 12.7, 1.45, 8.75);
-	cairo_close_path(cr);
-	cairo_fill_preserve(cr);
-	cairo_set_line_width(cr, 1); /* round corners */
+	cairo_move_to(cr, 3.25, 11.75);
+	cairo_line_to(cr, 3.25, 7.25);
+	cairo_curve_to(cr, 3.25, 4.4, 5.3, 2.25, 8, 2.25);
+	cairo_curve_to(cr, 10.7, 2.25, 12.75, 4.4, 12.75, 7.25);
+	cairo_line_to(cr, 12.75, 11.75);
+	cairo_move_to(cr, 1.75, 11.75);
+	cairo_line_to(cr, 14.25, 11.75);
 	cairo_stroke(cr);
-	ink(cr, &scheme[SchemePanel][ColBg]);
-	cairo_set_line_width(cr, LINEW);
-	for (eye = 5; eye <= 11; eye += 6) {
-		cairo_move_to(cr, eye - 1.6, 8.2);
-		cairo_curve_to(cr, eye - 0.96, 9.9, eye + 0.96, 9.9, eye + 1.6, 8.2);
+	cairo_arc(cr, 8, 13.2, 1.9, 0, FULLTURN / 2); /* the clapper */
+	cairo_fill(cr);
+	for (line = 0; line < 2; line++) { /* across it, with a cut-out edge */
+		ink(cr, line ? &scheme[SchemePanelAccent][ColFg] : &scheme[SchemePanel][ColBg]);
+		cairo_set_line_width(cr, line ? 1.4 : 3.2);
+		cairo_move_to(cr, 2, 1.2);
+		cairo_line_to(cr, 14, 14.8);
 		cairo_stroke(cr);
 	}
 	penup(cr);

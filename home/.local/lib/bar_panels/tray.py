@@ -34,7 +34,7 @@ def bar_background():
     text = out(['xprop', '-root', '_DWM_BAR_COLOR'])
     found = re.search('"(#[0-9a-fA-F]{6})"', text or '')
     value = found[1] if found else '#101216'
-    return tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return signs.rgb(value)
 
 
 def tray_dock(wid):
@@ -114,23 +114,11 @@ def run_tray():
     def slot_at(x):
         return SLOTS[0] if x < H + GAP / 2 else SLOTS[1]
 
-    def slash(cr):
-        """Over the symbol while do not disturb is on, with a cut-out edge."""
-        cr.set_operator(cairo.OPERATOR_CLEAR)
-        cr.set_line_width(3.2)
-        cr.move_to(2.0, 1.2)
-        cr.line_to(14.0, 14.8)
-        cr.stroke()
-        cr.set_operator(cairo.OPERATOR_OVER)
-        cr.set_line_width(1.4)
-        cr.move_to(2.0, 1.2)
-        cr.line_to(14.0, 14.8)
-        cr.stroke()
-
     def read_signs(*_):
         """Which symbols the buttons have; the settings window changes them."""
         wish = desktop.load()
-        wish = {slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], wish['bar_symbols'], [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS]
+        wish = ({slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], wish['bar_symbols'], wish['sign_colours'],
+                [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS])
         if wish != st['signs']:
             st['signs'] = wish
             if st['plug'] is not None:
@@ -178,7 +166,7 @@ def run_tray():
                 cr.fill()
             # The cut-outs (DND slash, the ring around the dot) are cleared inside a group,
             # so they show the background drawn above instead of a hole.
-            names, one_colour, size, _ = st['signs']
+            names, one_colour, size, colours, _ = st['signs']
             scale = size / signs.SIZE          # as the symbols of the panels; in the middle of the square
             cr.translate((H - size) // 2, (H - size) // 2)
             cr.scale(scale, scale)
@@ -186,11 +174,14 @@ def run_tray():
             cr.save()
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             quiet = slot == 'notif' and st['dnd']
-            colour = mix(STEEL if quiet else WHITE, COBALT, now['blue'])
-            signs.draw(cr, slot, names[slot], colour, one_colour, scale)
+            colour = STEEL if quiet else WHITE
+            if slot in colours:                # one of its own, a little darker when it is quiet
+                colour = mix(signs.rgb(colours[slot]), BAR_BG, 0.25 * quiet)
+            colour = mix(colour, COBALT, now['blue'])
+            signs.draw(cr, slot, names[slot], colour, one_colour or slot in colours, scale)
             if quiet:
                 cr.set_source_rgb(*colour)
-                slash(cr)
+                signs.slash(cr)
             cr.restore()
             if now['dot']:                     # it grows and shrinks
                 cr.set_operator(cairo.OPERATOR_CLEAR)

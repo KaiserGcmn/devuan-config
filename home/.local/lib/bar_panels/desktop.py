@@ -36,7 +36,8 @@ DEFAULTS = {
     'bar_height': 0, 'bar_text': tagline.TEXT, 'bar_symbols': tagline.SYMBOLS,     # pixels, points, pixels; 0 is as the text needs it
     'pause_unplugged': True,                    # music and videos, when the headphones go (audio-leds reads it)
     'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
-    'sign_quick': 'power', 'sign_notif': 'bell', 'sign_quiet': 'cat', 'sign_tint': True,     # the symbols in the bar (signs.py)
+    'sign_quick': 'power', 'sign_notif': 'bell', 'sign_quiet': 'mute', 'sign_tint': True,     # the symbols in the bar (signs.py)
+    'sign_colours': {},                         # a colour of its own for 'quick' or 'notif'
     **prompt.DEFAULTS,                          # what bash writes before a command
     'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
 }
@@ -47,8 +48,8 @@ LOCK_PARTS = {'month': 'Month', 'notifications': 'New notifications', 'battery':
 KEYBOARD, MOUSE, POPUPS = ('repeat_delay', 'repeat_rate'), *(tuple(k for k in DEFAULTS if k.startswith(word)) for word in ('mouse', 'popup'))
 BAR = 'bar_hide', 'bar_date', 'bar_seconds', 'bar_order', 'bar_uptime'       # slstatus writes these
 SIZE = tuple(tagline.SIZES)
-SIGNS = {'sign_quick': ('power', 'menu', 'tiles', 'dots', 'sliders', 'gear', 'system'),      # as in signs.py
-         'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag'), 'sign_quiet': ('cat', 'enso', 'gate', 'eye', 'sleep')}
+SIGNS = {'sign_quick': ('power', 'menu', 'tiles', 'dots', 'sliders', 'gear', 'iris', 'system'),      # as in signs.py
+         'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag'), 'sign_quiet': ('mute', 'enso', 'gate', 'eye', 'sleep')}
 QUIET = os.path.join(choices.CONFIG, 'bar-signs', 'shown-quiet.png')     # the sign for do not disturb as dwm draws it, if it is not the usual one
 LETTERS = 'text_scale', 'terminal_size', 'pointer_size'
 KEYS = 'key_layout', 'key_caps', 'key_compose'
@@ -144,6 +145,8 @@ def valid(key, value):
         return type(value) in (int, float) and low <= value <= high
     if key == 'tag_colours':
         return tagline.valid(value)
+    if key == 'sign_colours':
+        return tagline.valid(value, ('quick', 'notif'))
     if key in SIGNS:
         return value in SIGNS[key] or isinstance(value, str) and re.fullmatch('own(-[0-9a-f]{8})?', value) is not None
     if key == 'popup_place':
@@ -210,8 +213,11 @@ def save(**changes):
                    wish['popup_quiet'], wish['bar_top'], tagline.height(*(wish[key] for key in SIZE)))
     if set(changes) & set(BAR):
         barline.use(*(wish[key] for key in BAR))
-    if set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS, 'sign_quiet', 'sign_tint'}:
+    for_dwm = set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS, 'sign_quiet', 'sign_tint'}
+    if for_dwm:
         tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE), more=windows.lines(wish) + quiet_sign(wish))
+    if for_dwm or set(changes) & set(BAR):      # dwm draws the panels too
+        tagline.renew()
     if set(changes) & set(prompt.DEFAULTS):
         prompt.use({key: wish[key] for key in prompt.DEFAULTS})
     if set(changes) & set(LETTERS):

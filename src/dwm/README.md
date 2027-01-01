@@ -50,7 +50,7 @@ ends, or straight ones when Appearance is set to square corners.
 - Since 2026-12-21 that pinned icon sits at the left end of the bar, before the tags, in a window of its own;
   the other icons stay in the tray on the right. The bar window then starts right of it (x > the monitor's x):
   quick-settings and notif-center open their panels at the left end when they see that.
-- The status text is the root window's name, with `|` between panels (slstatus, see panels.h). `DND` comes from dwm-dnd and is drawn as a cat asleep, or as the sign chosen in Settings > Bar > Logos (`bar quiet` in tagcolors.h).
+- The status text is the root window's name, with `|` between panels (slstatus, see panels.h). `DND` comes from dwm-dnd and is drawn as a bell crossed out, or as the sign chosen in Settings > Bar > Logos (`bar quiet` in tagcolors.h).
 - cairo uses MIT-SHM, whose events have numbers above LASTEvent: run() must check the number before it looks up a handler.
 - When dwm ends it must not destroy the tray window, or the programs with an icon end with X errors.
 - /etc/dwm/autostart.sh runs once at start.
