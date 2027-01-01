@@ -10,7 +10,7 @@ OBJ     = drw.o dwm.o util.o
 dwm: ${OBJ}
 	${CC} -o $@ ${OBJ} ${LIBS}
 
-${OBJ}: appearance_colors.h config.h drw.h panels.h pertag.h recover.h systray.h tagcolors.h util.h Makefile
+${OBJ}: appearance_colors.h config.h drw.h neon.h panels.h pertag.h recover.h systray.h tagcolors.h util.h Makefile
 
 clean:
 	rm -f dwm ${OBJ}

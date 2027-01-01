@@ -9,6 +9,7 @@
  *   bar symbols 20   pixels
  *   bar quiet shape  the sign for do not disturb is bar-signs/shown-quiet.png in the same folder, in the
  *                    colour of the bar; picture: in its own colours
+ *   bar neon shown   light around the number of the workspace that is shown, all: around every one (neon.h)
  *   window layout mono   tile, float or mono, for workspaces without windows
  *   window main 60   percent of the screen for the main window
  *   window gap 8     pixels between two windows, and around them if there is more than one
@@ -26,6 +27,9 @@ static int barwish, textwish;   /* height and size of the text, 0 for the usual 
 static int usedgap;             /* what the windows have now, see placewindows() */
 static float usedmain;
 static const Layout *usedlayout;
+
+enum { NeonOff, NeonShown, NeonAll };
+static int tagneon;             /* light around the numbers, see neon.h */
 
 static cairo_surface_t *quietsign; /* NULL for the usual one */
 static int quietshape;
@@ -67,6 +71,7 @@ tagcolorsload(void)
 	symbolsize = usualsymbols;
 	barwish = textwish = gappx = newlast = 0;
 	follow = 1;
+	tagneon = NeonOff;
 	mainwish = mfact;
 	firstlayout = &layouts[0];
 	if (quietsign)
@@ -97,6 +102,10 @@ tagcolorsload(void)
 			         (int)(strrchr(path, '/') + 1 - path), path);
 			quietsignload(picture, !strncmp(line + 10, "shape", 5));
 		}
+		if (!strncmp(line, "bar neon shown", 14))
+			tagneon = NeonShown;
+		if (!strncmp(line, "bar neon all", 12))
+			tagneon = NeonAll;
 		if (!strncmp(line, "window layout float", 19))
 			firstlayout = &layouts[1];
 		if (!strncmp(line, "window layout mono", 18))

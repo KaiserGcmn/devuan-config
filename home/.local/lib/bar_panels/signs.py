@@ -25,6 +25,7 @@ OURS = {'iris': os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons'
 KEPT = 128              # pixels of a picture that is kept
 MOST = 3                # pictures of the user for one button
 SIZE = 16
+NEON = (1.0, (0.6,)), (2.6, (1, 0.35))      # light close to the line and further away: how far in units, and how strong
 
 
 def rgb(colour):
@@ -315,6 +316,48 @@ def draw(cr, slot, name, colour, one_colour=True, scale=1.0):
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
     DRAWN[slot][name](cr)
     cr.restore()
+
+
+def neon(cr, symbol, scale):
+    """Paint a symbol (a group of cairo) like a neon tube: a brighter line with light around it, in its own colours.
+    scale is as in draw()."""
+    def spread(pattern, far, across):
+        """Gauss' curve with that many pixels, in one direction."""
+        reach = math.ceil(2.5 * far)
+        parts = [(i, math.exp(-i * i / (2 * far * far))) for i in range(-reach, reach + 1)]
+        whole = sum(part for _, part in parts)
+        cr.push_group()
+        cr.set_operator(cairo.OPERATOR_ADD)
+        for i, part in parts:
+            cr.save()
+            cr.translate(*((i / scale, 0) if across else (0, i / scale)))
+            cr.set_source(pattern)
+            cr.paint_with_alpha(part / whole)
+            cr.restore()
+        return cr.pop_group()
+    cr.save()
+    cr.set_operator(cairo.OPERATOR_ADD)
+    for far, strength in NEON:
+        light = spread(spread(symbol, far * scale, True), far * scale, False)
+        cr.set_source(light)
+        for part in strength:
+            cr.paint_with_alpha(part)
+    cr.restore()
+    cr.push_group()
+    cr.set_source(symbol)
+    cr.paint()
+    cr.set_operator(cairo.OPERATOR_ADD)
+    cr.paint_with_alpha(0.3)                    # brighter, but not whiter: red would turn pink
+    cr.pop_group_to_source()
+    cr.paint()
+
+
+def put(cr, symbol, shines, scale):
+    if shines:
+        neon(cr, symbol, scale)
+    else:
+        cr.set_source(symbol)
+        cr.paint()
 
 
 def for_dwm(path, name, one_colour, size):

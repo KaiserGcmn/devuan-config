@@ -110,6 +110,8 @@ def run_tray():
     # How far each button is lit, blue and dotted, from 0 to 1; fade() moves them.
     look = {slot: {'lit': 0.0, 'blue': 0.0, 'dot': 0.0} for slot in SLOTS}
     FADE = 0.13                                # seconds from one state to the other
+    EDGE = 20                                  # pixels around a logo for its light
+    made = {}                                  # slot: what it was drawn for, and the picture
 
     def slot_at(x):
         return SLOTS[0] if x < H + GAP / 2 else SLOTS[1]
@@ -117,7 +119,7 @@ def run_tray():
     def read_signs(*_):
         """Which symbols the buttons have; the settings window changes them."""
         wish = desktop.load()
-        wish = ({slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], wish['bar_symbols'], wish['sign_colours'],
+        wish = ({slot: wish['sign_' + slot] for slot in SLOTS}, wish['sign_tint'], wish['bar_symbols'], wish['sign_colours'], wish['sign_neon'],
                 [signs.stamp(slot, wish['sign_' + slot]) for slot in SLOTS])
         if wish != st['signs']:
             st['signs'] = wish
@@ -147,6 +149,33 @@ def run_tray():
     def mix(a, b, t):
         return [x + (y - x) * t for x, y in zip(a, b)]
 
+    def symbol(cr, slot):
+        """The logo with its light, EDGE pixels around it. It is kept: while the ground below it fades it stays the same."""
+        names, one_colour, size, colours, neon, _ = st['signs']
+        quiet = slot == 'notif' and st['dnd']
+        colour = STEEL if quiet else WHITE
+        if slot in colours:                    # one of its own, a little darker when it is quiet
+            colour = mix(signs.rgb(colours[slot]), BAR_BG, 0.25 * quiet)
+        colour = mix(colour, COBALT, look[slot]['blue'])
+        wish = st['signs'], quiet, colour
+        if made.get(slot, (None,))[0] != wish:
+            picture = cr.get_target().create_similar(cairo.CONTENT_COLOR_ALPHA, size + 2 * EDGE, size + 2 * EDGE)
+            scale = size / signs.SIZE
+            pen = cairo.Context(picture)
+            pen.translate(EDGE, EDGE)
+            pen.scale(scale, scale)
+            pen.push_group()
+            pen.save()
+            pen.set_line_cap(cairo.LINE_CAP_ROUND)
+            signs.draw(pen, slot, names[slot], colour, one_colour or slot in colours, scale)
+            if quiet:                          # the cut-out beside the line is cleared inside the group
+                pen.set_source_rgb(*colour)
+                signs.slash(pen)
+            pen.restore()
+            signs.put(pen, pen.pop_group(), slot in neon, scale)
+            made[slot] = wish, picture
+        return made[slot][1]
+
     def draw(widget, cr):
         cr.set_source_rgb(*BAR_BG)
         cr.paint()
@@ -164,25 +193,13 @@ def run_tray():
                 cr.close_path()
                 cr.set_source_rgba(*LIT, now['lit'])
                 cr.fill()
-            # The cut-outs (DND slash, the ring around the dot) are cleared inside a group,
-            # so they show the background drawn above instead of a hole.
-            names, one_colour, size, colours, _ = st['signs']
-            scale = size / signs.SIZE          # as the symbols of the panels; in the middle of the square
+            # The ring around the dot is cleared inside a group, so it shows the background drawn above instead of a hole.
+            size = st['signs'][2]              # as the symbols of the panels; in the middle of the square
             cr.translate((H - size) // 2, (H - size) // 2)
-            cr.scale(scale, scale)
             cr.push_group()
-            cr.save()
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            quiet = slot == 'notif' and st['dnd']
-            colour = STEEL if quiet else WHITE
-            if slot in colours:                # one of its own, a little darker when it is quiet
-                colour = mix(signs.rgb(colours[slot]), BAR_BG, 0.25 * quiet)
-            colour = mix(colour, COBALT, now['blue'])
-            signs.draw(cr, slot, names[slot], colour, one_colour or slot in colours, scale)
-            if quiet:
-                cr.set_source_rgb(*colour)
-                signs.slash(cr)
-            cr.restore()
+            cr.set_source_surface(symbol(cr, slot), -EDGE, -EDGE)
+            cr.paint()
+            cr.scale(size / signs.SIZE, size / signs.SIZE)
             if now['dot']:                     # it grows and shrinks
                 cr.set_operator(cairo.OPERATOR_CLEAR)
                 cr.arc(14.5, 2, 5 * now['dot'], 0, 6.2832)

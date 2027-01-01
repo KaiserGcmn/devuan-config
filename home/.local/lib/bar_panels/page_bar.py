@@ -46,6 +46,8 @@ class BarPage:
         box.pack_start(self.part('Numbers of the workspaces'), False, False, 0)
         self.part_note(box, 'Click a number, then a colour for it. So you find the workspace with the browser at a glance.')
         self.setting_colours(box, 'tag_colours', {str(n): 'Workspace %d' % n for n in range(1, tagline.COUNT + 1)}, self.draw_number)
+        self.setting_chips(box, 'display-brightness-symbolic', 'Neon light', 'The numbers shine in their own colours',
+                           [('off', 'Off'), ('shown', 'The shown one'), ('all', 'All')], now['tag_neon'], self.set_tag_neon)
         box.pack_start(self.part('What quick settings shows'), False, False, 0)
         self.tile_choice(box)
         box.pack_start(self.part('Logos'), False, False, 0)
@@ -61,6 +63,9 @@ class BarPage:
         self.part_note(box, 'Click one of the two buttons of the bar, then a colour for it.')
         self.setting_colours(box, 'sign_colours', {'quick': 'Quick settings', 'notif': 'Notifications'}, self.draw_logo,
                              [slot for slot in ('quick', 'notif') if not signs.can_colour(slot, now['sign_' + slot])])
+        for slot, icon, name in (('quick', 'applications-system-symbolic', 'Quick settings'), ('notif', 'preferences-system-notifications-symbolic', 'Notifications')):
+            self.setting_switch(box, icon, 'Neon light: %s' % name, 'The logo shines like a neon tube, in the colour that it has', slot in now['sign_neon'],
+                                lambda on, s=slot: self.set_neon(s, on))
         box.show_all()
 
     # -------- the size
@@ -174,7 +179,9 @@ class BarPage:
         w, h = layout.get_pixel_size()
         cr.set_source_rgb(*(signs.rgb(colour) if colour else colors.LOOK.rgb('#a9bbc5')))
         cr.move_to((area.get_allocated_width() - w) // 2, (area.get_allocated_height() - h) // 2)
+        cr.push_group()
         PangoCairo.show_layout(cr, layout)
+        signs.put(cr, cr.pop_group(), desktop.load()['tag_neon'] == 'all', 1)
 
     def draw_colour(self, area, cr, colour):
         x, y = area.get_allocated_width() / 2, area.get_allocated_height() / 2
@@ -228,13 +235,24 @@ class BarPage:
     def draw_logo(self, area, cr, slot, colour):
         """The logo in use, as it is in the bar."""
         now = desktop.load()
-        self.draw_sign(area, cr, slot, now['sign_' + slot], now['sign_tint'], colour)
+        self.draw_sign(area, cr, slot, now['sign_' + slot], now['sign_tint'], colour, slot in now['sign_neon'])
 
-    def draw_sign(self, area, cr, slot, sign, one_colour, colour=None):
+    def draw_sign(self, area, cr, slot, sign, one_colour, colour=None, neon=False):
         w, h, scale = area.get_allocated_width(), area.get_allocated_height(), 1.25
         cr.translate(round((w - signs.SIZE * scale) / 2), round((h - signs.SIZE * scale) / 2))
         cr.scale(scale, scale)
+        cr.push_group()
         signs.draw(cr, slot, sign, signs.rgb(colour) if colour else colors.LOOK.rgb('#e2e4e8'), one_colour or bool(colour), scale)
+        signs.put(cr, cr.pop_group(), neon, scale)
+
+    def set_tag_neon(self, value):
+        desktop.save(tag_neon=value)
+        self.after_click(self.rebuild_bar)
+
+    def set_neon(self, slot, on):
+        others = [s for s in desktop.load()['sign_neon'] if s != slot]
+        desktop.save(sign_neon=others + [slot] * on)
+        self.after_click(self.rebuild_bar)
 
     def set_sign(self, slot, sign):
         self.sign_error = None

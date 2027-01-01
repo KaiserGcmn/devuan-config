@@ -818,6 +818,7 @@ dirtomon(int dir)
 #include "pertag.h"
 #include "tagcolors.h"
 #include "panels.h"
+#include "neon.h"
 #include "systray.h"
 #include "recover.h"
 
@@ -828,7 +829,7 @@ drawbar(Monitor *m)
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
 	Clr *own;
-	const int mark = MAX(2, (int)drw->fonts->h / 11);
+	XRectangle r;
 
 	if (!m->showbar)
 		return;
@@ -852,15 +853,19 @@ drawbar(Monitor *m)
 		if (m->tagset[m->seltags] & 1 << i) {
 			drw_setscheme(drw, own = tagscheme(i, SchemeTagSel));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-			fillrect(x + 4, m->topbar ? bh - mark : 0, w - 8, mark, &own[ColBorder]); /* towards the windows */
+			r = markplace(LightLine, w, m->topbar);
+			fillrect(x + r.x, r.y, r.width, r.height, &own[ColBorder]);
 		} else {
 			drw_setscheme(drw, own = tagscheme(i, SchemeNorm));
 			drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
-			if (occ & ~urg & 1 << i) /* it has windows */
-				fillrect(x + (w - 3 * mark) / 2, m->topbar ? 3 : bh - 3 - mark, 3 * mark, mark, &own[ColFg]);
+			if (occ & ~urg & 1 << i) { /* it has windows */
+				r = markplace(LightMark, w, m->topbar);
+				fillrect(x + r.x, r.y, r.width, r.height, &own[ColFg]);
+			}
 		}
 		x += w;
 	}
+	drawlights(m, occ, urg);
 	w = TEXTW(m->ltsymbol);
 	drw_setscheme(drw, scheme[SchemePanelDim]);
 	x = drw_text(drw, x, 0, w, bh, lrpad / 2, m->ltsymbol, 0);

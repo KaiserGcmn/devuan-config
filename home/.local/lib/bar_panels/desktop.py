@@ -36,8 +36,10 @@ DEFAULTS = {
     'bar_height': 0, 'bar_text': tagline.TEXT, 'bar_symbols': tagline.SYMBOLS,     # pixels, points, pixels; 0 is as the text needs it
     'pause_unplugged': True,                    # music and videos, when the headphones go (audio-leds reads it)
     'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
+    'tag_neon': 'off',                          # light around the numbers: off, shown (only the one that is shown) or all
     'sign_quick': 'power', 'sign_notif': 'bell', 'sign_quiet': 'mute', 'sign_tint': True,     # the symbols in the bar (signs.py)
     'sign_colours': {},                         # a colour of its own for 'quick' or 'notif'
+    'sign_neon': [],                            # those of the two that glow
     **prompt.DEFAULTS,                          # what bash writes before a command
     'lock_hide': [], 'lock_plan': 'all',        # what the lock screen leaves out (lock_info.py); all, time or off
 }
@@ -157,6 +159,10 @@ def valid(key, value):
         return value == [] or isinstance(value, list) and len(value) == 2 and all(type(h) is int and 0 <= h < 24 for h in value)
     if key == 'lid':
         return value in ('lock', 'nothing')
+    if key == 'tag_neon':
+        return value in ('off', 'shown', 'all')
+    if key == 'sign_neon':
+        return isinstance(value, list) and set(map(str, value)) <= {'quick', 'notif'}
     if key == 'tiles_hide':
         return isinstance(value, list) and set(map(str, value)) <= set(TILES)
     if key == 'key_compose':
@@ -213,9 +219,10 @@ def save(**changes):
                    wish['popup_quiet'], wish['bar_top'], tagline.height(*(wish[key] for key in SIZE)))
     if set(changes) & set(BAR):
         barline.use(*(wish[key] for key in BAR))
-    for_dwm = set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS, 'sign_quiet', 'sign_tint'}
+    for_dwm = set(changes) & {'tag_colours', 'tag_neon', 'bar_top', *SIZE, *windows.DEFAULTS, 'sign_quiet', 'sign_tint'}
     if for_dwm:
-        tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE), more=windows.lines(wish) + quiet_sign(wish))
+        tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE),
+                    more='bar neon %s\n' % wish['tag_neon'] * (wish['tag_neon'] != 'off') + windows.lines(wish) + quiet_sign(wish))
     if for_dwm or set(changes) & set(BAR):      # dwm draws the panels too
         tagline.renew()
     if set(changes) & set(prompt.DEFAULTS):

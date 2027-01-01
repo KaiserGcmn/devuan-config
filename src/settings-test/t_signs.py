@@ -106,6 +106,19 @@ try:
     r.until(lambda: near('notif', amber))
     place(866, 67)
     r.say(r.chosen()['sign_colours'] == {'quick': amber, 'notif': amber} and r.until(lambda: near('quick', amber)), 'the same for both')
+    # neon light, for each of them
+    lit = lambda slot: sum(max(p) > 24 for p in buttons().crop((2, 0, 30, 28) if slot == 'quick' else (32, 0, 60, 28)).getdata())
+    dark, plain = (lit('quick'), lit('notif')), (quick(), notif())
+    r.press('switch', 'Neon light: Quick settings')
+    r.say(r.until(lambda: lit('quick') > 1.6 * dark[0]) and r.chosen()['sign_neon'] == ['quick'] and lit('notif') < 1.2 * dark[1], 'one shines: %s, before %s' % ((lit('quick'), lit('notif')), dark))
+    r.press('switch', 'Neon light: Notifications')
+    r.say(r.until(lambda: lit('notif') > 1.6 * dark[1]) and sorted(r.chosen()['sign_neon']) == ['notif', 'quick'], 'and the other: %d' % lit('notif'))
+    r.do('xdotool', 'mousemove', '900', '20')
+    r.picture('signs-neon')
+    buttons().resize((620, 280), Image.NEAREST).save(os.environ['SHOTS'] + '/bar-neon.png') if os.environ.get('SHOTS') else None
+    r.press('switch', 'Neon light: Quick settings')
+    r.press('switch', 'Neon light: Notifications')
+    r.say(r.until(lambda: (quick(), notif()) == plain) and 'sign_neon' not in r.chosen(), 'and both are as before')
     use('notif', paint('full.png', 'RGB', (0, 0, 200)))
     r.press('row', 'Form of the date')          # the page is made anew
     r.press('row', 'Form of the date')
@@ -190,6 +203,7 @@ try:
     r.do('dunstctl', 'set-pause-level', '0')
     desktop.save(sign_notif='bell')
     r.say(r.until(lambda: notif() == first[1]), 'and not after it')
+    r.say(not any(desktop.valid('sign_neon', wrong) for wrong in ('quick', ['quiet'], [['quick']], True)), 'nor is it a light')
     r.say(not any(desktop.valid('sign_colours', wrong) for wrong in ([], {'quick': 'red'}, {'quiet': '#ffffff'}, {'notif': None})), 'nonsense is no colour')
 
     # ---- the sign for do not disturb, which dwm draws
