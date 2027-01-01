@@ -28,6 +28,7 @@ STATUS = (
         ' 62% ?', '  8% ?', ' --% ?', 'n/a')]
     + [f'CPU   7%|RAM  38%|{BAT}|DATE 01.01.2027|TIME {t}' for t in
        ('00:00:00', '03:15:30', '06:30:45', '09:45:07', '12:00:59', '21:07:33', '23:59:59')]
+    + [f'CPU   7%|{BAT}|UP {t}|{CLOCK}' for t in ('0h 00m', '3h 05m', '2d 03h', '--')]
     + [f'DND|CPU   7%|RAM  38%|{BAT}|{CLOCK}', f'CPU --%|RAM n/a%|BAT n/a|DATE n/a|TIME --:--:--',
        f'RAM  38%|{BAT}|{CLOCK}', f'CPU   7%|{CLOCK}', 'CPU 101%|RAM 12.5%|BAT [x]  200% ↓|' + CLOCK])
 

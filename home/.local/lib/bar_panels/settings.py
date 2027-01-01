@@ -125,7 +125,7 @@ FIND = (                # page, what is on it, other words for it
     ('windows', 'How a workspace begins', 'layout tile mono float'), ('windows', 'Share of the main window', 'master size'),
     ('windows', 'Gap between windows', 'space distance'), ('windows', 'Place of a new window', 'order last master'),
     ('windows', 'Active under the pointer', 'focus follows mouse click'), ('bar', 'Tiles of quick settings', 'buttons hide'),
-    ('bar', 'What the bar shows', 'processor cpu memory ram battery panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'),
+    ('bar', 'What the bar shows', 'processor cpu memory ram battery uptime running time panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'),
     ('bar', 'Size of the bar', 'height higher bigger smaller thick'), ('bar', 'Text and symbols of the bar', 'size icons letters font bigger smaller'),
     ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Symbols of the buttons', 'logo icon power bell quick settings notifications own picture'),
     ('notifications', 'Do not disturb', 'quiet dnd'), ('notifications', 'Place of notifications', 'corner position popup'),

@@ -7,7 +7,7 @@ status panels. Before that day the installed binary had no source and was change
 |---|---|
 | config.h | colours, fonts, sizes, tags, layouts, keys and mouse buttons. Most changes need only this file |
 | appearance_colors.h | reads the colour table; the same file is in ../dmenu and ../lock-plain |
-| panels.h | CPU, RAM, battery, date and time panels: drawing, symbols (cairo), colour by load |
+| panels.h | CPU, RAM, battery, running time, date and time panels: drawing, symbols (cairo), colour by load |
 | systray.h | system tray: place, order, showing and hiding of icons |
 | tagcolors.h | what the Bar page of the settings window chooses: colours for the numbers of the workspaces, place and size of the bar; and its Windows page: how a workspace begins, share of the main window, gap, place of a new window, active under the pointer or after a click |
 | pertag.h | a layout, a share of the master area and a number of windows there for every workspace |

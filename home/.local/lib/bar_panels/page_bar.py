@@ -13,6 +13,7 @@ from .ui import icon_button, margins, set_class, styled, text_label     # noqa: 
 ABOUT = {'cpu': ('applications-system-symbolic', 'How busy it is. A click on it in the bar lists the busiest programs'),
          'ram': ('media-flash-symbolic', 'How much is in use. A click on it in the bar lists the biggest programs'),
          'battery': ('battery-good-symbolic', 'How full it is. The warnings about a low one come without it too'),
+         'uptime': ('document-open-recent-symbolic', 'How long the computer has been on, such as 3h 05m'),
          'date': ('x-office-calendar-symbolic', 'A click on it in the bar opens the calendar with your plans and reminders'),
          'time': ('preferences-system-time-symbolic', 'It always stays; only its place can change')}
 
@@ -28,9 +29,12 @@ class BarPage:
         self.setting_sizes(box, now)
         box.pack_start(self.part('Panels, from left to right'), False, False, 0)
         self.part_note(box, 'The arrows move a panel to the left or to the right, the switch takes it out of the bar.')
-        shown = [name for name in barline.in_order(now['bar_order']) if name != 'battery' or battery() is not None]
+        there = {'battery': battery() is not None, 'uptime': now['bar_uptime']}
+        shown = [name for name in barline.in_order(now['bar_order']) if there.get(name, True)]
         for i, name in enumerate(shown):
             self.setting_panel(box, name, i, shown, now)
+        if not now['bar_uptime']:       # without a place as long as it is off
+            self.setting_panel(box, 'uptime', None, shown, now)
         box.pack_start(self.part('Date and time'), False, False, 0)
         if 'date' not in now['bar_hide']:
             forms = [(form, time.strftime(form)) for form in barline.DATES]
@@ -274,12 +278,12 @@ class BarPage:
         """A line for a panel: two arrows for its place, and a switch."""
         icon, about = ABOUT[name]
         line = self.setting_line(box, icon)
-        line.pack_start(self.setting_texts(barline.PANELS.get(name, 'Clock'), about), True, True, 0)
+        line.pack_start(self.setting_texts(barline.NAMES[name], about), True, True, 0)
         arrows = Gtk.Box(spacing=2)
         for step, arrow, tip in ((-1, 'go-up-symbolic', 'Further to the left'), (1, 'go-down-symbolic', 'Further to the right')):
             b = icon_button(arrow, tip=tip)
             b.set_valign(Gtk.Align.CENTER)
-            b.set_sensitive(0 <= place + step < len(shown))
+            b.set_sensitive(place is not None and 0 <= place + step < len(shown))
             b.set_opacity(1 if b.get_sensitive() else 0.3)
             b.connect('clicked', lambda *_a, s=step: self.move_panel(name, shown[place + s]))
             arrows.pack_start(b, False, False, 0)
@@ -287,7 +291,7 @@ class BarPage:
         switch = Gtk.Switch()
         switch.set_valign(Gtk.Align.CENTER)
         switch.set_can_focus(False)
-        switch.set_active(name not in now['bar_hide'])
+        switch.set_active(place is not None and name not in now['bar_hide'])
         if name == 'time':
             switch.set_sensitive(False)
             switch.set_opacity(0.3)
@@ -296,10 +300,11 @@ class BarPage:
 
     def move_panel(self, name, other):
         """These two change places; one that is not there now, such as a battery, keeps its own."""
-        order = barline.in_order(desktop.load()['bar_order'])
+        now = desktop.load()
+        order = [n for n in barline.in_order(now['bar_order']) if n != 'uptime' or now['bar_uptime']]
         a, b = order.index(name), order.index(other)
         order[a], order[b] = order[b], order[a]
-        desktop.save(bar_order=[] if order == list(barline.ORDER) else order)
+        desktop.save(bar_order=[] if barline.in_order(order) == list(barline.ORDER) else order)
         self.after_click(self.rebuild_bar)
 
     def set_bar_place(self, top):
@@ -307,6 +312,9 @@ class BarPage:
         self.after_click(self.rebuild_bar)
 
     def set_bar(self, name, on):
-        self.set_hidden('bar_hide', name, not on)
-        if name == 'date':          # its form is of no use without it
+        if name == 'uptime':
+            desktop.save(bar_uptime=on)
+        else:
+            self.set_hidden('bar_hide', name, not on)
+        if name in ('date', 'uptime'):      # the form of the date is of no use without it; the other one gets a place
             self.after_click(self.rebuild_bar)

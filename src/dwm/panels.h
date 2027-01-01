@@ -1,9 +1,11 @@
-/* Status panels of the bar: CPU, RAM, battery, date and time.
+/* Status panels of the bar: CPU, RAM, battery, running time, date and time.
  *
  * dwm.c includes this file just before drawbar(). The text comes from the root
  * window's name (slstatus writes it once a second), with '|' between panels:
  *
  *   CPU  12%|RAM  38%|BAT [▰▰▰▰▱]   80% •|DATE 23.11.2026|TIME 14:19:55
+ *
+ * and, if it was chosen, UP 3h 05m after the battery.
  *
  * Panels are recognised by their prefix, so any of them can be missing. A value
  * that cannot be read is shown as "--%", never as 0. statusbar() is called twice
@@ -449,16 +451,47 @@ clockicon(int x, const char *text)
 	penup(cr);
 }
 
+/* Hourglass with the sand below. */
+static void
+hourglassicon(int x)
+{
+	cairo_t *cr = pen(x);
+	int side;
+
+	ink(cr, &scheme[SchemePanelDim][ColFg]);
+	for (side = -1; side <= 1; side += 2) {
+		cairo_move_to(cr, 8 + side * 4.25, 1.75);
+		cairo_line_to(cr, 8 + side * 4.25, 3.75);
+		cairo_curve_to(cr, 8 + side * 4.25, 6.25, 8 + side * 1.25, 6.5, 8 + side * 1.25, 8);
+		cairo_curve_to(cr, 8 + side * 1.25, 9.5, 8 + side * 4.25, 9.75, 8 + side * 4.25, 12.25);
+		cairo_line_to(cr, 8 + side * 4.25, 14.25);
+	}
+	cairo_move_to(cr, 2.75, 1.75);
+	cairo_line_to(cr, 13.25, 1.75);
+	cairo_move_to(cr, 2.75, 14.25);
+	cairo_line_to(cr, 13.25, 14.25);
+	cairo_stroke(cr);
+	ink(cr, &scheme[SchemePanelAccent][ColFg]);
+	cairo_move_to(cr, 5.75, 13);
+	cairo_line_to(cr, 8, 10.5);
+	cairo_line_to(cr, 10.25, 13);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+	penup(cr);
+}
+
 /* Scheme of the character at i in a date or a time: the marks between the numbers are in the
- * accent colour, the seconds and the year (four digits) quieter than the rest. */
+ * accent colour, the seconds and the year (four digits) quieter than the rest. In the running time the letters are. */
 static int
-datetimescheme(const char *value, int i, int clock)
+datetimescheme(const char *value, int i, char kind)
 {
 	int from = i, to = i;
 
+	if (kind == 'U')
+		return isdigit((unsigned char)value[i]) ? SchemePanel : SchemePanelDim;
 	if (strchr(".:-", value[i]))
 		return SchemePanelAccent;
-	if (clock)
+	if (kind == 'T')
 		return i > 5 ? SchemePanelDim : SchemePanelBright;
 	while (from > 0 && isdigit((unsigned char)value[from - 1]))
 		from--;
@@ -468,12 +501,12 @@ datetimescheme(const char *value, int i, int clock)
 }
 
 /* "DATE 29.12.2026" or another form of the date, "TIME 14:19:55" or "TIME 14:19" (the user
- * chooses it, see choice.c of slstatus). A text without a digit is drawn as it is. */
+ * chooses it, see choice.c of slstatus), "UP 3h 05m". A text without a digit is drawn as it is. */
 static int
 datetimepanel(int x, const char *text, int render)
 {
-	const int clock = text[0] == 'T';
-	const char *value = text + 5;
+	const char kind = text[0];
+	const char *value = strchr(text, ' ') + 1;
 	const int valuew = drw_fontset_getwidth(drw, value);
 	const int iconx = x + statuspadding + 2;
 	const int w = 2 * (statuspadding + 2) + SYM(ICON) + SYM(icongap) + valuew;
@@ -482,20 +515,22 @@ datetimepanel(int x, const char *text, int render)
 
 	if (!render)
 		return w;
-	drw_setscheme(drw, scheme[clock ? SchemePanelBright : SchemePanelDim]);
+	drw_setscheme(drw, scheme[kind == 'T' ? SchemePanelBright : SchemePanelDim]);
 	drw_rect(drw, x, 0, w, bh, 1, 1);
 	if (strpbrk(value, "0123456789")) {
 		for (i = 0; value[i]; i++) {
 			glyph[0] = value[i];
-			drw_setscheme(drw, scheme[datetimescheme(value, i, clock)]);
+			drw_setscheme(drw, scheme[datetimescheme(value, i, kind)]);
 			valuex = drw_text(drw, valuex, 0, drw_fontset_getwidth(drw, glyph),
 			                  bh, 0, glyph, 0);
 		}
 	} else {
 		drw_text(drw, valuex, 0, valuew, bh, 0, value, 0);
 	}
-	if (clock)
+	if (kind == 'T')
 		clockicon(iconx, value);
+	else if (kind == 'U')
+		hourglassicon(iconx);
 	else
 		calendaricon(iconx);
 	return w;
@@ -643,7 +678,7 @@ statusbar(int x, int render)
 			width += loadpanel(x + width, part, render);
 		else if (!strncmp(part, "BAT ", 4))
 			width += batterypanel(x + width, part, render);
-		else if (!strncmp(part, "DATE ", 5) || !strncmp(part, "TIME ", 5))
+		else if (!strncmp(part, "DATE ", 5) || !strncmp(part, "TIME ", 5) || !strncmp(part, "UP ", 3))
 			width += datetimepanel(x + width, part, render);
 		else if (!strcmp(part, "DND")) /* dwm-dnd holds the notifications */
 			width += quietpanel(x + width, render);

@@ -11,16 +11,21 @@ PANELS = {'cpu': 'Processor', 'ram': 'Memory', 'battery': 'Battery', 'date': 'Da
 DATES = {'%d.%m.%Y': '29.12.2026', '%d.%m': '29.12', '%a %d.%m': 'Tue 29.12', '%a %d %b': 'Tue 29 Dec', '%d %b %Y': '29 Dec 2026',
          '%Y-%m-%d': '2026-12-29'}
 DATE = '%d.%m.%Y'
-ORDER = 'cpu', 'ram', 'battery', 'date', 'time'         # from left to right, as in slstatus's config.h; the clock always stays
+NAMES = {**PANELS, 'uptime': 'Running time', 'time': 'Clock'}       # the running time is only there when it is asked for
+ORDER = 'cpu', 'ram', 'battery', 'uptime', 'date', 'time'         # from left to right, as in slstatus's config.h; the clock always stays
 
 
 def in_order(wish):
-    """All panels: first those in wish, then the others in their usual order."""
-    return [*wish, *(name for name in ORDER if name not in wish)]
+    """All panels as in wish; one that is not named there stands after the one that it usually follows."""
+    found = list(wish)
+    for i, name in enumerate(ORDER):
+        if name not in found:
+            found.insert(found.index(ORDER[i - 1]) + 1 if i else 0, name)
+    return found
 
 
-def text(hidden, date, seconds, order=()):
-    lines = ['hide %s' % name for name in PANELS if name in hidden]
+def text(hidden, date, seconds, order=(), uptime=False):
+    lines = ['hide %s' % name for name in PANELS if name in hidden] + ['show uptime'] * uptime
     if date != DATE:
         lines.append('date %s' % date)
     if not seconds:
@@ -30,8 +35,9 @@ def text(hidden, date, seconds, order=()):
     return '# Written by the Settings window.\n%s\n' % '\n'.join(lines) if lines else ''
 
 
-def use(hidden, date, seconds, order=()):
-    new = text(hidden, date, seconds, order)
+def use(*wish):
+    """wish: as in text()."""
+    new = text(*wish)
     if new:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
         with open(FILE + '.new', 'w') as f:

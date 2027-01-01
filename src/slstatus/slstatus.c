@@ -16,6 +16,7 @@ struct arg {
 	const char *fmt;
 	const char *args;
 	const char *name;
+	int shown;
 };
 
 char buf[1024];
@@ -119,7 +120,7 @@ main(int argc, char *argv[])
 		status[0] = '\0';
 		for (n = len = 0; n < LEN(args); n++) {
 			i = order[n];
-			if (choice_hidden(args[i].name))
+			if (choice_hidden(args[i].name, args[i].shown))
 				continue;
 			if (!(res = args[i].func(args[i].func == datetime ?
 			                         choice_format(args[i].name, args[i].args) : args[i].args)))

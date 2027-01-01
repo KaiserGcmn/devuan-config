@@ -11,7 +11,8 @@ COM =\
 	components/cpu\
 	components/datetime\
 	components/dnd\
-	components/ram
+	components/ram\
+	components/uptime
 
 all: slstatus
 

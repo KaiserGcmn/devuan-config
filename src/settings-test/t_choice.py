@@ -42,6 +42,22 @@ try:
     r.say(r.until(lambda: words() == full and re.search(r'DATE \d\d\.\d\d\.\d{4}\|TIME \d\d:\d\d:\d\d$', name()), 2) and
           r.until(lambda: not os.path.exists(r.config + '/slstatus.conf')) and r.chosen() == {}, 'all as before: %s' % name())
 
+    # ---- how long the computer has been on: only when it is asked for
+    r.press('switch', 'Running time')
+    r.say(r.until(lambda: words() == [*full[:-2], 'UP', *full[-2:]], 2) and r.chosen() == {'bar_uptime': True}, 'the running time stands after the battery: %s' % name())
+    with open('/proc/uptime') as f:
+        minutes = int(float(f.read().split()[0])) // 60
+    near = ['UP ' + ('%dh %02dm' % (m // 60, m % 60) if m < 1440 else '%dd %02dh' % (m // 1440, m // 60 % 24)) for m in (minutes - 1, minutes, minutes + 1)]
+    r.say(any(part in near for part in name().split('|')), 'and is right: %s' % near[1])
+    r.say(r.shows('How long the computer has been on, such as 3h 05m'), 'its line says what it is')
+    r.beside('Running time', 890, 17)
+    r.say(r.until(lambda: words() == [*full[:-2], 'DATE', 'UP', 'TIME'], 2), 'it has a place like the others: %s' % words())
+    r.beside('Running time', 865, 17)
+    r.say(r.until(lambda: words() == [*full[:-2], 'UP', *full[-2:]], 2), 'and goes back')
+    r.picture('uptime')
+    r.press('switch', 'Running time')
+    r.say(r.until(lambda: words() == full, 2) and r.until(lambda: r.chosen() == {}), 'off again, nothing is left: %s' % r.chosen())
+
     for _ in range(300):
         status.send_signal(signal.SIGUSR1)
         room.time.sleep(0.002)

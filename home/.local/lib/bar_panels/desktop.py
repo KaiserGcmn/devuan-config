@@ -32,7 +32,7 @@ DEFAULTS = {
     'tiles_hide': [],                           # tiles that quick settings leaves out
     **windows.DEFAULTS,                         # how dwm lays out the windows
     'text_scale': 100, 'terminal_size': 0, 'pointer_size': 0,      # %, points, pixels; 0 is what ~/.Xresources says
-    'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True, 'bar_order': [], 'bar_top': False,
+    'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True, 'bar_order': [], 'bar_uptime': False, 'bar_top': False,
     'bar_height': 0, 'bar_text': tagline.TEXT, 'bar_symbols': tagline.SYMBOLS,     # pixels, points, pixels; 0 is as the text needs it
     'pause_unplugged': True,                    # music and videos, when the headphones go (audio-leds reads it)
     'tag_colours': {},                          # number of the workspace: its colour in the bar (tagline.py)
@@ -45,7 +45,7 @@ LIMITS = {'repeat_delay': (150, 1000), 'repeat_rate': (5, 60), 'mouse_speed': (-
           'screen_off': (0, 240), **windows.LIMITS, **tagline.SIZES, 'bar_height': (0, tagline.SIZES['bar_height'][1])}
 LOCK_PARTS = {'month': 'Month', 'notifications': 'New notifications', 'battery': 'Battery', 'network': 'Network'}
 KEYBOARD, MOUSE, POPUPS = ('repeat_delay', 'repeat_rate'), *(tuple(k for k in DEFAULTS if k.startswith(word)) for word in ('mouse', 'popup'))
-BAR = 'bar_hide', 'bar_date', 'bar_seconds', 'bar_order'        # slstatus writes these
+BAR = 'bar_hide', 'bar_date', 'bar_seconds', 'bar_order', 'bar_uptime'       # slstatus writes these
 SIZE = tuple(tagline.SIZES)
 SIGNS = {'sign_quick': ('power', 'menu', 'tiles', 'dots', 'sliders', 'gear', 'system'),      # as in signs.py
          'sign_notif': ('bell', 'bubble', 'letter', 'tray', 'flag')}
@@ -208,7 +208,7 @@ def save(**changes):
         popups.use(*(None if wish[key] == DEFAULTS[key] else wish[key] for key in ('popup_place', 'popup_time')),
                    wish['popup_quiet'], wish['bar_top'], tagline.height(*(wish[key] for key in SIZE)))
     if set(changes) & set(BAR):
-        barline.use(wish['bar_hide'], wish['bar_date'], wish['bar_seconds'], wish['bar_order'])
+        barline.use(*(wish[key] for key in BAR))
     if set(changes) & {'tag_colours', 'bar_top', *SIZE, *windows.DEFAULTS}:
         tagline.use(wish['tag_colours'], wish['bar_top'], *(wish[key] for key in SIZE), more=windows.lines(wish))
     if set(changes) & set(prompt.DEFAULTS):

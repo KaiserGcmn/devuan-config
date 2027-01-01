@@ -19,6 +19,8 @@ name of the root window, where dwm reads it (`../dwm/panels.h`).
   discharging, `•` full or not charging on mains, `?` unknown). Mains is found by the type
   of the entries in /sys/class/power_supply, and so is the battery, whatever its name. A capacity
   outside 0-100 counts as unreadable. Without a battery there is no panel.
+- `components/uptime.c` (`uptime`): how long the computer has been on, `3h 05m` or `2d 03h`. Only with the line
+  `show uptime` in that file.
 - `components/ram.c` (`ram_perc`): the formula of htop (Shmem and SReclaimable).
 
 This source was recovered from the installed binary on 2026-12-22; the original was lost.

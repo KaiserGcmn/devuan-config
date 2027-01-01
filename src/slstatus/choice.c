@@ -2,6 +2,7 @@
  *
  * What the user chose in the Settings window: ~/.config/slstatus.conf, with lines such as
  *   hide cpu
+ *   show uptime
  *   date %a %d %b
  *   time %H:%M
  *   order time date battery ram cpu
@@ -16,7 +17,7 @@
 #define CHOICES 16
 
 static struct {
-	char word[8], name[16], value[64];      /* "hide" and a name, or "" and a name with its format */
+	char word[8], name[16], value[64];      /* "hide" or "show" and a name, or "" and a name with its format */
 } choice[CHOICES];
 static size_t choices;
 static char order[64];                          /* " time date ": the names from left to right */
@@ -45,8 +46,8 @@ choice_read(void)
 		*value++ = '\0';
 		if (!strcmp(line, "order")) {
 			snprintf(order, sizeof(order), " %.60s ", value);
-		} else if (!strcmp(line, "hide")) {
-			snprintf(choice[choices].word, sizeof(choice->word), "hide");
+		} else if (!strcmp(line, "hide") || !strcmp(line, "show")) {
+			snprintf(choice[choices].word, sizeof(choice->word), "%.4s", line);
 			snprintf(choice[choices].name, sizeof(choice->name), "%.15s", value);
 			choice[choices++].value[0] = '\0';
 		} else {
@@ -69,15 +70,16 @@ choice_place(const char *name)
 	return (found = strstr(order, word)) ? (int)(found - order) : -1;
 }
 
+/* shown: what it is when nothing was chosen. */
 int
-choice_hidden(const char *name)
+choice_hidden(const char *name, int shown)
 {
 	size_t i;
 
 	for (i = 0; name && i < choices; i++)
 		if (choice[i].word[0] && !strcmp(choice[i].name, name))
-			return 1;
-	return 0;
+			return choice[i].word[0] == 'h';
+	return !shown;
 }
 
 const char *
