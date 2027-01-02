@@ -67,7 +67,7 @@
 /* enums */
 enum { CurNormal, CurResize, CurMove, CurLast }; /* cursor */
 enum { SchemeNorm, SchemeSel, SchemeTitle, SchemeTagSel, SchemePanel, SchemePanelDim,
-       SchemePanelBright, SchemePanelAccent, SchemeGauge, SchemeClockHour,
+       SchemePanelBright, SchemePanelAccent, SchemeGauge,
        SchemeBatCharge, SchemeBatUse, SchemeBatLow,
        SchemeLoadLow, SchemeLoadMid, SchemeLoadHigh, SchemeAlert }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
@@ -1431,8 +1431,10 @@ propertynotify(XEvent *e)
 			break;
 		}
 		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
+			char before[sizeof c->name]; /* many programs set both names, one after the other */
+			strcpy(before, c->name);
 			updatetitle(c);
-			if (c == c->mon->sel)
+			if (c == c->mon->sel && strcmp(before, c->name))
 				drawbar(c->mon);
 		}
 		if (ev->atom == netatom[NetWMWindowType])
@@ -2243,9 +2245,9 @@ updategeom(void)
 			}
 		/* removed monitors if n > nn */
 		for (i = nn; i < n; i++) {
+			dirty = 1; /* also without windows: the tray may point to it */
 			for (m = mons; m && m->next; m = m->next);
 			while ((c = m->clients)) {
-				dirty = 1;
 				m->clients = c->next;
 				detachstack(c);
 				c->mon = mons;

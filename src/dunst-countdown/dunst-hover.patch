@@ -36,8 +36,8 @@
 +                        }
 +                        break;
 +                case LeaveNotify:
-+                        /* A click or a grab of another program is not the pointer going away. */
-+                        if (ev.xcrossing.window == win->xwin && ev.xcrossing.mode == NotifyNormal
++                        /* Also when another program grabs the pointer: where it goes then is not told. */
++                        if (ev.xcrossing.window == win->xwin && ev.xcrossing.mode != NotifyUngrab
 +                            && dunst_status_get().mouse_over) {
 +                                dunst_status(S_MOUSE_OVER, false);
 +                                wake_up();

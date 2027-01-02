@@ -37,7 +37,6 @@ static const char *colors[][3]      = {
 	[SchemePanelBright]   = { col_bright, col_panel,    col_line },
 	[SchemePanelAccent]   = { col_accent, col_panel,    col_accent },
 	[SchemeGauge]         = { col_accent, "#161C28",    col_line },    /* bg: the empty part */
-	[SchemeClockHour]     = { "#BCE2F8",  col_panel,    col_accent },
 	/* battery symbol and gauge; idle on mains uses SchemeTagSel's fg */
 	[SchemeBatCharge]     = { "#39FF14",  col_panel,    "#39FF14" },   /* charging */
 	[SchemeBatUse]        = { "#1E9E3A",  col_panel,    "#1E9E3A" },   /* in use */
