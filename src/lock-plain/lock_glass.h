@@ -29,6 +29,7 @@
 struct LockGlass {
   int x, y, w, h, mw, mh; /* the part shown, and its monitor */
   int rows;               /* of nodes */
+  int frame;              /* of the animation, counted from 1, that it was made of */
   uint16_t *nodes, *fresh; /* rows * GLASS_NODES * 3, in 1/256 of a level */
   float *work;
   cairo_surface_t *image, *server;
@@ -207,8 +208,8 @@ static inline void LockPaintNoGlass(cairo_t *cr, int w, int h) {
 /* Paint the column over the background. The surface is w x h pixels, its top
  * left corner is at (ox, oy) of a monitor of mw x mh pixels. */
 static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
-                                  cairo_surface_t *img, int mw, int mh, int ox,
-                                  int oy, int w, int h) {
+                                  cairo_surface_t *img, int frame, int mw, int mh,
+                                  int ox, int oy, int w, int h) {
   int from = 0, to = 0;
   w = MIN(w, COLUMN_W - ox);
   h = MIN(h, mh - oy);
@@ -237,10 +238,12 @@ static inline void LockPaintGlass(struct LockGlass *g, cairo_t *cr,
       return;
     }
   }
-  LockGlassNodes(g, img);
+  int known = frame >= 0 && g->frame == frame + 1;
+  if (!known) LockGlassNodes(g, img);
+  g->frame = frame + 1;
   const size_t row = GLASS_NODES * 3 * sizeof *g->nodes;
   int first = g->rows, last = -1;
-  for (int j = 0; j < g->rows; ++j) {
+  for (int j = 0; j < g->rows && !known; ++j) {
     if (memcmp((char *)g->nodes + j * row, (char *)g->fresh + j * row, row)) {
       if (first > j) first = j;
       last = j;

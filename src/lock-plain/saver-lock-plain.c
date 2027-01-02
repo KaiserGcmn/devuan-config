@@ -133,7 +133,7 @@ static void make_background(void) {
   cairo_t *cr = cairo_create(s);
   cairo_surface_t *img = LockLoadPicture();
   LockPaintBackground(cr, img, w, h, 0, 0);
-  LockPaintGlass(&glass, cr, img, w, h, 0, 0, w, h);
+  LockPaintGlass(&glass, cr, img, -1, w, h, 0, 0, w, h);
   LockGlassFree(&glass); /* it stays as it is */
   if (img) cairo_surface_destroy(img);
   cairo_destroy(cr);
@@ -192,9 +192,12 @@ static void draw_power(cairo_t *cr) {
   }
 }
 
+static time_t minute_drawn; /* the one that the clock shows */
+
 /* Everything but the background; returns whether the power buttons are on it. */
 static int draw_contents(cairo_t *cr) {
   time_t now = time(NULL);
+  minute_drawn = now / 60;
   struct tm tm;
   localtime_r(&now, &tm);
   char clock[16], date[32];
@@ -252,7 +255,7 @@ static void change_background(void) {
 static int draw_animation(cairo_t *cr, int i) {
   cairo_surface_t *behind = LockAnimGet(anim, LockGlassFrame(i));
   if (!behind) return 0;
-  LockPaintGlass(&glass, cr, behind, w, h, 0, 0, w, h);
+  LockPaintGlass(&glass, cr, behind, LockGlassFrame(i), w, h, 0, 0, w, h);
   cairo_surface_t *picture = LockAnimGet(anim, i);
   if (!picture) return 0;
   LockPaintBackground(cr, picture, w, h, 0, 0);
@@ -335,16 +338,9 @@ static int ms_to_next_minute(void) {
 }
 
 /* How long to sleep: until the minute or the frame changes. */
-static struct timespec next_wakeup(int *minute) {
+static struct timespec next_wakeup(void) {
   double wait = ms_to_next_minute() / 1000.0;
-  *minute = 1;
-  if (anim) {
-    double left = fmax(0, frame_until - monotonic());
-    if (left < wait) {
-      wait = left;
-      *minute = 0;
-    }
-  }
+  if (anim) wait = fmin(wait, fmax(0, frame_until - monotonic()));
   struct timespec ts = {(time_t)wait, (long)((wait - (time_t)wait) * 1e9)};
   return ts;
 }
@@ -420,11 +416,12 @@ int main(void) {
                             {black, POLLIN, 0}};
     XFlush(d);
     if (anim && frame_drawn == frame_shown && !prepare()) redraw();
-    int minute;
-    struct timespec wait = next_wakeup(&minute);
+    struct timespec wait = next_wakeup();
     int r = XPending(d) ? 1 : ppoll(fds, 5, &wait, NULL);
     if (r < 0 && errno != EINTR) quit(1);
     if (r == 0) { /* the minute changed, or it is time for the next frame */
+      /* Asked each time: a frame can be due in the moment after the full minute. */
+      int minute = time(NULL) / 60 != minute_drawn;
       if (minute) LockReadBattery(&info);
       present(render(minute));
       continue;

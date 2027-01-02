@@ -465,7 +465,7 @@ static cairo_surface_t *UiBackground(cairo_surface_t *target, size_t i, int w,
   struct UiGeom *g = &ui_geom[i];
   cairo_t *cr = cairo_create(ui_bg[i][k]);
   LockPaintBackground(cr, picture, g->mw, g->mh, g->wx, g->wy);
-  LockPaintGlass(&ui_glass[i], cr, picture, g->mw, g->mh, g->wx, g->wy, w, h);
+  LockPaintGlass(&ui_glass[i], cr, picture, frame, g->mw, g->mh, g->wx, g->wy, w, h);
   cairo_destroy(cr);
   cairo_surface_flush(ui_bg[i][k]);
   ui_bg_frame[i][k] = frame;
@@ -571,8 +571,13 @@ static void UiRender(void) {
               ui_pix_h[i], 0, 0);
   }
   XFlush(display);
-  if (ui_anim) { /* have the next frame ready when it is due */
-    int next = (LockAnimAt(ui_anim, now, &ui_anim_until) + 1) % ui_anim->count;
+  if (ui_anim) { /* have the next frame of the glass ready when it is due */
+    int last = LockAnimAt(ui_anim, now, &ui_anim_until);
+    if (last + 1 < ui_anim->count && LockGlassFrame(last + 1) == LockGlassFrame(last)) {
+      ui_anim_until += (ui_anim->frames[last + 1].end - ui_anim->frames[last].end) / 1000;
+      ++last;
+    }
+    int next = (last + 1) % ui_anim->count;
     for (size_t i = 0; i < num_windows && ui_anim; ++i) {
       if (ui_pix[i] == None) continue;
       cairo_surface_t *s = cairo_xlib_surface_create(
