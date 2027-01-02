@@ -76,10 +76,8 @@
 /usr/local/bin/dmenu_path
 /usr/local/bin/dmenu_run
 /usr/local/bin/dwm-*
-/usr/local/bin/expertbook-usbc-watch
 /usr/local/bin/spoofdpi-launch
 /usr/local/bin/usb-sounds
-/usr/local/libexec/audio-mute-state
 /usr/local/libexec/dwm-*
 /usr/local/libexec/expertbook-*
 /usr/local/libexec/nvme-shutdown-audit

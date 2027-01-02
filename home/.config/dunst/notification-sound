@@ -8,7 +8,7 @@ case "${DUNST_APP_NAME:-${1:-}}" in
 esac
 case "${DUNST_STACK_TAG:-}" in
     # usb-sounds already plays the charger sounds; the USB-C watcher asks for silence.
-    dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac|expertbook-usbc-watch) exit 0 ;;
+    dwm-volume|dwm-microphone|dwm-brightness|battery-power-ac) exit 0 ;;
 esac
 
 for command in dwm-sound flock dunstctl; do

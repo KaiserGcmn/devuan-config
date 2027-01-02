@@ -55,11 +55,9 @@ system/usr/local/bin/dwm-session
 system/usr/local/bin/dwm-sound
 system/usr/local/bin/dwm-volume
 system/usr/local/bin/usb-sounds
-system/usr/local/libexec/audio-mute-state
 system/usr/local/libexec/dwm-lock
 system/usr/local/libexec/dwm-lock-controls
 system/usr/local/libexec/dwm-lock-fingerprint-gate
-system/usr/local/libexec/dwm-session-extras
 system/usr/local/share/fonts
 system/usr/local/share/man
 system/usr/share/icons
@@ -181,7 +179,6 @@ system/etc/tlp.d
 system/etc/udev/rules.d/71-esp32-usb.rules
 system/etc/udev/rules.d/90-usb-no-autosuspend.rules
 system/etc/udev/rules.d/91-audio-leds.rules
-system/usr/local/bin/expertbook-usbc-watch
 system/usr/local/libexec/dwm-powerkey
 system/usr/local/libexec/expertbook-led-access
 system/usr/local/libexec/expertbook-ucsi-recover
