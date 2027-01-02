@@ -3,7 +3,8 @@
     event    ends when an entry is clicked, without an answer to the call
     show     ends when its menu is about to be shown, without an answer
     answer   answers the click first, then ends
-    silent   never answers the click and goes on (ends after 3 s)"""
+    silent   never answers the click and goes on (ends after 3 s)
+A second word is the name of its icon."""
 import os
 import sys
 
@@ -30,7 +31,7 @@ s, b = lambda t: GLib.Variant('s', t), lambda t: GLib.Variant('b', t)
 ENTRIES = {i: {'label': s(t), 'enabled': b(True), 'visible': b(True)} for i, t in enumerate(('First entry', 'Second entry', 'More', 'Quit'), 1)}
 ENTRIES[3]['children-display'] = s('submenu')
 ENTRIES[5] = {'label': s('Inside'), 'enabled': b(True), 'visible': b(True)}
-ITEM = {'Id': s('quitting'), 'Title': s('Quitting'), 'IconName': s('edit-undo'), 'Menu': GLib.Variant('o', '/menu'),
+ITEM = {'Id': s('quitting'), 'Title': s('Quitting'), 'IconName': s(sys.argv[2] if len(sys.argv) > 2 else 'edit-undo'), 'Menu': GLib.Variant('o', '/menu'),
         'ToolTip': GLib.Variant('(sa(iiay)ss)', ('', [], 'Quitting', '')), 'Version': GLib.Variant('u', 2), 'Status': s('normal'),
         'TextDirection': s('ltr'), 'IconThemePath': GLib.Variant('as', [])}
 

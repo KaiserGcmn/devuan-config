@@ -30,6 +30,7 @@ int main(string[] args) {
     }
 
     Gtk.init(ref args);
+    TrayWindow.start();
 
     var server = new ProxyServer();
     server.start();

@@ -1,4 +1,4 @@
-PKG = gtk+-3.0 gio-2.0 Dbusmenu-0.4 DbusmenuGtk3-0.4
+PKG = gtk+-3.0 gdk-x11-3.0 x11 gio-2.0 Dbusmenu-0.4 DbusmenuGtk3-0.4
 CPKG = dbusmenu-gtk3-0.4
 SRC = src/*.vala version.vala
 

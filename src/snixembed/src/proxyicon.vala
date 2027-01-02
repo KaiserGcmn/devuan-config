@@ -27,6 +27,7 @@ class ProxyIcon : Object {
         }
         if (closed) return;
 
+        TrayWindow.hold();
         icon = new Gtk.StatusIcon();
 
         changed_handler = item.changed.connect(property => {

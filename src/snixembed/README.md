@@ -27,7 +27,8 @@ disassembly).
 - `src/proxyserver.vala`: the old icon is closed when an item vanishes or registers again.
 - `src/statusnotifieritem.vala`: one icon update at a time (a later NewIcon gives one more
   round); if a property cannot be read the cached one is kept and the error logged once.
-- `version.vala`: `0.3.3-local3`.
+- `src/traywindow.vala`: GTK knows the window of the tray as long as snixembed runs (see below).
+- `version.vala`: `0.3.3-local4`.
 
 The crash of 2026-12-27: libdbusmenu-gtk leaves a destroyed menu connected to its D-Bus
 client, and a call without an answer keeps that client alive. A program that ended while its
@@ -36,6 +37,12 @@ once or later. `test/t_quit.py [PROGRAM]` plays this in a hidden display (it nee
 `../camera-test`, Xephyr and xdotool): when the program ended without an answer, local2
 crashed 4 times of 4 and local3 never in 8. "Unable to call event" in the log is no fault
 here: it says that a program gave no answer.
+
+The crash of 2027-01-02: GTK looks up the window of the tray when an icon begins to watch it and again when the
+icon goes. The answer had changed meanwhile, so it did not find what it had to take away and went on calling the
+freed icon with every X event. That did no harm until the memory was used again, hours later.
+`test/t_gone.py [PROGRAM [DISPLAY]]` empties freed memory at once (`test/wipe.c`): local3 crashes at the second
+program, local4 never. Keeping the icons for the next program instead gave some of them a wrong size.
 
 Some lines of these files carry line numbers into the log messages (`proxyicon.vala:24`,
 `:148`, `statusnotifieritem.vala:120`); moving them changes only that number.
