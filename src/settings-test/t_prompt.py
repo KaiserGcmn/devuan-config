@@ -1,9 +1,11 @@
 """The Terminal page of the settings window: what bash writes before a command. ~/.bashrc reads
 the choices before each prompt, so a terminal that is open follows; the example on the page is what bash writes."""
+import getpass
 import os
 import pty
 import re
 import select
+import socket
 import subprocess
 import time
 
@@ -11,6 +13,7 @@ import room
 
 r = room.Room(299)
 r.env.update(USER=os.environ.get('USER', ''), PROMPT_COMMAND='')
+USER, HOST = getpass.getuser(), socket.gethostname().split('.')[0]
 FOLDER = r.home + '/Documents/projects/website/src/pages'
 ASK = '''
 import sys
@@ -66,7 +69,7 @@ try:
     first = written(terminal)
     r.say(first.count('❯') == 1 and len(first) < 200, 'quiet: a terminal opens with nothing but this: %r' % first)
     r.page('terminal')
-    same('as it is without a choice', '/☾★ ~/.../projects/website/src/pages (\ue0a0 main) ❯ ')
+    same('as it is without a choice', '/%s ~/.../projects/website/src/pages (\ue0a0 main) ❯ ' % HOST)
     r.picture('terminal')
     for name in ('Date', 'Name of the computer', 'Branch of git'):
         r.press('switch', name)
@@ -75,22 +78,22 @@ try:
     for button in ('·', '➜', 'Last 2', 'Two'):
         r.press('button', button)
     r.say(r.until(lambda: r.read('.config/bash-prompt.conf').split('\n')[1:] == ['hide date host git', 'between ·', 'mark ➜', 'folders 2', 'lines 2', 'quiet', '']), 'the file: %r' % r.read('.config/bash-prompt.conf'))
-    same('another form', '·☾★ ~/.../src/pages\n➜ ')
+    same('another form', '%s ~/.../src/pages\n➜ ' % USER)
     os.write(terminal, b'\n')
     now = written(terminal)
-    r.say(now.endswith('·☾★ ~/.../src/pages\r\n➜ '), 'the open terminal has it with its next line: %r' % now)
+    r.say(now.endswith('%s ~/.../src/pages\r\n➜ ' % USER), 'the open terminal has it with its next line: %r' % now)
     r.picture('terminal-2')
     r.press('button', 'Space')
     r.press('button', 'Only this one')
     r.press('button', 'One')
-    same('and another', ' ☾★ pages ➜ ')
+    same('and another', ' %s pages ➜ ' % USER)
     red = lambda before: '229;100;110' in bash(before)[0]
     r.say(not red('false'), 'no red mark by itself')
     r.press('switch', 'Red mark after an error')
     r.say(r.until(lambda: r.chosen().get('prompt_red')) and red('false') and not red('true'), 'a red one after an error only')
-    for name in ('Time', 'Your name', 'Flag'):
+    for name in ('Time', 'Your name'):
         r.press('switch', name)
-    same('only the folder', '!☾')
+    same('only the folder', '!' + USER)
     r.say(example() == 'pages ➜ ', 'nothing is left before it')
     r.press('switch', 'The logo and this computer')
     r.say(r.until(lambda: 'prompt_greeting' not in r.chosen() and 'quiet' not in r.read('.config/bash-prompt.conf')), 'the logo is written again')
@@ -103,6 +106,10 @@ try:
             f.write(line + '\n')
         said, wrong = bash()
         r.say(said and not wrong and not any('hacked' in os.listdir(f) for f in (r.home, FOLDER)), 'nonsense: %r' % line)
+    with open(r.config + '/bash-prompt.conf', 'w') as f:
+        f.write('hide date flag\n')             # from the time when there was a flag
+    said, wrong = bash()
+    r.say(re.match(r'\d\d:\d\d/', plain(said)) and '☾' not in said and not wrong, 'a part that is no longer there does no harm: %r' % plain(said))
     os.remove(r.config + '/bash-prompt.conf')
     said, wrong = bash(term='linux')
     r.say('\x1b' not in said and plain(said).endswith('(main) $ ') and not wrong, 'a terminal without these colours: %r' % said)

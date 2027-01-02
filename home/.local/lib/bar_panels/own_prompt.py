@@ -12,7 +12,7 @@ GREY = r'\[\e[0;38;2;${__ui_dim}m\]'
 PARTS = {
     'date': ('Date', r'\[\e[0;38;2;${__ui_soft}m\]\D{%d.%m.%Y}'), 'time': ('Time', r'\[\e[0;38;2;${__ui_soft}m\]\D{%H:%M}'),
     'user': ('Your name', r'\[\e[1;38;2;${__ui_accent}m\]\u'), 'host': ('Computer', r'\[\e[0;38;2;${__ui_accent2}m\]\h'),
-    'flag': ('Flag', '${__ps_flag_now}'), 'folder': ('Folder', r'\[\e[1;38;2;${__ui_text}m\]\w'), 'git': ('Branch', '${__ps_git}'),
+    'folder': ('Folder', r'\[\e[1;38;2;${__ui_text}m\]\w'), 'git': ('Branch', '${__ps_git}'),
     'mark': ('Mark', '${__ps_mark}')}
 INKS = {
     'accent': ('Accent', r'\[\e[0;38;2;${__ui_accent}m\]'), 'grey': ('Grey', GREY), 'white': ('White', r'\[\e[0;38;2;${__ui_text}m\]'),
@@ -21,7 +21,7 @@ INKS = {
 WORD = re.compile(r'(?<!\$)\{(\w+|#[0-9a-fA-F]{6})\}')          # ${name} belongs to bash
 FOLDER = '/you/Documents/projects/website/src/pages'       # of the example
 RUN = r'''
-__ps_flag_now=$'\e[0;48;2;227;10;23;1;38;2;255;255;255m☾★\e[0m' __ps_status=0
+__ps_status=0
 __ps_git=$' \e[0;38;2;'"$__ui_dim"$'m(\e[0;38;2;'"$__ui_accent2"$'m\uE0A0 main\e[0;38;2;'"$__ui_dim"$'m)\e[0m'
 __ps_mark=$'\e[1;38;2;'"$__ui_accent"$'m'"$2"$'\e[0m'
 HOME=/you PWD=$3 PROMPT_DIRTRIM=$4
@@ -68,15 +68,15 @@ def clean(text):
         quoted = re.match(r'''\$?(['"])(.*)\1\s*([#;].*)?$''', line)
         if quoted:
             line = quoted[2] if quoted[1] == "'" else re.sub(r'\\([\\$"`])', r'\1', quoted[2])
-    return ''.join(c for c in line if c.isprintable())[:prompt.LONGEST]
+    return ''.join(c for c in line if prompt.printable(c))[:prompt.LONGEST]
 
 
 def run(form, wish):
-    """What bash makes of a PS1: (text, complaints). No program is found there, so none is started."""
+    """What bash makes of a PS1: (text, complaints). -r: a command in it cannot start a program nor write a file there."""
     env = {'PATH': '/nonexistent', 'LC_ALL': 'C.UTF-8', 'USER': getpass.getuser(),
            **{'__ui_' + name: colour for name, colour in prompt.colours().items()}}
     try:
-        done = subprocess.run(['/bin/bash', '--norc', '--noprofile', '-c', RUN, 'bash', form.replace('$?', '${__ps_status}'),
+        done = subprocess.run(['/bin/bash', '--norc', '--noprofile', '-r', '-c', RUN, 'bash', form.replace('$?', '${__ps_status}'),
                                wish['prompt_mark'], FOLDER, str(wish['prompt_folders'])],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=2, env=env)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
@@ -117,7 +117,7 @@ def pieces(text):
     text = re.sub(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)|[\x01\x02\r\x07]', '', text)        # the first: the title of the window
     for i, part in enumerate(re.split(r'\x1b\[([\d;]*)([A-Za-z])', text)):
         if i % 3 == 0:
-            part = ''.join(c for c in part if c == '\n' or c.isprintable() or '\ue000' <= c <= '\uf8ff')
+            part = ''.join(c for c in part if c == '\n' or prompt.printable(c))
             if part:
                 found.append((part, *((ground or '#000000', ink or '#d1d7dd') if turned else (ink or '#d1d7dd', ground)), bold))
         elif i % 3 == 1:

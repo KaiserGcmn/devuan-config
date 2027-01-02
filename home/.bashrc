@@ -47,18 +47,10 @@ case "$TERM" in
     *) __ps_color= ;;
 esac
 
-# Turkish flag in the prompt. urxvt cannot join the two regional-indicator
-# letters of the flag emoji into one glyph, so it gets a small flag of its own:
-# white crescent and star on flag red, two cells wide like the emoji.
-case "$TERM" in
-    rxvt*) __ps_flag='☾★' __ps_flag_look='\[\e[0;48;2;227;10;23;1;38;2;255;255;255m\]' ;;
-    *)     __ps_flag='🇹🇷' __ps_flag_look= ;;
-esac
-
 # What the prompt shows is chosen on the Terminal page of the settings window, which writes
 # this file. It is looked at before each prompt, without starting a program, so terminals
 # that are open follow. Without the file the prompt is as set here.
-#   hide date time user host flag git     leave these out
+#   hide date time user host git          leave these out
 #   between ·       stands between the parts; alone: a space
 #   mark ➜          stands before the command; a root shell keeps the classic #
 #   folders 2       so many of the last folders, 0 for all
@@ -66,7 +58,7 @@ esac
 #   red             the mark is red after a command that failed
 #   quiet           no fastfetch when a terminal opens
 #   own \u \w \$     a PS1 of your own in place of all parts, where the terminal has colours. It can
-#                   have ${__ps_git}, ${__ps_mark}, ${__ps_flag_now} and the colours ${__ui_...} in it
+#                   have ${__ps_git}, ${__ps_mark} and the colours ${__ui_...} in it
 __ps_file=${XDG_CONFIG_HOME:-$HOME/.config}/bash-prompt.conf __ps_seen=none
 
 __ps_choices() {
@@ -91,7 +83,6 @@ __ps_choices() {
     done <<< "$now"
     [ "$EUID" -eq 0 ] && __ps_sym='#'
     [ "$PROMPT_DIRTRIM" = 1 ] && folder='\W'
-    __ps_flag_now=$'\001\e[0m\002'${__ps_flag_look:+$'\001\e[0;48;2;227;10;23;1;38;2;255;255;255m\002'}$__ps_flag
     if [ -n "$__ps_own" ]; then
         __ps_form=$__ps_own __ps_lines=
         [[ $__ps_own == *'${__ps_git}'* ]] || __ps_hide_git=1
@@ -100,7 +91,7 @@ __ps_choices() {
     [[ $hide == *' git '* ]] && __ps_hide_git=1
     between=${between//[\\\$\`]/}              # the form is read like PS1
     __ps_form=
-    for part in date time user host flag; do
+    for part in date time user host; do
         [[ $hide == *" $part "* ]] && continue
         [ -n "$__ps_form" ] && __ps_form+=${__ps_color:+"\[\e[0;38;2;${__ui_dim}m\]"}$between
         case $part in
@@ -108,15 +99,8 @@ __ps_choices() {
             time) look="0;38;2;$__ui_soft"     value='\D{%H:%M}' ;;
             user) look="1;38;2;$__ui_accent"   value='\u' ;;
             host) look="0;38;2;$__ui_accent2"  value='\h' ;;
-            flag) look=                        value=$__ps_flag ;;
         esac
-        if [ -z "$__ps_color" ]; then
-            __ps_form+=$value
-        elif [ -n "$look" ]; then
-            __ps_form+="\[\e[${look}m\]$value"
-        else
-            __ps_form+="$off$__ps_flag_look$value${__ps_flag_look:+$off}"
-        fi
+        __ps_form+=${__ps_color:+"\[\e[${look}m\]"}$value
     done
     [ -n "$__ps_form" ] && __ps_form+=' '
     __ps_form+=${__ps_color:+"\[\e[1;38;2;${__ui_text}m\]"}$folder${__ps_color:+$off}

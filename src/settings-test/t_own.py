@@ -65,7 +65,7 @@ try:
     parts = bash()
     r.page('terminal')
     r.press('button', 'My own')
-    r.say(r.until(lambda: own() == '{date}/{time}/{user}/{host}/{flag} {folder}{git} {mark} '), 'it starts with the parts: %s' % own())
+    r.say(r.until(lambda: own() == '{date}/{time}/{user}/{host} {folder}{git} {mark} '), 'it starts with the parts: %s' % own())
     # without the date and the time, as a minute can begin meanwhile
     r.say(plain(bash()).split('/', 2)[2] == plain(parts).split('/', 2)[2] == example().split('/', 2)[2], 'and looks the same: %r' % plain(bash()))
     r.picture('own')

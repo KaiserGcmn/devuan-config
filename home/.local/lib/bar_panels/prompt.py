@@ -12,8 +12,7 @@ from . import choices
 FILE = os.path.join(choices.CONFIG, 'bash-prompt.conf')
 BASHRC = os.path.expanduser('~/.bashrc')
 COLOURS = os.path.join(choices.CONFIG, 'appearance', 'prompt.sh')       # written by the command appearance
-PARTS = {'date': 'Date', 'time': 'Time', 'user': 'Your name', 'host': 'Name of the computer', 'flag': 'Flag',
-         'git': 'Branch of git'}                # in the order in which they stand there
+PARTS = {'date': 'Date', 'time': 'Time', 'user': 'Your name', 'host': 'Name of the computer', 'git': 'Branch of git'}      # in the order in which they stand there
 BETWEEN = {'/': '/', '·': '·', '|': '|', '': 'Space'}
 MARKS = '❯', '$', '➜', 'λ', '»'
 FOLDERS = {0: 'All', 4: 'Last 4', 2: 'Last 2', 1: 'Only this one'}
@@ -22,13 +21,18 @@ DEFAULTS = {'prompt_hide': [], 'prompt_between': '/', 'prompt_mark': '❯', 'pro
 LONGEST = 2000          # letters of an own one
 
 
+def printable(c):
+    """Also the signs of the terminal's letters, such as the branch of git, which Python does not know."""
+    return c.isprintable() or '\ue000' <= c <= '\uf8ff'
+
+
 def valid(key, value):
     if key == 'prompt_hide':
-        return isinstance(value, list) and all(isinstance(name, str) and name in PARTS for name in value)
+        return isinstance(value, list) and all(isinstance(name, str) for name in value)     # also one that is no longer there
     if type(value) is not type(DEFAULTS[key]):
         return False
     if key == 'prompt_own':
-        return len(value) <= LONGEST and value.isprintable()
+        return len(value) <= LONGEST and all(map(printable, value))
     return value in {'prompt_between': BETWEEN, 'prompt_mark': MARKS, 'prompt_folders': FOLDERS, 'prompt_lines': (1, 2),
                      'prompt_form': ('parts', 'own')}.get(key, (True, False))
 
@@ -80,7 +84,7 @@ def example(wish, folder='~/Documents/projects/website/src/pages', branch='main'
     colour = {name: '#%02x%02x%02x' % tuple(min(255, int(n)) for n in value.split(';')) for name, value in colours().items()}
     now = {'date': (time.strftime('%d.%m.%Y'), colour['soft'], None, False), 'time': (time.strftime('%H:%M'), colour['soft'], None, False),
            'user': (getpass.getuser(), colour['accent'], None, True),
-           'host': (socket.gethostname().split('.')[0], colour['accent2'], None, False), 'flag': ('☾★', '#ffffff', '#e30a17', True)}
+           'host': (socket.gethostname().split('.')[0], colour['accent2'], None, False)}
     parts = []
     for name in now:
         if name not in wish['prompt_hide']:

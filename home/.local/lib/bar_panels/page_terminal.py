@@ -8,10 +8,10 @@ from .common import esc     # noqa: E402
 from .ui import margins, set_class, styled, text_label     # noqa: E402
 
 ICONS = {'date': 'x-office-calendar-symbolic', 'time': 'preferences-system-time-symbolic', 'user': 'avatar-default-symbolic',
-         'host': 'computer-symbolic', 'flag': 'preferences-desktop-locale-symbolic', 'git': 'network-server-symbolic'}
+         'host': 'computer-symbolic', 'git': 'network-server-symbolic'}
 ABOUT = {'date': 'The day on which the prompt appeared', 'time': 'When the prompt appeared, so you see later when a command ended',
          'user': 'Who you are here. Useful if you also work as root', 'host': 'Useful with ssh, where the terminals of several computers look alike',
-         'flag': 'A small Turkish flag', 'git': 'In a folder of git, the branch you are on. * with changes, ↑ commits to send, ↓ commits to fetch'}
+         'git': 'In a folder of git, the branch you are on. * with changes, ↑ commits to send, ↓ commits to fetch'}
 
 
 class TerminalPage:
