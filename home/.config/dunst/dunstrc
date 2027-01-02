@@ -2,7 +2,7 @@
     follow = keyboard
     origin = top-right
     offset = (16, 16)
-    width = 360
+    width = 368
     height = (0, 240)
     notification_limit = 6
     indicate_hidden = yes
@@ -12,12 +12,12 @@
 
     font = Maple Mono 10
     # App name (small), summary, body.
-    format = "<span foreground='#8796a0' font_desc='Maple Mono 9'>%a</span>\n<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<span foreground='#8796a0' font_desc='Maple Mono 9'>%a</span>\n<b>%s</b>\n<span foreground='#a9bbc5'>%b</span>"
     ellipsize = end
     padding = 14
-    horizontal_padding = 16
-    text_icon_padding = 12
-    line_height = 2
+    horizontal_padding = 18
+    text_icon_padding = 14
+    line_height = 3
     frame_width = 1
     frame_color = "#3c4247"
     corner_radius = 10
@@ -40,8 +40,9 @@
     progress_bar_min_width = 300
     progress_bar_max_width = 400
     progress_bar_corner_radius = 2
-    # Countdown bar (local dunst build): fills along the bottom edge until the timeout.
+    # Countdown bar (local dunst build): a thin line under the text that fills until the timeout.
     countdown_bar_height = 2
+    countdown_bar_offset = 6
 
     mouse_left_click = close_current
     mouse_right_click = close_all
@@ -54,13 +55,13 @@
     background = "#121519"
     foreground = "#c0c6cb"
     highlight = "#5e6a73"
-    frame_color = "#2b3034"
+    frame_color = "#3c4247"
     timeout = 5s
 
 [urgency_normal]
     background = "#121519"
-    foreground = "#dcdfe3"
-    highlight = "#bce2f8, #508fec, #2c47a0"
+    foreground = "#e2e4e8"
+    highlight = "#a9bbc5"
     timeout = 8s
 
 [urgency_critical]
@@ -78,9 +79,9 @@
 # Volume, microphone and brightness keys.
 [osd]
     appname = "^dwm-(volume|brightness)$"
-    foreground = "#dcdfe3"
+    foreground = "#e2e4e8"
     frame_color = "#3c4247"
-    highlight = "#bce2f8, #508fec, #2c47a0"
+    highlight = "#6baaee"
     format = "<b>%s</b>"
     alignment = left
     word_wrap = false
@@ -92,11 +93,13 @@
     # Above dwm-dnd's pause level 60: key feedback shows in do-not-disturb.
     override_pause_level = 80
 
+# One line: icon, bar, number. The bar stands in place of the tab (&#9;) in the format.
 [volume]
     appname = "^dwm-volume$"
     stack_tag = "^dwm-volume$"
-    format = "<b>Volume</b>&#9;<span foreground='#a9bbc5'>%n%%</span>"
+    format = "&#9;<span foreground='#dcdfe3'>%n%%</span>"
     new_icon = ~/.config/dunst/icons/audio.svg
+    progress_bar_inline = yes
 
 [volume-muted]
     appname = "^dwm-volume$"
@@ -119,18 +122,19 @@
 [brightness]
     appname = "^dwm-brightness$"
     stack_tag = "^dwm-brightness$"
-    format = "<b>Brightness</b>&#9;<span foreground='#a9bbc5'>%n%%</span>"
+    format = "&#9;<span foreground='#dcdfe3'>%n%%</span>"
     new_icon = ~/.config/dunst/icons/brightness.svg
+    progress_bar_inline = yes
 
 # Battery and charger alerts still show in do-not-disturb. The icon and the
 # progress bar carry the dwm bar battery state colour.
 [power]
     appname = "^battery-alerts$"
     override_pause_level = 80
-    foreground = "#dcdfe3"
+    foreground = "#e2e4e8"
     frame_color = "#3c4247"
     highlight = "#41494e, #d8dbde"
-    format = "<b>%s</b>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#a9bbc5'>%b</span>"
 
 [power-low]
     appname = "^battery-alerts$"
@@ -164,7 +168,7 @@
     foreground = "#fff1f2"
     frame_color = "#ff4050"
     highlight = "#7a1422, #ff4050"
-    format = "<span foreground='#ff4050'><b>%s</b></span>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<span foreground='#ff4050'><b>%s</b></span>&#9;<span foreground='#a9bbc5'>%n%%</span>\n<span foreground='#a9bbc5'>%b</span>"
 
 # Do-not-disturb (dwm-dnd, Alt+N) sets pause level 60: anything below waits.
 [dnd-critical]
@@ -173,7 +177,7 @@
 
 [dwm-dnd]
     appname = "^dwm-dnd$"
-    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>\n<span foreground='#a9bbc5'>%b</span>"
     override_pause_level = 80
     history_ignore = yes
     set_transient = yes
@@ -187,7 +191,7 @@
 [power-mode]
     appname = "^power-mode$"
     msg_urgency = low
-    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>\n<span foreground='#a9bbc5'>%b</span>"
     override_pause_level = 80
     history_ignore = yes
     set_transient = yes
@@ -205,7 +209,7 @@
 # The timer of the clock window (bar-panel). It stays until it is clicked.
 [timer]
     appname = "^clock-timer$"
-    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>\n<span foreground='#a9bbc5'>%b</span>"
     override_pause_level = 80
     countdown_bar = no
     timeout = 0
@@ -214,7 +218,7 @@
 # Reminders of the plans in the calendar window (bar-panel). They stay until they are clicked.
 [plan]
     appname = "^calendar-plan$"
-    format = "<b>%s</b>\n<span foreground='#c0c6cb'>%b</span>"
+    format = "<b>%s</b>\n<span foreground='#a9bbc5'>%b</span>"
     override_pause_level = 80
     countdown_bar = no
     timeout = 0

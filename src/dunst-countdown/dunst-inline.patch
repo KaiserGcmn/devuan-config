@@ -1,0 +1,327 @@
+--- a/src/draw.c
++++ b/src/draw.c
+@@ -239,6 +239,19 @@ static bool have_progress_bar(const struct colored_layout *cl)
+                         !cl->is_xmore);
+ }
+ 
++/** The bar stands in the line of the text, in place of its tab, and needs no height of its own. */
++static bool progress_bar_is_inline(const struct colored_layout *cl)
++{
++        return have_progress_bar(cl) && cl->n->progress_bar_inline;
++}
++
++/** What a bar below the text adds to the height of a notification. */
++static int get_progress_bar_height(const struct colored_layout *cl)
++{
++        return have_progress_bar(cl) && !progress_bar_is_inline(cl)
++                ? settings.progress_bar_height + settings.padding : 0;
++}
++
+ static void get_text_size(PangoLayout *l, int *w, int *h, double scale) {
+         pango_layout_get_pixel_size(l, w, h);
+         // scale the size down, because it may be rendered at higher DPI
+@@ -286,7 +299,7 @@ static void layout_setup(struct colored_layout *cl, int width, int height, doubl
+         int horizontal_padding = get_horizontal_text_icon_padding(cl->n);
+         int icon_width = cl->icon ? get_icon_width(cl->icon, scale) + horizontal_padding : 0;
+         int text_width = width - 2 * settings.h_padding - (cl->n->icon_position == ICON_TOP ? 0 : icon_width);
+-        int progress_bar_height = have_progress_bar(cl) ? settings.progress_bar_height + settings.padding : 0;
++        int progress_bar_height = get_progress_bar_height(cl);
+         int max_text_height = MAX(0, settings.height.max - progress_bar_height - 2 * settings.padding);
+         layout_setup_pango(cl->l, text_width, max_text_height, cl->n->word_wrap, cl->n->ellipsize, cl->n->alignment);
+ }
+@@ -309,7 +322,7 @@ static struct dimensions calculate_notification_dimensions(struct colored_layout
+         int horizontal_padding = get_horizontal_text_icon_padding(cl->n);
+         int icon_width = cl->icon? get_icon_width(cl->icon, scale) + horizontal_padding : 0;
+         int icon_height = cl->icon? get_icon_height(cl->icon, scale) : 0;
+-        int progress_bar_height = have_progress_bar(cl) ? settings.progress_bar_height + settings.padding : 0;
++        int progress_bar_height = get_progress_bar_height(cl);
+ 
+         int vertical_padding;
+         if (cl->n->hide_text) {
+@@ -508,9 +521,7 @@ static int layout_get_height(struct colored_layout *cl, double scale)
+         if (cl->icon)
+                 h_icon = get_icon_height(cl->icon, scale);
+ 
+-        if (have_progress_bar(cl)) {
+-                h_progress_bar = settings.progress_bar_height + settings.padding;
+-        }
++        h_progress_bar = get_progress_bar_height(cl);
+ 
+         return (cl->n->icon_position == ICON_TOP && cl->n->icon)
+                 ? h_icon + h_text + h_progress_bar + vertical_padding
+@@ -801,6 +812,38 @@ static int get_first_lines_height(PangoLayout *l, int lines, double scale)
+         return end / PANGO_SCALE / scale;
+ }
+ 
++/**
++ * Where a bar in the line of the text begins and how wide it is: from the text before the tab
++ * to the number behind it, which always gets the room of "100%".
++ *
++ * @return the width, 0 when the text has no tab and so no place for a bar
++ */
++static int get_inline_progress_bar(struct colored_layout *cl, int width, int text_x, int *x, double scale)
++{
++        const char *text = pango_layout_get_text(cl->l);
++        const char *tab = strchr(text, '\t');
++        if (!tab)
++                return 0;
++
++        const int gap = get_horizontal_text_icon_padding(cl->n);
++        *x = text_x;
++        if (tab > text) {
++                PangoRectangle pos;
++                pango_layout_index_to_pos(cl->l, tab - text, &pos);
++                *x += pos.x / PANGO_SCALE / scale + gap;
++        }
++
++        int number_width = 0;
++        PangoLayout *number = pango_layout_copy(cl->l);
++        pango_layout_set_attributes(number, NULL);
++        pango_layout_set_width(number, -1);
++        pango_layout_set_text(number, "100%", -1);
++        get_text_size(number, &number_width, NULL, scale);
++        g_object_unref(number);
++
++        return MAX(0, width - settings.h_padding - number_width - gap - *x);
++}
++
+ static void render_content(cairo_t *c, struct colored_layout *cl, int width, int height, double scale)
+ {
+         // Redo layout setup, while knowing the width. This is to make
+@@ -808,10 +851,7 @@ static void render_content(cairo_t *c, struct colored_layout *cl, int width, int
+         layout_setup(cl, width, height, scale);
+ 
+         // NOTE: Includes paddings!
+-        int h_without_progress_bar = height;
+-        if (have_progress_bar(cl)) {
+-                h_without_progress_bar -= settings.progress_bar_height + settings.padding;
+-        }
++        int h_without_progress_bar = height - get_progress_bar_height(cl);
+ 
+         int text_h = 0;
+         if (!cl->n->hide_text) {
+@@ -899,7 +939,18 @@ static void render_content(cairo_t *c, struct colored_layout *cl, int width, int
+                              progress_width_2 = progress_width_without_frame - 1,
+                              progress_width_scaled = (progress_width + 1) * scale;
+ 
+-                switch (cl->n->progress_bar_alignment) {
++                if (progress_bar_is_inline(cl)) {
++                        int x = 0;
++                        progress_width = get_inline_progress_bar(cl, width, text_x, &x, scale);
++                        if (progress_width <= 2 * frame_width + 1)
++                                return;
++                        progress_width_without_frame = progress_width - 2 * frame_width;
++                        progress_width_1 = progress_width_without_frame * progress / 100;
++                        progress_width_2 = progress_width_without_frame - 1;
++                        progress_width_scaled = (progress_width + 1) * scale;
++                        frame_x = x;
++                        frame_y = (height - settings.progress_bar_height) / 2;
++                } else switch (cl->n->progress_bar_alignment) {
+                         case PANGO_ALIGN_LEFT:
+                              frame_x = settings.h_padding;
+                              break;
+@@ -954,6 +1005,20 @@ static void render_content(cairo_t *c, struct colored_layout *cl, int width, int
+         }
+ }
+ 
++/** A filled line; end is the radius of its ends. */
++static void draw_line(cairo_t *c, double x, double y, double width, double height, double end)
++{
++        cairo_new_path(c);
++        if (end > 0) {
++                cairo_arc(c, x + end, y + height / 2, end, M_PI / 2, 3 * M_PI / 2);
++                cairo_arc(c, x + width - end, y + height / 2, end, -M_PI / 2, M_PI / 2);
++                cairo_close_path(c);
++        } else {
++                cairo_rectangle(c, x, y, width, height);
++        }
++        cairo_fill(c);
++}
++
+ static void render_countdown(cairo_t *c, struct colored_layout *cl, int width, int height, double scale)
+ {
+         const struct notification *n = cl->n;
+@@ -963,15 +1028,18 @@ static void render_countdown(cairo_t *c, struct colored_layout *cl, int width, i
+         double frac = (double)(time_monotonic_now() - n->start) / (double)n->timeout;
+         frac = CLAMP(frac, 0.0, 1.0);
+ 
++        // Along the edge, or inside the card under the text.
++        const bool inside = settings.countdown_bar_offset > 0;
+         double bar_h = settings.countdown_bar_height * scale;
+-        double bar_y = height * scale - bar_h;
+-        double bar_w = width * scale;
++        double bar_x = inside ? settings.h_padding * scale : 0;
++        double bar_y = (height - settings.countdown_bar_offset) * scale - bar_h;
++        double bar_w = width * scale - 2 * bar_x;
++        double end = inside ? bar_h / 2 : 0;            // round ends
+ 
+         // track: the frame colour, faint
+         cairo_set_source_rgba(c, COLOR(cl, frame.r), COLOR(cl, frame.g), COLOR(cl, frame.b),
+                               0.28 * COLOR(cl, frame.a));
+-        cairo_rectangle(c, 0, bar_y, bar_w, bar_h);
+-        cairo_fill(c);
++        draw_line(c, bar_x, bar_y, bar_w, bar_h, end);
+ 
+         if (frac <= 0)
+                 return;
+@@ -980,13 +1048,13 @@ static void render_countdown(cairo_t *c, struct colored_layout *cl, int width, i
+         if (COLOR(cl, highlight) != NULL) {
+                 cairo_matrix_t matrix;
+                 cairo_matrix_init_scale(&matrix, 1.0 / bar_w, 1.0);
++                cairo_matrix_translate(&matrix, -bar_x, 0);
+                 cairo_pattern_set_matrix(COLOR(cl, highlight->pattern), &matrix);
+                 cairo_set_source(c, COLOR(cl, highlight->pattern));
+         } else {
+                 cairo_set_source_rgba(c, COLOR(cl, frame.r), COLOR(cl, frame.g), COLOR(cl, frame.b), COLOR(cl, frame.a));
+         }
+-        cairo_rectangle(c, 0, bar_y, bar_w * frac, bar_h);
+-        cairo_fill(c);
++        draw_line(c, bar_x, bar_y, MAX(bar_w * frac, 2 * end), bar_h, end);
+ }
+ 
+ static struct dimensions layout_render(cairo_surface_t *srf,
+--- a/src/notification.c
++++ b/src/notification.c
+@@ -470,6 +470,7 @@ struct notification *notification_create(void)
+         n->transient = false;
+         n->progress = -1;
+         n->countdown_bar = true;
++        n->progress_bar_inline = false;
+         n->word_wrap = true;
+         n->ellipsize = PANGO_ELLIPSIZE_MIDDLE;
+         n->alignment = PANGO_ALIGN_LEFT;
+--- a/src/notification.h
++++ b/src/notification.h
+@@ -107,6 +107,7 @@ struct notification {
+         bool transient;     /**< timeout albeit user is idle */
+         int progress;       /**< percentage (-1: undefined) */
+         int countdown_bar;  /**< draw the timeout countdown bar (rule: countdown_bar) */
++        int progress_bar_inline;  /**< the progress bar stands in the line of the text (rule: progress_bar_inline) */
+         int history_ignore; /**< push to history or free directly */
+         int skip_display;   /**< insert notification into history, skipping initial waiting and display */
+ 
+--- a/src/rules.c
++++ b/src/rules.c
+@@ -58,6 +58,7 @@ void rule_apply(struct rule *r, struct notification *n, bool save)
+         RULE_APPLY(icon_position, -1);
+         RULE_APPLY(override_pause_level, -1);
+         RULE_APPLY(countdown_bar, -1);
++        RULE_APPLY(progress_bar_inline, -1);
+ 
+         if (COLOR_VALID(r->fg)) {
+                 if (save && !COLOR_VALID(n->original->fg)) n->original->fg = n->colors.fg;
+--- a/src/rules.h
++++ b/src/rules.h
+@@ -68,6 +68,7 @@ struct rule {
+         bool enabled;
+         int progress_bar_alignment;
+         gint countdown_bar;
++        gint progress_bar_inline;
+         char *set_stack_tag; // this has to be the last modifying rule
+ };
+ 
+--- a/src/settings.h
++++ b/src/settings.h
+@@ -178,6 +178,7 @@ struct settings {
+         int progress_bar_frame_width;
+         int progress_bar_corner_radius;
+         int countdown_bar_height;
++        int countdown_bar_offset;
+         int icon_corner_radius;
+         enum corner_pos corners;
+         enum corner_pos icon_corners;
+--- a/src/settings_data.h
++++ b/src/settings_data.h
+@@ -180,7 +180,8 @@ static const struct rule empty_rule = {
+         .max_icon_size   = -1,
+         .fullscreen      = FS_NULL,
+         .override_pause_level = -1,
+-        .countdown_bar   = -1
++        .countdown_bar   = -1,
++        .progress_bar_inline = -1
+ };
+ 
+ 
+@@ -719,6 +720,17 @@ static const struct setting allowed_settings[] = {
+                 .parser_data = boolean_enum_data,
+                 .rule_offset = offsetof(struct rule, countdown_bar),
+         },
++        {
++                .name = "progress_bar_inline",
++                .section = "*",
++                .description = "The progress bar stands in the line of the text, in place of the tab in the format. Without a tab there is no bar.",
++                .type = TYPE_CUSTOM,
++                .default_value = "*",
++                .value = NULL,
++                .parser = string_parse_enum,
++                .parser_data = boolean_enum_data,
++                .rule_offset = offsetof(struct rule, progress_bar_inline),
++        },
+         {
+                 .name = "word_wrap",
+                 .section = "*",
+@@ -1194,6 +1206,16 @@ static const struct setting allowed_settings[] = {
+                 .parser = NULL,
+                 .parser_data = NULL,
+         },
++        {
++                .name = "countdown_bar_offset",
++                .section = "global",
++                .description = "Distance of the countdown bar from the bottom edge; above 0 it ends where the text does and has round ends",
++                .type = TYPE_INT,
++                .default_value = "0",
++                .value = &settings.countdown_bar_offset,
++                .parser = NULL,
++                .parser_data = NULL,
++        },
+         {
+                 .name = "icon_corner_radius",
+                 .section = "global",
+--- a/test/draw.c
++++ b/test/draw.c
+@@ -337,6 +337,38 @@ TEST test_calculate_dimensions_height_min(void)
+         PASS();
+ }
+ 
++TEST test_progress_bar_inline(void)
++{
++        GSList *notifications = get_dummy_notifications(1);
++        GSList *layouts = get_dummy_layouts(notifications);
++        struct colored_layout *cl = layouts->data;
++        const bool original = settings.progress_bar;
++        settings.progress_bar = true;
++        int x = 0;
++
++        const int without = calculate_dimensions(layouts).h;
++        cl->n->progress = 50;
++        ASSERT_EQm("A bar below the text needs room.",
++                   without + settings.progress_bar_height + settings.padding, calculate_dimensions(layouts).h);
++        cl->n->progress_bar_inline = true;
++        ASSERT_EQm("A bar in the line of the text needs none.", without, calculate_dimensions(layouts).h);
++
++        pango_layout_set_text(cl->l, "no tab", -1);
++        ASSERT_EQm("Without a tab there is no bar.", 0, get_inline_progress_bar(cl, 400, 50, &x, 1));
++        pango_layout_set_text(cl->l, "\t50%", -1);
++        const int whole = get_inline_progress_bar(cl, 400, 50, &x, 1);
++        ASSERT_EQm("Without a text the bar begins where the text would.", 50, x);
++        ASSERT(whole > 0 && whole < 350);
++        pango_layout_set_text(cl->l, "Name\t50%", -1);
++        ASSERT(get_inline_progress_bar(cl, 400, 50, &x, 1) < whole);
++        ASSERTm("The bar begins after the text.", x > 50);
++
++        settings.progress_bar = original;
++        g_slist_free_full(layouts, free_colored_layout);
++        g_slist_free_full(notifications, free_dummy_notification);
++        PASS();
++}
++
+ TEST test_layout_render_gaps(void)
+ {
+         struct length original_height = settings.height;
+@@ -391,5 +423,6 @@ SUITE(suite_draw)
+                         RUN_TEST(test_calculate_dimensions_height_min);
+                         RUN_TEST(test_layout_render_no_gaps);
+                         RUN_TEST(test_layout_render_gaps);
++                        RUN_TEST(test_progress_bar_inline);
+         });
+ }

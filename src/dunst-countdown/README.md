@@ -34,7 +34,7 @@ Devuan's package at the time of the build; when that changes, system-check asks 
     dwm-services restart dunst
 
 The packaged dunst does not recognise the new keys and only gives a warning; if wanted, the
-`countdown_bar_height`, `countdown_bar` and `pause_on_mouse_over` lines are deleted from dunstrc.
+`countdown_bar_height`, `countdown_bar_offset`, `countdown_bar`, `progress_bar_inline` and `pause_on_mouse_over` lines are deleted from dunstrc.
 
 2026-12-17, two fixes in dunst-countdown.patch:
 - queues.c: the first version put the countdown check between an `if` and its `else`. A popup without the bar (volume, brightness) then made dunst loop about 25,000 times a second while it was shown. `test_datachange_countdown` in test/queues.c catches this; build.sh runs it.
@@ -57,7 +57,17 @@ The packaged dunst does not recognise the new keys and only gives a warning; if 
 
 ## Pause under the pointer (2027-01-01)
 
-`dunst-hover.patch`, applied last. dunst 1.13 can stop the time of a notification under the pointer
+`dunst-hover.patch`, applied after the details patch. dunst 1.13 can stop the time of a notification under the pointer
 (`[experimental] pause_on_mouse_over`), but only on Wayland; the patch does it on X11 too. The pause begins when the pointer moves
 on a notification, not when one appears under a pointer that was left there: that one would stay for ever. When the pointer
 leaves, the time begins again from the start.
+
+## Bars inside the card (2027-01-02)
+
+`dunst-inline.patch`, applied last:
+
+- `progress_bar_inline = yes` (rule): the progress bar stands in the line of the text, in place of the tab in `format`, so volume and
+  brightness are one line: icon, bar, number. The number always gets the room of "100%", so the bar keeps its length. Without a tab
+  there is no bar ("Volume muted" comes with the value 0). `test_progress_bar_inline` in test/draw.c checks this.
+- `countdown_bar_offset` (global): how far above the bottom edge the countdown bar stands. Above 0 it also keeps the padding at both
+  sides and has round ends; 0 is the line along the edge, as before.

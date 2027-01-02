@@ -1,9 +1,9 @@
 #!/bin/sh
-# Build the local dunst (countdown bar, see-through gaps, pause under the pointer)
+# Build the local dunst (countdown bar, see-through gaps, pause under the pointer, bar in the line)
 # and install it as ~/.local/bin/dunst. Usage: sh build.sh
 # The source is a release of dunst itself, newer than the one in Devuan. For another
 # release change UP and SUM; the patches may need work then.
-# Applies our four patches, builds with Debian's hardening flags, runs the upstream
+# Applies our five patches, builds with Debian's hardening flags, runs the upstream
 # test suite, then installs. Nothing system-wide changes.
 set -eu
 UP=1.13.2
@@ -17,7 +17,7 @@ curl -fsSL -o dunst.tar.gz "https://github.com/dunst-project/dunst/archive/refs/
 echo "$SUM  dunst.tar.gz" | sha256sum -c --quiet
 tar xzf dunst.tar.gz
 cd "dunst-$UP"
-for p in countdown gaps details hover; do
+for p in countdown gaps details hover inline; do
     patch -p1 --forward < "$KIT/dunst-$p.patch"
 done
 
