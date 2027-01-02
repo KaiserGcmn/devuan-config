@@ -140,6 +140,31 @@ class Rows:
         line.pack_start(self.setting_texts(name, about), True, True, 0)
         line.pack_end(switch, False, False, 0)
 
+    def setting_place(self, box, icon, name, about, tips, place, count, move, on, switch_to):
+        """A line for one of several things in a row: two arrows for its place, and a switch. place: None as long as it has
+        none; switch_to: None for one that always stays."""
+        line = self.setting_line(box, icon)
+        line.pack_start(self.setting_texts(name, about), True, True, 0)
+        arrows = Gtk.Box(spacing=2)
+        for step, arrow, tip in ((-1, 'go-up-symbolic', tips[0]), (1, 'go-down-symbolic', tips[1])):
+            b = icon_button(arrow, tip=tip)
+            b.set_valign(Gtk.Align.CENTER)
+            b.set_sensitive(place is not None and 0 <= place + step < count)
+            b.set_opacity(1 if b.get_sensitive() else 0.3)
+            b.connect('clicked', lambda *_a, s=step: move(s))
+            arrows.pack_start(b, False, False, 0)
+        line.pack_start(arrows, False, False, 0)
+        switch = Gtk.Switch()
+        switch.set_valign(Gtk.Align.CENTER)
+        switch.set_can_focus(False)
+        switch.set_active(on)
+        if switch_to is None:
+            switch.set_sensitive(False)
+            switch.set_opacity(0.3)
+        else:
+            switch.connect('notify::active', lambda s, _p: switch_to(s.get_active()))
+        line.pack_end(switch, False, False, 0)
+
     def setting_texts(self, name, about):
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         texts.set_valign(Gtk.Align.CENTER)

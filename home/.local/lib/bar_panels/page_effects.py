@@ -1,5 +1,4 @@
 """The effect sounds on the Sound page: a sound and a loudness for each, and sounds of the user."""
-import os
 import subprocess
 
 import gi
@@ -7,11 +6,9 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from . import effects  # noqa: E402
-from .common import run_async  # noqa: E402
 from .power import battery  # noqa: E402
 from .ui import set_class, styled  # noqa: E402
 
-SPEAKERS = ['/usr/share/sounds/alsa/Front_%s.wav' % side for side in ('Left', 'Right')]     # from alsa-utils
 ROWS = (                # effect, name, icon, when it is heard
     ('volume', 'Volume keys', 'audio-volume-medium-symbolic', 'After each press, so that you hear how loud it is now'),
     ('notification', 'New notification', 'preferences-system-notifications-symbolic', 'When a message appears. Do not disturb keeps it away too'),
@@ -36,8 +33,6 @@ class EffectsPage:
         for effect, name, icon, about in ROWS:
             if battery() or not effect.startswith('charger'):
                 self.effect_row(box, effect, name, icon, about)
-        if all(map(os.path.exists, SPEAKERS)):
-            self.row(box, 'audio-x-generic-symbolic', 'Test the speakers', 'A voice says left on the left side, then right on the right side', False, self.test_speakers)
         box.show_all()
 
     def effect_row(self, box, effect, name, icon, about):
@@ -120,6 +115,3 @@ class EffectsPage:
         self.choose_file('Sound for the effect (the first 10 seconds)', 'Use', GLib.UserDirectory.DIRECTORY_MUSIC, lambda file: effects.keep(file, kept),
                          kinds, '/usr/share/sounds')
 
-    def test_speakers(self):
-        play = lambda file, then: run_async(['paplay', file], then)
-        play(SPEAKERS[0], lambda error: None if error else play(SPEAKERS[1], lambda _error: None))

@@ -15,12 +15,12 @@ NAMES = {**PANELS, 'uptime': 'Running time', 'time': 'Clock'}       # the runnin
 ORDER = 'cpu', 'ram', 'battery', 'uptime', 'date', 'time'         # from left to right, as in slstatus's config.h; the clock always stays
 
 
-def in_order(wish):
-    """All panels as in wish; one that is not named there stands after the one that it usually follows."""
+def in_order(wish, usual=ORDER):
+    """All of the usual ones as in wish; one that is not named there stands after the one that it usually follows."""
     found = list(wish)
-    for i, name in enumerate(ORDER):
+    for i, name in enumerate(usual):
         if name not in found:
-            found.insert(found.index(ORDER[i - 1]) + 1 if i else 0, name)
+            found.insert(found.index(usual[i - 1]) + 1 if i else 0, name)
     return found
 
 

@@ -9,9 +9,10 @@ from gi.repository import Gtk  # noqa: E402
 
 from . import cards, desktop  # noqa: E402
 from .audio import Audio, volume_icon  # noqa: E402
-from .common import esc, spawn  # noqa: E402
+from .common import esc, run_async, spawn  # noqa: E402
 from .ui import icon_button, margins, set_class, text_label  # noqa: E402
 
+SPEAKERS = ['/usr/share/sounds/alsa/Front_%s.wav' % side for side in ('Left', 'Right')]     # from alsa-utils
 AUDIO_LEDS = '/usr/local/bin/audio-leds'        # it listens to PulseAudio, and pauses the players
 
 
@@ -32,6 +33,8 @@ class MixerPage:
             self.balance_scale = self.setting_slider(box, 'audio-speakers-symbolic', 'Balance', (-100, 100), balance, '%d', self.set_balance, step=5,
                                                      about='Moves the sound to the left or to the right. In the middle both sides are equally loud')
             self.balance_scale.add_mark(0, Gtk.PositionType.BOTTOM, None)
+        if all(map(os.path.exists, SPEAKERS)):
+            self.row(box, 'audio-x-generic-symbolic', 'Test the speakers', 'A voice says left on the left side, then right on the right side', False, self.test_speakers)
         self.setting_switch(box, 'audio-volume-overamplified-symbolic', 'Louder than 100 %', 'The volume can then go up to 150 %, for a film or a call that is '
                             'too quiet. The loudest parts may crackle',
                             desktop.load()['sound_loud'], self.set_loud)
@@ -45,6 +48,10 @@ class MixerPage:
     def set_balance(self, value):
         words = self.audio.levels(self.audio.volume, 0 if abs(value) < 5 else value)
         self.later('balance', lambda: spawn(['pactl', 'set-sink-volume', '@DEFAULT_SINK@', *words]))
+
+    def test_speakers(self):
+        play = lambda file, then: run_async(['paplay', file], then)
+        play(SPEAKERS[0], lambda error: None if error else play(SPEAKERS[1], lambda _error: None))
 
     def set_loud(self, on):
         desktop.save(sound_loud=on)

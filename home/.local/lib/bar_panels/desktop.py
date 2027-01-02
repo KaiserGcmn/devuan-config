@@ -29,7 +29,8 @@ DEFAULTS = {
     'lid': 'lock',                              # or nothing (hours.py)
     'sound_loud': False,                        # the volume goes up to 150 %; dwm-volume reads it too
     'bt_ask': [],                               # addresses of Bluetooth devices that do not connect by themselves
-    'tiles_hide': [],                           # tiles that quick settings leaves out
+    'tiles_hide': [], 'tiles_more': [], 'tiles_order': [],      # of quick settings: left out, asked for, and from the first to the last
+    'quick_hide': [],                           # the other parts of quick settings that are left out
     **windows.DEFAULTS,                         # how dwm lays out the windows
     'text_scale': 100, 'terminal_size': 0, 'pointer_size': 0,      # %, points, pixels; 0 is what ~/.Xresources says
     'bar_hide': [], 'bar_date': barline.DATE, 'bar_seconds': True, 'bar_order': [], 'bar_uptime': False, 'bar_top': False,
@@ -58,7 +59,10 @@ KEYS = 'key_layout', 'key_caps', 'key_compose'
 HELP = 'key_sticky', 'key_pointer'
 OFF_AFTER = ((0, 'Never'), (2, '2 min'), (5, '5 min'), (10, '10 min'), (15, '15 min'), (30, '30 min'))
 TILES = {'wifi': 'Wi-Fi or cable', 'bluetooth': 'Bluetooth', 'air': 'Airplane mode', 'dnd': 'Do not disturb', 'mic': 'Microphone',
-         'camera': 'Camera', 'power': 'Power mode', 'kbd': 'Keyboard light'}
+         'camera': 'Camera', 'power': 'Power mode', 'kbd': 'Keyboard light', 'night': 'Night light', 'care': 'Battery care'}
+EXTRA = 'night', 'care'         # these are there only when they are asked for
+PARTS = 'slider light', 'slider volume', 'slider mic', 'battery', 'touchpad', 'look', 'shot'
+QUICK = 'tiles_hide', 'tiles_more', 'tiles_order', 'quick_hide'
 
 
 class Mice(Devices):
@@ -163,8 +167,9 @@ def valid(key, value):
         return value in ('off', 'shown', 'all')
     if key == 'sign_neon':
         return isinstance(value, list) and set(map(str, value)) <= {'quick', 'notif'}
-    if key == 'tiles_hide':
-        return isinstance(value, list) and set(map(str, value)) <= set(TILES)
+    if key in QUICK:
+        names = {'tiles_more': EXTRA, 'quick_hide': PARTS}.get(key, TILES)
+        return isinstance(value, list) and set(map(str, value)) <= set(names) and len(set(map(str, value))) == len(value)
     if key == 'key_compose':
         return value in layout.COMPOSE
     if key in ('popup_quiet', 'bt_ask'):
@@ -186,6 +191,17 @@ def valid(key, value):
 
 def load():
     return {**DEFAULTS, **choices.read(FILE, valid)}
+
+
+def tile_order(wish):
+    return barline.in_order(wish['tiles_order'], tuple(TILES))
+
+
+def has_tile(wish, name, light):
+    """light: the brightness can be changed. Its row has a button for night light, which needs no tile then."""
+    if name in wish['tiles_hide']:
+        return False
+    return name not in EXTRA or name in wish['tiles_more'] or name == 'night' and not (light and 'slider light' not in wish['quick_hide'])
 
 
 def loudest():

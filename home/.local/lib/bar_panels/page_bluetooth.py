@@ -34,8 +34,6 @@ class BluetoothPage:
         elif not on:
             self.note(box, 'Bluetooth is off.')
         else:
-            if self.BIG:
-                self.bt_own(box)
             devs = self.bt.devices()
             if not devs and not self.bt_adding:
                 self.note(box, 'No paired devices yet.')
@@ -78,6 +76,8 @@ class BluetoothPage:
                     status = self.bt_busy.get(path) or self.bt_error.get(path) or n['kind']
                     icon = icon_or(BT_ICONS.get(n['icon'], 'bluetooth-active-symbolic'), 'bluetooth-active-symbolic')
                     self.row(box, icon, n['name'], status, False, lambda n=n: self.bt_pair(n))
+            if self.BIG:
+                self.bt_own(box)
         self.bt_sig = self.bt_signature()
         box.show_all()
         self.fit()

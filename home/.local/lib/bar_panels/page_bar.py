@@ -48,8 +48,6 @@ class BarPage:
         self.setting_colours(box, 'tag_colours', {str(n): 'Workspace %d' % n for n in range(1, tagline.COUNT + 1)}, self.draw_number)
         self.setting_chips(box, 'display-brightness-symbolic', 'Neon light', 'The numbers shine in their own colours',
                            [('off', 'Off'), ('shown', 'The shown one'), ('all', 'All')], now['tag_neon'], self.set_tag_neon)
-        box.pack_start(self.part('What quick settings shows'), False, False, 0)
-        self.tile_choice(box)
         box.pack_start(self.part('Logos'), False, False, 0)
         self.part_note(box, 'The two buttons at the left end of the bar, and the sign that is there only while Do not disturb is on (Alt+N). Choose another one, or add a picture of your own with the plus.')
         self.setting_sign(box, 'quick', 'Quick settings', now)
@@ -266,28 +264,6 @@ class BarPage:
         self.sign_error = None
         self.after_click(self.rebuild_bar)
 
-    def tile_choice(self, box):
-        """Which tiles quick settings has: a button for each, blue while it is there."""
-        hidden = desktop.load()['tiles_hide']
-        is_open, count = self.opened == 'tiles', len(desktop.TILES) - len(hidden)
-
-        def click():
-            self.opened = None if is_open else 'tiles'
-            self.rebuild_bar()
-        outer = self.row(box, 'view-grid-symbolic', 'Tiles', 'All' if not hidden else '%d of %d' % (count, len(desktop.TILES)), is_open, click,
-                         mark='pan-up-symbolic' if is_open else 'pan-down-symbolic',
-                         about='The switches in the small window that the Super key opens. You can leave some out')
-        if not is_open:
-            return
-        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
-        for i, (name, label) in enumerate(desktop.TILES.items()):
-            b = styled(Gtk.Button(label=label), 'qs-btn')
-            set_class(b, 'primary', name not in hidden)
-            b.connect('clicked', lambda *_a, n=name: (desktop.save(tiles_hide=[h for h in hidden if h != n] + [n] * (n not in hidden)), self.rebuild_bar()))
-            grid.attach(b, i % 3, i // 3, 1, 1)
-        outer.pack_start(grid, False, False, 0)
-        self.note(outer, 'A tile that is not blue is left out. Here in Settings everything stays.')
-
     def choose_sign(self, slot):
         kinds = Gtk.FileFilter()
         kinds.set_name('Pictures')
@@ -302,28 +278,10 @@ class BarPage:
             self.rebuild_bar()
 
     def setting_panel(self, box, name, place, shown, now):
-        """A line for a panel: two arrows for its place, and a switch."""
         icon, about = ABOUT[name]
-        line = self.setting_line(box, icon)
-        line.pack_start(self.setting_texts(barline.NAMES[name], about), True, True, 0)
-        arrows = Gtk.Box(spacing=2)
-        for step, arrow, tip in ((-1, 'go-up-symbolic', 'Further to the left'), (1, 'go-down-symbolic', 'Further to the right')):
-            b = icon_button(arrow, tip=tip)
-            b.set_valign(Gtk.Align.CENTER)
-            b.set_sensitive(place is not None and 0 <= place + step < len(shown))
-            b.set_opacity(1 if b.get_sensitive() else 0.3)
-            b.connect('clicked', lambda *_a, s=step: self.move_panel(name, shown[place + s]))
-            arrows.pack_start(b, False, False, 0)
-        line.pack_start(arrows, False, False, 0)
-        switch = Gtk.Switch()
-        switch.set_valign(Gtk.Align.CENTER)
-        switch.set_can_focus(False)
-        switch.set_active(place is not None and name not in now['bar_hide'])
-        if name == 'time':
-            switch.set_sensitive(False)
-            switch.set_opacity(0.3)
-        switch.connect('notify::active', lambda s, _p: self.set_bar(name, s.get_active()))
-        line.pack_end(switch, False, False, 0)
+        self.setting_place(box, icon, barline.NAMES[name], about, ('Further to the left', 'Further to the right'), place, len(shown),
+                           lambda step: self.move_panel(name, shown[place + step]), place is not None and name not in now['bar_hide'],
+                           None if name == 'time' else lambda on: self.set_bar(name, on))
 
     def move_panel(self, name, other):
         """These two change places; one that is not there now, such as a battery, keeps its own."""

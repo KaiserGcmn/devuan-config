@@ -105,11 +105,25 @@ class PowerPages:
             return
         self.care_busy, self.care_error = True, None
         self.rebuild_power()
+        self.update_care()
 
         def done(error):
             self.care_busy, self.care_error = None, error
             self.rebuild_power()
+            self.update_care()
         run_async(['sudo', '-n', CHARGE_LIMIT, str(CARE_LIMIT if on else 100)], done)
+
+    def toggle_care(self):
+        limit = charge_limit()
+        if limit is not None:
+            self.set_care(limit >= 100)
+
+    def update_care(self):
+        """The tile, which is there only when it is asked for."""
+        limit = charge_limit()
+        on = limit is not None and limit < 100
+        self.t_care.set(on, 'Switching...' if self.care_busy else 'Failed' if self.care_error else 'Up to %d %%' % limit if on else 'Off',
+                        sensitive=limit is not None, tip=self.care_error)
 
     def care_row(self, box):
         limit = charge_limit()
@@ -168,7 +182,8 @@ class PowerPages:
             lab.set_ellipsize(Pango.EllipsizeMode.NONE)
             lab.set_line_wrap(True)
             box.pack_start(lab, False, False, 0)
-        self.care_row(box)
+        if not self.BIG:            # the settings window has a part for the battery
+            self.care_row(box)
         words = ['On the charger now.' if on_charger() else 'On battery now.'] if has_battery else []
         words.append('Super+P goes through Auto, Performance and Power saver.')
         if self.BIG:                # each mode says when it ends

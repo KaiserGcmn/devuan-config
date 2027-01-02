@@ -11,7 +11,7 @@ class PairedPage:
     renaming = None                 # path of the device or the adapter whose name is typed
 
     def bt_own(self, box):
-        """At the top of the page."""
+        """Below the devices."""
         name = self.bt.own('Alias') or self.bt.own('Name') or '?'
         box.pack_start(self.part('This computer'), False, False, 0)
         path = self.bt.adapter
@@ -21,7 +21,6 @@ class PairedPage:
             self.name_form(outer, path, name, 'Empty: the name of the computer')
         self.setting_switch(box, 'view-reveal-symbolic', 'Others can find it', 'For %d minutes, so that you can pair it from a phone. Your own headphones or mouse do not need it' % round((self.bt.own('DiscoverableTimeout') or 180) / 60),
                             bool(self.bt.own('Discoverable')), self.bt.set_visible)
-        box.pack_start(self.part('Devices'), False, False, 0)
 
     def bt_more(self, outer, d):
         """In the row of a device that is open."""

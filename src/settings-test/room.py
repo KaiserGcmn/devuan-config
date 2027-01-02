@@ -75,7 +75,7 @@ def look(kind, text):
                 return place(top, label)
             if not isinstance(label, Gtk.Label) or label.get_text() != text:
                 continue
-            if kind == 'text':
+            if kind == 'text' or kind == 'words' and label.get_ancestor(Gtk.ListBox) is None:      # words: not those in the list at the left
                 return place(top, label) + [label.get_text()]
             w = label
             while w is not None:
@@ -262,9 +262,9 @@ class Room(desk.Desk):
 
     def beside(self, text, x, y):
         """A click at x of the window, y below the upper edge of this text; the page scrolls to it."""
-        self.ask('text', text)
+        self.ask('words', text)
         time.sleep(0.15)
-        self.click(460 + x, self.ask('text', text)[1] + y)
+        self.click(460 + x, self.ask('words', text)[1] + y)
         time.sleep(0.25)
 
     def say(self, good, text):

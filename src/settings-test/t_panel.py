@@ -11,7 +11,7 @@ try:
                        ('input', 'Sound input'), ('power', 'Battery care'), ('touchpad', 'Tap to click'), ('session', 'Log out')):
         p = r.program('quick-settings', *[name] * (name != 'main'))
         good = r.until(panel) and r.shows(text)
-        extra = [t for t in r.texts() if t in ('Saved networks', 'Lock by itself', 'Warnings', 'Effects')]
+        extra = [t for t in r.texts() if t in ('Saved networks', 'Lock by itself', 'Low battery', 'Effects')]
         r.key('Escape')
         if p.poll() is None:
             r.key('Escape')

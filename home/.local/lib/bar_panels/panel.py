@@ -11,7 +11,7 @@ from .devices import XRANDR  # noqa: E402
 from .pages import Pages  # noqa: E402
 from .touchpad import Touchpads  # noqa: E402
 from .ui import (  # noqa: E402
-    PANEL_NAME, SPARE, BarWindow, click_turn, close_panel, icon_button, icon_or, margins, run_window, styled, text_label)
+    PANEL_NAME, SPARE, BarWindow, click_turn, close_panel, icon_button, icon_or, margins, run_window, show_if, styled, text_label)
 
 
 EARLY = XRANDR,         # what the main page asks at the start
@@ -87,9 +87,12 @@ class Panel(Pages, BarWindow):
         if devices != self.devices:
             self.devices = devices
             with Touchpads() as pads:
-                self.pad_btn.set_no_show_all(not pads.ids)
-                self.pad_btn.set_visible(bool(pads.ids))
+                self.has_pad = bool(pads.ids)
         super().update_all()
+        for name, button in (('touchpad', self.pad_btn), ('look', self.look_btn), ('shot', self.shot_btn)):
+            show_if(button, self.has_part(name) and (name != 'touchpad' or self.has_pad))
+        show_if(self.slider_box, any(row.get_visible() for row in self.slider_box))
+        self.fit()
 
     def main_page(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -99,6 +102,7 @@ class Panel(Pages, BarWindow):
         sliders = margins(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), 0, 0, 0, 8)
         for row in self.make_sliders():
             sliders.pack_start(row, False, False, 0)
+        self.slider_box = sliders
         body.pack_start(sliders, False, False, 0)
         page.pack_start(body, False, False, 0)
 
@@ -118,7 +122,7 @@ class Panel(Pages, BarWindow):
         pad.connect('clicked', lambda *_: self.go('touchpad'))
         off = icon_button('system-shutdown-symbolic', tip='Lock, log out, restart or shut down')
         off.connect('clicked', lambda *_: self.go('session'))
-        self.pad_btn = pad      # start() hides it without a touchpad
+        self.pad_btn, self.look_btn, self.shot_btn = pad, look, shot        # update_all() hides what is not wanted or not there
         gear = icon_button('applications-system-symbolic', tip='All settings, in a large window (Super+I)')
         gear.connect('clicked', lambda *_: (spawn([os.path.join(HERE, 'settings')]), self.leave()))
         for b in (pad, look, shot, gear, off):
@@ -149,7 +153,7 @@ class Panel(Pages, BarWindow):
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_propagate_natural_height(True)
-        scroll.set_max_content_height(380)
+        scroll.set_max_content_height(480)
         box = margins(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), 8, 10, 8, 10)
         scroll.add(box)
         page.pack_start(scroll, False, False, 0)

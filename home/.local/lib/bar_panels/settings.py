@@ -33,6 +33,7 @@ from .page_mixer import MixerPage  # noqa: E402
 from .page_paired import PairedPage  # noqa: E402
 from .page_printers import PrintersPage  # noqa: E402
 from .page_programs import ProgramsPage  # noqa: E402
+from .page_quick import QuickPage  # noqa: E402
 from .page_saved import SavedPage  # noqa: E402
 from .page_storage import StoragePage  # noqa: E402
 from .page_terminal import TerminalPage  # noqa: E402
@@ -59,6 +60,7 @@ GROUPS = (              # title of the group, and its pages: name for the comman
         ('appearance', 'Appearance', 'applications-graphics-symbolic'),
         ('wallpaper', 'Wallpaper', 'preferences-desktop-wallpaper-symbolic'),
         ('bar', 'Bar', 'bottom-bar-symbolic'),
+        ('quick', 'Quick settings', 'view-app-grid-symbolic'),
         ('windows', 'Windows', 'view-grid-symbolic'),
         ('terminal', 'Terminal', 'utilities-terminal-symbolic'),
         ('notifications', 'Notifications', 'preferences-system-notifications-symbolic'))),
@@ -85,6 +87,7 @@ ABOUT = {               # below the title of the page: what it is for
     'sound': 'Where sound comes out, which microphone is used, how loud each program is, and the short sounds of the desktop.',
     'wallpaper': 'Picture, GIF or video behind the windows, and on the login and lock screen.',
     'bar': 'The strip at the edge of the screen: where it is, how big it is and what it shows. It follows every change at once.',
+    'quick': 'The small window that the Super key opens: what it shows, and in which order. Here in Settings everything stays.',
     'windows': 'How windows share the screen. At any time Alt+T, Alt+M and Alt+F change the arrangement of the workspace you are on.',
     'terminal': 'What stands before each command, and how a terminal begins. Open terminals follow with their next line. '
                 'Colours are on Appearance, the size of the text is on Display.',
@@ -128,7 +131,8 @@ FIND = (                # page, what is on it, other words for it
     ('display', 'Screen off by itself', 'time idle energy dpms'), ('display', 'Black and white of a television', 'hdmi range grey limited full'),
     ('windows', 'How a workspace begins', 'layout tile mono float'), ('windows', 'Share of the main window', 'master size'),
     ('windows', 'Gap between windows', 'space distance'), ('windows', 'Place of a new window', 'order last master'),
-    ('windows', 'Active under the pointer', 'focus follows mouse click'), ('bar', 'Tiles of quick settings', 'buttons hide'),
+    ('windows', 'Active under the pointer', 'focus follows mouse click'),
+    ('quick', 'Tiles', 'switches buttons hide order move super'), ('quick', 'Sliders of quick settings', 'volume brightness microphone hide'), ('quick', 'Line at the bottom of quick settings', 'screenshot appearance touchpad battery hide'),
     ('bar', 'What the bar shows', 'processor cpu memory ram battery uptime running time panels hide order'), ('bar', 'Place of the bar', 'top bottom above below edge'),
     ('bar', 'Size of the bar', 'height higher bigger smaller thick'), ('bar', 'Text and symbols of the bar', 'size icons letters font bigger smaller'),
     ('bar', 'Date and clock', 'seconds time format'), ('bar', 'Colours of the numbers', 'workspace tags color page'), ('bar', 'Neon light of the numbers', 'glow shine bright workspace tags'), ('bar', 'Colours of the logos', 'symbols buttons color power bell quick settings notifications'),
@@ -249,7 +253,7 @@ def programs_seen():
         return set()
 
 
-class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockPage, MixerPage, PairedPage, PrintersPage, ProgramsPage, SavedPage, StoragePage,
+class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockPage, MixerPage, PairedPage, PrintersPage, ProgramsPage, QuickPage, SavedPage, StoragePage,
                TerminalPage, WallpaperPage, WindowsPage, Pages, Gtk.Window):
     letter_watch = None                  # what tells of other letters
     BIG = True
@@ -568,12 +572,13 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         return Gtk.Box(orientation=VERTICAL, spacing=2)
 
     def make_pages(self):
-        boxes = [self.rows_box() for _ in range(30)]
+        boxes = [self.rows_box() for _ in range(32)]
         (self.main_box, self.wifi_box, self.bt_box, self.sound_box, self.input_box, self.display_box, self.notify_box,
          self.power_box, self.privacy_box, self.touchpad_box, self.about_box, self.session_box, self.keyboard_box,
          self.programs_box, self.storage_box, self.streams_box, self.effects_box, self.warn_box, self.lock_box,
          self.helper_box, self.bar_box, self.finger_box, self.pause_box, self.terminal_box,
-         self.output_box, self.windows_box, self.clock_box, self.printers_box, self.name_box, self.paper_box) = boxes
+         self.output_box, self.windows_box, self.clock_box, self.printers_box, self.name_box, self.paper_box,
+         self.care_box, self.quick_box) = boxes
         light, volume, mic = self.make_sliders(arrows=False)
         for row in (light, volume, mic):
             margins(row, 4, 12, 4, 8)
@@ -587,11 +592,12 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         self.light_title = self.part('Brightness')
         self.frame('display', 'Display', self.light_title, light, self.display_box)
         self.frame('bar', 'Bar', self.bar_box)
+        self.frame('quick', 'Quick settings', self.quick_box)
         self.frame('wallpaper', 'Wallpaper', self.paper_box)
         self.frame('windows', 'Windows', self.windows_box)
         self.frame('terminal', 'Terminal', self.terminal_box)
         self.frame('notifications', 'Notifications', self.notify_box)
-        self.frame('power', 'Power and battery' if battery() else 'Power', margins(self.power_bat, 2, 12, 4, 12), self.power_box, self.warn_box)
+        self.frame('power', 'Power and battery' if battery() else 'Power', margins(self.power_bat, 2, 12, 4, 12), self.power_box, self.care_box, self.warn_box)
         self.frame('privacy', 'Camera, microphone', self.privacy_box)
         self.frame('touchpad', 'Touchpad', self.touchpad_box)
         self.frame('keyboard', 'Keyboard and mouse', self.keyboard_box)
@@ -683,13 +689,13 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         """Build the visible one of these pages again if something on it has changed."""
         if not getattr(self, 'rows', None) or not hasattr(self, 't_dnd'):
             return                  # the window is still being made
-        make = next((make for name, make in (('display', self.rebuild_display), ('notifications', self.rebuild_notify),
+        make = next((make for name, make in (('display', self.rebuild_display), ('notifications', self.rebuild_notify), ('quick', self.rebuild_quick),
                                              ('privacy', self.rebuild_privacy),
                                              ('keyboard', self.rebuild_keyboard)) if self.shows(name)), None)
         if make is None:
             return
         sig = (make.__name__, self.night, kbd_light(), self.kbd_wish, self.dnd >= DND_LEVEL, camera_state(), self.cam_busy, self.cam_error,
-               self.audio.has_mic, self.audio.mic_muted)
+               self.audio.has_mic, self.audio.mic_muted, [tile.here for tile in self.tiles])
         if sig != self.small_sig:
             first, self.small_sig = self.small_sig is None, sig
             if first:
@@ -856,13 +862,20 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
     def restart_helper(self, name):
         run_async(['dwm-services', 'restart', name], lambda error: self.shows('about') and self.rebuild_helpers())
 
+    def rebuild_power(self):
+        super().rebuild_power()
+        self.clear(self.care_box)
+        if battery() is not None:
+            self.care_box.pack_start(self.part('Battery'), False, False, 0)
+            self.care_row(self.care_box)
+            self.care_box.show_all()
+
     def rebuild_warn(self):
         box, (low, high) = self.warn_box, desktop.LIMITS['battery_low']
         self.clear(box)
         if battery() is None:
             return
-        box.pack_start(self.part('Warnings'), False, False, 0)
-        self.setting_slider(box, 'battery-caution-symbolic', 'Battery low', (low, high), desktop.load()['battery_low'], '%d %%',
+        self.setting_slider(box, 'battery-caution-symbolic', 'Low battery', (low, high), desktop.load()['battery_low'], '%d %%',
                             lambda v: self.later('low', lambda: desktop.save(battery_low=round(v))),
                             about='At this charge a message tells you to connect the charger. A second one comes at 10 % and stays until you do')
         box.show_all()

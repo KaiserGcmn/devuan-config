@@ -64,6 +64,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.audio = Audio(self.audio_changed, self.streams_changed if self.BIG else None)
         self.dnd, self.dnd_asked, self.night = 0, False, None
         self.appearance = None                  # its page is made when it is opened
+        self.read_quick()
 
     def run(self):
         self.running = True
@@ -92,8 +93,13 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             self.updated = -common.FRESH
         return time.monotonic() - self.updated < common.FRESH
 
+    def read_quick(self):
+        """What quick settings shows. The settings window always shows everything."""
+        self.quick = desktop.DEFAULTS if self.BIG else desktop.load()
+
     def update_all(self):
         """Fill everything that is seen first with what is true now."""
+        self.read_quick()
         if not self.alone:
             self.audio.read()
             self.dnd_asked = True
@@ -123,12 +129,13 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.t_power = Tile(power_icon('auto'), 'Power mode', self.cycle_power, lambda: self.go('power'))
         self.t_kbd = Tile(icon_or('keyboard-brightness-symbolic', 'input-keyboard-symbolic'), 'Keyboard light',
                           self.cycle_kbd)
-        # Where the screen has no light that can be changed, as most monitors, the row with the moon is not there.
+        # Without the row for the brightness, which has the moon, or if it is asked for (desktop.has_tile()).
         self.t_night = Tile(icon_or('weather-clear-night-symbolic', 'night-light-symbolic'), 'Night light',
                             lambda: self.update_night(not self.night))
         self.t_night.here = False
-        self.tiles = (self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_cam, self.t_power, self.t_kbd, self.t_night)
-        for tile, name in zip(self.tiles, (*desktop.TILES, 'night')):
+        self.t_care = Tile('battery-good-symbolic', 'Battery care', self.toggle_care)
+        self.tiles = (self.t_wifi, self.t_bt, self.t_air, self.t_dnd, self.t_mic, self.t_cam, self.t_power, self.t_kbd, self.t_night, self.t_care)
+        for tile, name in zip(self.tiles, desktop.TILES):
             tile.key = name
         self.tile_grid, self.tiles_here = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True), []
         return self.tile_grid
@@ -138,8 +145,9 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         again (afresh): the other tiles must not jump away from the pointer."""
         if self.alone:
             return
-        hidden = () if self.BIG else desktop.load()['tiles_hide']
-        here = [t for t in self.tiles if t.key not in hidden and (t.here or not afresh and t in self.tiles_here)]
+        light, order = bool(backlight()[1]), desktop.tile_order(self.quick)
+        here = [t for t in sorted(self.tiles, key=lambda t: order.index(t.key))
+                if t.here and desktop.has_tile(self.quick, t.key, light) or not afresh and t in self.tiles_here]
         if here == self.tiles_here:
             return
         for tile in self.tiles_here:
@@ -164,7 +172,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             self.light_icon, self.on_light, self.night_btn if arrows else None)    # else the page has a switch for it
         self.mute_btn = icon_button('audio-volume-high-symbolic', tip='Mute')
         self.mute_btn.connect('clicked', lambda *_: spawn(['pactl', 'set-sink-mute', '@DEFAULT_SINK@', 'toggle']))
-        self.vol_scale, self.vol_value, volume = self.slider_row(
+        self.vol_scale, self.vol_value, volume = self.volume_row = self.slider_row(
             self.mute_btn, self.on_volume, arrow('Sound output', 'sound') if arrows else None)
         self.mic_btn = icon_button('audio-input-microphone-symbolic', tip='Mute the microphone')
         self.mic_btn.connect('clicked', lambda *_: self.toggle_mic())
@@ -261,14 +269,19 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.update_camera()
         self.update_kbd()
         self.update_power()
-        show_if(self.mic_row[2], a.has_mic)
+        self.update_care()
+        show_if(self.mic_row[2], a.has_mic and self.has_part('slider mic'))
+        show_if(self.volume_row[2], self.has_part('slider volume'))
         self.show_light()
         self.place_tiles(afresh)
 
     def show_light(self):
         there = bool(backlight()[1])
-        show_if(self.light_row[2], there)
-        self.t_night.here = not there and self.night is not None
+        show_if(self.light_row[2], there and self.has_part('slider light'))
+        self.t_night.here = self.night is not None
+
+    def has_part(self, name):
+        return name not in self.quick['quick_hide']
 
     def update_camera(self):
         state = camera_state()
@@ -296,10 +309,12 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.update_power()     # the mode can change outside the panel (Super+P), the charger too
         self.update_kbd()       # the Fn keys change the keyboard light
         self.update_camera()
+        self.update_care()
         self.place_tiles()
         b = battery()
         self.power_bat.set_visible(b is not None)
-        show_if(self.bat_icon, b is not None)
+        shown = b is not None and self.has_part('battery')
+        show_if(self.bat_icon, shown)
         if b is None:
             self.bat_label.set_text('')
         else:
@@ -309,6 +324,8 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
                                       "<span foreground='#8a959d'>  %s</span>"
                                       % ('#e5646e' if low else '#dcdfe3', pct, esc(text)))
             self.power_bat.set_markup(self.bat_label.get_label() + battery_details())
+            if not shown:
+                self.bat_label.set_text('')
         return True
 
     def set_scale(self, scale, value):

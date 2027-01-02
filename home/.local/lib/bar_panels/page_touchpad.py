@@ -35,6 +35,12 @@ LONG = {        # for the settings window, which has room
     'swipe_length': 'How far three or four fingers move before it counts. Make it longer if it happens by mistake',
     'right_is_next': 'Three fingers to the right go to the next workspace. Off: to the one before',
 }
+PARTS = (       # of the settings window
+    ('Pointer', ('speed', 'flat')),
+    ('Clicks', ('tap', 'fingers_click', 'drag_lock', 'left')),
+    ('Scrolling', ('scroll', 'natural', 'edge')),
+    ('Off by itself', ('rest_typing', 'off_with_mouse')),
+)
 GESTURES = (
     ('three_up', 'Three fingers up', 'go-up-symbolic'),
     ('three_down', 'Three fingers down', 'go-down-symbolic'),
@@ -53,16 +59,15 @@ class TouchpadPage:
             there = pads.now()
         long = LONG if self.BIG else {}
         now = {key: value for key, value in {**touchpad.load(), **there}.items() if key in there or key not in touchpad.DEVICE or not there}
-        self.setting_slider(box, 'input-touchpad-symbolic', 'Pointer', (0, 100), (now['speed'] + 1) * 50,
-                            '%d %%', lambda v: self.set_touchpad(speed=round(v / 50 - 1, 2)), about=long.get('speed'))
-        # The driver takes the way for one step, so less of it is faster.
-        self.setting_slider(box, 'input-mouse-symbolic', 'Scrolling', (30, 150),
-                            100 * touchpad.SCROLL / now['scroll'], '%d %%',
-                            lambda v: self.set_touchpad(scroll=max(10, min(50, round(100 * touchpad.SCROLL / v)))), about=long.get('scroll'))
-        for key, name, icon, about in SWITCHES + (MORE if self.BIG else ()):
-            if key not in now:          # this touchpad or its driver cannot do it
-                continue
-            self.setting_switch(box, icon, name, long.get(key, about), now[key], lambda on, k=key: self.set_touchpad(**{k: on}))
+        if self.BIG:
+            for title, keys in PARTS:
+                if any(key in now for key in keys):
+                    box.pack_start(self.part(title), False, False, 0)
+                    for key in keys:
+                        self.touchpad_row(box, key, now, long)
+        else:
+            for key in ('speed', 'scroll', *(key for key, *_ in SWITCHES)):
+                self.touchpad_row(box, key, now, long)
         if self.BIG:
             box.pack_start(self.part('Swipes'), False, False, 0)
             self.part_note(box, 'Three fingers to the side change the workspace, four take the window along. What the swipes up and down do, you choose here.')
@@ -83,6 +88,21 @@ class TouchpadPage:
         box.show_all()
         self.touchpad_reset.set_visible(any(now.get(key, value) != value for key, value in touchpad.DEFAULTS.items()))
         self.fit()
+
+    def touchpad_row(self, box, key, now, long):
+        if key not in now:          # this touchpad or its driver cannot do it
+            return
+        if key == 'speed':
+            self.setting_slider(box, 'input-touchpad-symbolic', 'Speed' if self.BIG else 'Pointer', (0, 100), (now['speed'] + 1) * 50,
+                                '%d %%', lambda v: self.set_touchpad(speed=round(v / 50 - 1, 2)), about=long.get('speed'))
+        elif key == 'scroll':
+            # The driver takes the way for one step, so less of it is faster.
+            self.setting_slider(box, 'input-mouse-symbolic', 'Speed' if self.BIG else 'Scrolling', (30, 150),
+                                100 * touchpad.SCROLL / now['scroll'], '%d %%',
+                                lambda v: self.set_touchpad(scroll=max(10, min(50, round(100 * touchpad.SCROLL / v)))), about=long.get('scroll'))
+        else:
+            name, icon, about = next(row[1:] for row in SWITCHES + MORE if row[0] == key)
+            self.setting_switch(box, icon, name, long.get(key, about), now[key], lambda on: self.set_touchpad(**{key: on}))
 
     def set_touchpad(self, **changes):
         """The device follows at once; the file is written when a slider rests."""
