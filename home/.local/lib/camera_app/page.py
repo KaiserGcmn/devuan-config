@@ -3,7 +3,7 @@ import math
 
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
-from bar_panels import colors, ui
+from . import look
 from .document import WHOLE, find_corners, flatten
 
 
@@ -28,12 +28,12 @@ class Editor:
         self.view.connect('button-press-event', self.on_press)
         self.view.connect('motion-notify-event', self.on_move)
         self.view.connect('button-release-event', self.on_release)
-        self.note = ui.text_label('', 0.0, 'cam-name')
+        self.note = look.text_label('', 0.0, 'cam-name')
         self.add_button = button('Add page', self.add, 'qs-btn', 'primary')
         self.add_button.set_tooltip_text('Add it to the document (Space)')
         self.white_button = button('White paper', self.toggle_white, 'cam-mode')
         self.white_button.set_tooltip_text('Take out shadows and make the paper white (W)')
-        turn = ui.icon_button('object-rotate-right-symbolic', tip='Turn it (R)')
+        turn = look.icon_button('object-rotate-right-symbolic', tip='Turn it (R)')
         turn.image.set_pixel_size(20)
         turn.set_can_focus(False)
         turn.connect('clicked', lambda *_: self.turn())
@@ -44,7 +44,7 @@ class Editor:
                 w.set_valign(Gtk.Align.CENTER)
                 box.pack_start(w, False, False, 0)
         self.add_button.set_valign(Gtk.Align.CENTER)
-        self.bar = ui.styled(Gtk.Box(), 'cam-bar')
+        self.bar = look.styled(Gtk.Box(), 'cam-bar')
         self.bar.set_size_request(-1, 77)       # as high as the bar of the camera
         self.bar.pack_start(left, False, False, 0)
         self.bar.set_center_widget(self.add_button)
@@ -67,7 +67,7 @@ class Editor:
         self.pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(image.tobytes()), GdkPixbuf.Colorspace.RGB, False, 8,
                                                       image.width, image.height, image.width * 3)
         self.add_button.set_sensitive(not self.busy)
-        ui.set_class(self.white_button, 'on', self.white)
+        look.set_class(self.white_button, 'on', self.white)
         self.view.queue_draw()
 
     # -------- the picture
@@ -104,14 +104,14 @@ class Editor:
         cr.set_source_rgba(0, 0, 0, 0.5)
         cr.fill()
         path()
-        cr.set_source_rgb(*colors.LOOK.rgb('#6baaee'))
+        cr.set_source_rgb(*look.LOOK.rgb('#6baaee'))
         cr.set_line_width(2)
         cr.stroke()
         for x, y in points:
             cr.arc(x, y, 8, 0, 2 * math.pi)
-            cr.set_source_rgb(*colors.LOOK.rgb('#0a0c0f'))
+            cr.set_source_rgb(*look.LOOK.rgb('#0a0c0f'))
             cr.fill_preserve()
-            cr.set_source_rgb(*colors.LOOK.rgb('#6baaee'))
+            cr.set_source_rgb(*look.LOOK.rgb('#6baaee'))
             cr.stroke()
 
     def on_press(self, _w, e):
@@ -142,7 +142,7 @@ class Editor:
 
     def toggle_white(self):
         self.white = not self.white
-        ui.set_class(self.white_button, 'on', self.white)
+        look.set_class(self.white_button, 'on', self.white)
 
     def add(self):
         if self.image is None or self.busy:

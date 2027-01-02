@@ -1,7 +1,7 @@
-"""Join the Wi-Fi network of a QR code, the way the Wi-Fi page of quick settings does it."""
+"""Join the Wi-Fi network of a QR code, or use what is saved for it."""
 from gi.repository import GLib
 
-from bar_panels.network import Network
+from .wlan import Network
 
 SEARCH, JOIN = 10, 30       # seconds
 

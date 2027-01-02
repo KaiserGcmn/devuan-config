@@ -1,13 +1,9 @@
 """Made photos of pages, with the true corners."""
 import io
 import math
-import os
 import random
-import sys
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.environ.get('CAMERA_LIB') or os.path.expanduser('~/.local/lib'))     # CAMERA_LIB: a copy to try
-sys.path.append(os.path.expanduser('~/.local/lib'))
+import where        # noqa: F401
 from camera_app.document import coefficients
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 

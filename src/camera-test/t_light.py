@@ -6,7 +6,7 @@ import random
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
-sys.path[:0] = [os.environ.get('CAMERA_LIB') or os.path.expanduser('~/.local/lib'), os.path.expanduser('~/.local/lib')]
+import where        # noqa: F401
 from camera_app import light
 from scene import HIGH, RANGES, WIDE, Camera, room
 

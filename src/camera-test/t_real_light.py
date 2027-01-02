@@ -1,7 +1,6 @@
 """The light for a spot with the real camera, some seconds. Only brightness is read, no picture is kept or shown."""
 from desk import *
 
-SWITCH = '/usr/local/libexec/camera-switch'
 desk = Desk(244, sound='real')
 was_off = os.path.exists('/run/camera-off')
 

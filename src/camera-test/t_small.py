@@ -13,7 +13,7 @@ try:
     desk.check('the colours are right', abs(colours[0][0] - 255) < 8 and abs(colours[0][2] - 255) < 8 and colours[1][1] > 150 and colours[1][0] < 30 and
                colours[2][2] > 150 and colours[2][1] < 30, colours)
     desk.key('v', 'space')
-    time.sleep(2.2)
+    desk.wait(lambda q: 'Recording 00:03' in q['texts'], 9)        # a busy computer needs longer to begin
     desk.key('space')
     time.sleep(1.4)
     film = desk.files('.mp4')

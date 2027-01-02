@@ -11,10 +11,8 @@ import traceback
 
 from gi.repository import Gdk, GdkPixbuf, GLib, Gst, Gtk
 
-from bar_panels import colors, ui
-from bar_panels.common import STATE, out, run_async, spawn
-from bar_panels.devices import CAMERA_SWITCH, camera_state
-from . import early
+from . import early, look
+from .base import CAMERA_SWITCH, STATE, camera_state, out, run_async, spawn
 from .codes import BY_GSTREAMER, link_of, load, read_file, text_of, wifi_of
 from .controls import BEGIN, BY_HAND, SETTINGS, SHARES, Controls, is_by_hand, remembered
 from .gallery import Gallery, folder, taken
@@ -40,7 +38,6 @@ STILL = 6               # pixels that the pointer may move during a click
 
 CSS = b"""
 window.camera { background-color: #0a0c0f; }
-.camera label { font-family: "Maple Mono"; color: #c0c6cb; }
 .camera .cam-bar { background-color: #0f1216; border-top: 1px solid #1a1e22; padding: 10px 16px; }
 .camera label.cam-count { font-size: 120px; font-weight: 200; color: #e2e4e8;
   text-shadow: 0 0 12px rgba(0, 0, 0, 0.8); }
@@ -126,7 +123,7 @@ def is_blank(jpeg):
 
 
 def button(name, act, *classes):
-    b = ui.styled(Gtk.Button(label=name), *classes)
+    b = look.styled(Gtk.Button(label=name), *classes)
     b.set_can_focus(False)          # Space is the shutter
     b.connect('clicked', lambda *_: act())
     return b
@@ -137,7 +134,7 @@ class Window(Gtk.ApplicationWindow):
         super().__init__(application=app, title='Camera')
         self.set_default_size(960, 620)
         self.set_icon_name('camera-photo')
-        ui.styled(self, 'camera')
+        look.styled(self, 'camera')
         self.choice = {'mode': 'photo', 'mirror': False, 'sound': True, 'timer': 0, 'picture': {}, 'mains': 50, 'clean': True, 'smooth': True}
         self.read_choices()
         self.pipe = self.recorder = self.caps = self.controls = None
@@ -173,7 +170,7 @@ class Window(Gtk.ApplicationWindow):
     # -------- layout
     def build(self):
         self.view = self.preview = Preview(self.open_camera)    # the picture of the camera
-        self.note = ui.text_label('', 0.5, 'cam-note')
+        self.note = look.text_label('', 0.5, 'cam-note')
         self.note.set_line_wrap(True)
         self.note.set_justify(Gtk.Justification.CENTER)
         self.again = button('Try again', self.open_camera, 'qs-btn')
@@ -195,10 +192,10 @@ class Window(Gtk.ApplicationWindow):
         for name, w in (('note', page), ('view', self.view), ('gallery', self.gallery.view)) + \
                 ((('editor', self.editor.view),) if self.editor else ()):
             self.pages.add_named(w, name)
-        self.flash = ui.styled(Gtk.Box(), 'cam-flash')
-        self.digits = ui.text_label('', 0.5, 'cam-count')
-        self.time = ui.text_label('', 0.5, 'cam-time')
-        self.hint = ui.text_label('', 0.5, 'cam-hint')
+        self.flash = look.styled(Gtk.Box(), 'cam-flash')
+        self.digits = look.text_label('', 0.5, 'cam-count')
+        self.time = look.text_label('', 0.5, 'cam-time')
+        self.hint = look.text_label('', 0.5, 'cam-hint')
         self.zoomed = button('', lambda: self.set_zoom(1), 'cam-zoom')
         self.zoomed.set_tooltip_text('Show the whole picture (0)')
         self.zoomed.set_can_focus(False)
@@ -206,7 +203,7 @@ class Window(Gtk.ApplicationWindow):
         self.lit.set_tooltip_text('The light is set for the spot that you clicked. Click here to let the camera choose again (L)')
         self.lit.set_can_focus(False)
         self.lit.connect('enter-notify-event', lambda *_: self.light and self.preview.show_spot(self.spot_box, self.light.done))
-        self.blank = ui.text_label('Nothing to see: the cover of the camera may be closed, or it is too dark.', 0.5, 'cam-hint')
+        self.blank = look.text_label('Nothing to see: the cover of the camera may be closed, or it is too dark.', 0.5, 'cam-hint')
         self.face = Gtk.Overlay()
         self.face.add(self.pages)
         middle, start, end, fill = Gtk.Align.CENTER, Gtk.Align.START, Gtk.Align.END, Gtk.Align.FILL
@@ -223,10 +220,10 @@ class Window(Gtk.ApplicationWindow):
         signs.set_halign(start)
         signs.set_valign(start)
         self.face.add_overlay(signs)
-        ui.margins(signs, 14, 0, 0, 14)
-        ui.margins(self.time, 14, 0, 0, 0)
-        ui.margins(self.hint, 0, 0, 14, 0)
-        ui.margins(self.blank, 0, 0, 56, 0)
+        look.margins(signs, 14, 0, 0, 14)
+        look.margins(self.time, 14, 0, 0, 0)
+        look.margins(self.hint, 0, 0, 14, 0)
+        look.margins(self.blank, 0, 0, 56, 0)
         self.build_code()
         self.build_settings()
         self.build_document()
@@ -251,7 +248,7 @@ class Window(Gtk.ApplicationWindow):
 
     def build_code(self):
         """The card with the text of a QR code."""
-        self.code_text = ui.text_label('', 0.0)
+        self.code_text = look.text_label('', 0.0)
         self.code_text.set_line_wrap(True)
         self.code_text.set_line_wrap_mode(2)        # Pango.WrapMode.WORD_CHAR: links have no spaces
         self.code_text.set_lines(5)
@@ -259,22 +256,22 @@ class Window(Gtk.ApplicationWindow):
         self.code_copy = button('Copy', self.copy_code, 'qs-btn')
         self.code_open = button('Open', lambda: spawn(['xdg-open', self.link]), 'qs-btn', 'primary')
         self.code_join = button('Connect', self.join_wifi, 'qs-btn', 'primary')
-        self.code_note = ui.text_label('', 0.0, 'cam-name')
+        self.code_note = look.text_label('', 0.0, 'cam-name')
         self.code_next = button('', lambda: self.show_code((self.at + 1) % len(self.codes)), 'qs-btn')
         row = Gtk.Box(spacing=8)
         for b in (self.code_open, self.code_join, self.code_copy, self.code_next, button('Close', self.close_code, 'qs-btn')):
             row.pack_start(b, False, False, 0)
-        self.code_card = ui.styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 'cam-card')
+        self.code_card = look.styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 'cam-card')
         self.code_card.pack_start(self.code_text, False, False, 0)
         self.code_card.pack_start(self.code_note, False, False, 0)
         self.code_card.pack_start(row, False, False, 0)
         self.lay_over(self.code_card, Gtk.Align.CENTER, Gtk.Align.END)
-        ui.margins(self.code_card, 0, 0, 14, 0)
+        look.margins(self.code_card, 0, 0, 14, 0)
 
     def build_document(self):
         """The card with the pages so far."""
         self.sheet = Gtk.Image()
-        self.doc_text = ui.text_label('', 0.0)
+        self.doc_text = look.text_label('', 0.0)
         self.doc_save = button('Save PDF', self.save_document, 'qs-btn', 'primary')
         self.doc_save.set_tooltip_text('Save it in %s (S)' % short(scans()))
         self.doc_drop = button('Remove last', self.drop_sheet, 'qs-btn')
@@ -283,11 +280,11 @@ class Window(Gtk.ApplicationWindow):
         row = Gtk.Box(spacing=8)
         for b in (self.doc_save, self.doc_drop, self.doc_open, self.doc_close):
             row.pack_start(b, False, False, 0)
-        self.doc_card = ui.styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 'cam-card')
+        self.doc_card = look.styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 'cam-card')
         for w in (self.sheet, self.doc_text, row):
             self.doc_card.pack_start(w, False, False, 0)
         self.lay_over(self.doc_card, Gtk.Align.END, Gtk.Align.START)
-        ui.margins(self.doc_card, 14, 14, 0, 0)
+        look.margins(self.doc_card, 14, 14, 0, 0)
 
     def build_settings(self):
         """The card with the settings of the picture. Its sliders come when the camera is there."""
@@ -302,24 +299,24 @@ class Window(Gtk.ApplicationWindow):
                                              'about 20 pictures a second, and what moves is blurred',
                                              ((True, 'Smooth'), (False, 'Bright')), lambda on: self.choose(smooth=on))
         lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        for w in (ui.text_label('Picture', 0.0, 'cam-title'), self.sliders, mains, dark, *((photos,) if clean else ()),
+        for w in (look.text_label('Picture', 0.0, 'cam-title'), self.sliders, mains, dark, *((photos,) if clean else ()),
                   button('Back to normal', lambda: (self.end_light(), self.choose(picture={})), 'qs-btn')):
             lines.pack_start(w, False, False, 0)
         page = Gtk.ScrolledWindow()         # in a small window it is higher than the picture
         page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         page.set_propagate_natural_height(True)
         page.add(lines)
-        self.settings_card = ui.styled(Gtk.Box(), 'cam-card')
+        self.settings_card = look.styled(Gtk.Box(), 'cam-card')
         self.settings_card.set_size_request(320, -1)
         self.settings_card.pack_start(page, True, True, 0)
         self.lay_over(self.settings_card, Gtk.Align.END, Gtk.Align.END)
-        ui.margins(self.settings_card, 0, 14, 14, 0)
+        look.margins(self.settings_card, 0, 14, 14, 0)
 
     @staticmethod
     def choice_row(name, tip, values, act):
         """A name and a button for each value. Returns the row and {value: button}."""
         row, buttons = Gtk.Box(spacing=2), {}
-        text = ui.text_label(name, 0.0)
+        text = look.text_label(name, 0.0)
         text.set_tooltip_text(tip)
         row.pack_start(text, True, True, 0)
         for value, label in values:
@@ -329,7 +326,7 @@ class Window(Gtk.ApplicationWindow):
 
     def build_bar(self):
         self.newest_image = Gtk.Image()
-        self.newest = ui.styled(Gtk.Button(), 'cam-last')
+        self.newest = look.styled(Gtk.Button(), 'cam-last')
         self.newest.add(self.newest_image)
         self.newest.set_size_request(66, 38)
         self.newest.connect('clicked', lambda *_: self.open_gallery())
@@ -338,7 +335,7 @@ class Window(Gtk.ApplicationWindow):
         for mode, name in MODES:
             self.modes[mode] = button(name, lambda mode=mode: self.choose(mode=mode), 'cam-mode')
             modes.pack_start(self.modes[mode], False, False, 0)
-        self.shutter = ui.styled(Gtk.Button(), 'cam-shutter')
+        self.shutter = look.styled(Gtk.Button(), 'cam-shutter')
         self.shutter.set_halign(Gtk.Align.CENTER)       # the stack is as wide as the buttons for QR codes
         self.shutter.set_valign(Gtk.Align.CENTER)
         self.ring = Gtk.DrawingArea()
@@ -359,18 +356,18 @@ class Window(Gtk.ApplicationWindow):
         codes.pack_start(self.share_wifi, False, False, 0)
         codes.set_halign(Gtk.Align.CENTER)
         self.middle.add_named(codes, 'file')
-        self.timer = ui.icon_button('alarm-symbolic')
+        self.timer = look.icon_button('alarm-symbolic')
         self.timer.show_all()
         self.timer.set_no_show_all(True)
-        self.timer_value = ui.text_label('', 0.0, 'cam-value')
-        self.sound = ui.icon_button('audio-input-microphone-symbolic')
+        self.timer_value = look.text_label('', 0.0, 'cam-value')
+        self.sound = look.icon_button('audio-input-microphone-symbolic')
         self.sound.show_all()
         self.sound.set_no_show_all(True)
-        self.mirror = ui.icon_button('object-flip-horizontal-symbolic', tip='Mirror the preview (M)')
-        self.page_file = ui.icon_button('document-open-symbolic', tip='Use a picture file as the page (F)')
+        self.mirror = look.icon_button('object-flip-horizontal-symbolic', tip='Mirror the preview (M)')
+        self.page_file = look.icon_button('document-open-symbolic', tip='Use a picture file as the page (F)')
         self.page_file.show_all()
         self.page_file.set_no_show_all(True)
-        self.settings = ui.icon_button('display-brightness-symbolic', tip='Settings of the picture (P)')
+        self.settings = look.icon_button('display-brightness-symbolic', tip='Settings of the picture (P)')
         for b, act in ((self.timer, self.next_timer), (self.sound, lambda: self.choose(sound=not self.choice['sound'])),
                        (self.mirror, lambda: self.choose(mirror=not self.choice['mirror'])),
                        (self.page_file, self.ask_file), (self.settings, self.show_settings)):
@@ -385,7 +382,7 @@ class Window(Gtk.ApplicationWindow):
             w.set_valign(Gtk.Align.CENTER)
         for b in (self.shutter, self.timer, self.sound, self.page_file, self.mirror, self.settings, self.newest):
             b.set_can_focus(False)
-        bar = ui.styled(Gtk.Box(), 'cam-bar')
+        bar = look.styled(Gtk.Box(), 'cam-bar')
         bar.pack_start(left, False, False, 0)
         bar.set_center_widget(self.middle)
         bar.pack_end(right, False, False, 0)
@@ -394,7 +391,7 @@ class Window(Gtk.ApplicationWindow):
     def draw_shutter(self, area, cr):
         size = area.get_allocated_width()
         live = self.pipe is not None
-        colour = lambda value: cr.set_source_rgb(*colors.LOOK.rgb(value))
+        colour = lambda value: cr.set_source_rgb(*look.LOOK.rgb(value))
         cr.translate(size / 2, size / 2)
         colour('#dcdfe2' if live else '#434b52')
         cr.set_line_width(3)
@@ -455,10 +452,10 @@ class Window(Gtk.ApplicationWindow):
     def show_choices(self):
         c, idle, live = self.choice, not self.recorder and not self.counting, self.pipe is not None
         for mode, b in self.modes.items():
-            ui.set_class(b, 'on', mode == c['mode'])
+            look.set_class(b, 'on', mode == c['mode'])
             b.set_sensitive(idle)
-        ui.set_class(self.mirror, 'on', c['mirror'])
-        ui.set_class(self.timer, 'on', c['timer'])
+        look.set_class(self.mirror, 'on', c['mirror'])
+        look.set_class(self.timer, 'on', c['timer'])
         self.timer.set_tooltip_text('Timer: %s (T)' % ('%d seconds' % c['timer'] if c['timer'] else 'off'))
         self.timer_value.set_text('%d s' % c['timer'] if c['timer'] and c['mode'] != 'qr' else '')
         self.sound.set_visible(c['mode'] == 'video')
@@ -467,21 +464,21 @@ class Window(Gtk.ApplicationWindow):
         self.sound.image.set_from_icon_name('audio-input-microphone-symbolic' if c['sound'] else
                                             'microphone-disabled-symbolic', Gtk.IconSize.BUTTON)
         self.sound.set_tooltip_text('Videos %s sound (S)' % ('with' if c['sound'] else 'without'))
-        ui.set_class(self.sound, 'on', c['sound'])
+        look.set_class(self.sound, 'on', c['sound'])
         self.sound.set_sensitive(idle)
         self.timer.set_sensitive(idle)
         self.timer.set_visible(c['mode'] != 'qr')
         for buttons, value in ((self.mains, c['mains']), (self.cleans, c['clean']), (self.smooths, c['smooth'])):
             for name, b in buttons.items():
-                ui.set_class(b, 'on', name == value)
+                look.set_class(b, 'on', name == value)
         self.lit.set_visible(live and self.light is not None)
         for group, (buttons, sliders) in self.by_hand.items():
             hand = is_by_hand(c['picture'], group)
             for name, b in buttons.items():
-                ui.set_class(b, 'on', name == hand and not (group == 'exposure' and self.light))
+                look.set_class(b, 'on', name == hand and not (group == 'exposure' and self.light))
             sliders.set_visible(hand)
         self.settings.set_sensitive(live)
-        ui.set_class(self.settings, 'on', self.settings_card.get_visible())
+        look.set_class(self.settings, 'on', self.settings_card.get_visible())
         if live:
             self.show_zoom()
             self.scan.set_property('drop', c['mode'] != 'qr')
@@ -520,7 +517,7 @@ class Window(Gtk.ApplicationWindow):
                 row.set_margin_top(6)
                 self.sliders.pack_start(row, False, False, 0)
                 if group == 'exposure' and light:
-                    self.sliders.pack_start(ui.text_label('Or click into the picture: right for that spot', 0.0, 'cam-name'), False, False, 0)
+                    self.sliders.pack_start(look.text_label('Or click into the picture: right for that spot', 0.0, 'cam-name'), False, False, 0)
                 self.sliders.pack_start(box, False, False, 0)
         self.sliders.show_all()
 
@@ -579,7 +576,7 @@ class Window(Gtk.ApplicationWindow):
         scale.set_value(self.shown_value(key, self.choice['picture'].get(key, own)))
         scale.connect('value-changed', self.on_slider, key)
         scale.connect('scroll-event', lambda s, _e: s.stop_emission_by_name('scroll-event'))    # it moves the card
-        text = ui.text_label(name, 0.0)
+        text = look.text_label(name, 0.0)
         names.add_widget(text)
         row = Gtk.Box(spacing=12)
         row.pack_start(text, False, False, 0)
@@ -1037,7 +1034,7 @@ class Window(Gtk.ApplicationWindow):
         self.chooser.add_filter(pictures)
         self.chooser.set_current_folder(self.last_folder)
         preview = Gtk.Image()
-        ui.margins(preview, 0, 12, 0, 0)
+        look.margins(preview, 0, 12, 0, 0)
         self.chooser.set_preview_widget(preview)
         self.chooser.connect('update-preview', self.show_preview, preview)
         self.chooser.connect('response', self.on_file)
@@ -1344,7 +1341,7 @@ class Window(Gtk.ApplicationWindow):
 
     def show_hint(self, text, error=False):
         self.hide_hint()
-        ui.set_class(self.hint, 'cam-error', error)
+        look.set_class(self.hint, 'cam-error', error)
         self.hint.set_text(text)
         self.hint.show()
         self.hint_source = GLib.timeout_add_seconds(8, self.hide_hint, False)
@@ -1439,9 +1436,9 @@ class App(Gtk.Application):
     def do_activate(self):
         window = self.get_active_window()
         if window is None:
-            Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')   # see ui.run_window
+            Gtk.Settings.get_default().set_property('gtk-icon-theme-name', 'Adwaita')   # it has all the symbols
             provider = Gtk.CssProvider()
-            provider.load_from_data(colors.LOOK.css(ui.CSS.replace(b'.qs ', b'.camera ') + CSS))
+            provider.load_from_data(look.LOOK.css(look.CSS + CSS))
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             window = Window(self)

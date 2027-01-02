@@ -4,7 +4,7 @@ import fcntl
 
 from desk import *
 
-SWITCH, NODES = '/usr/local/libexec/camera-switch', '/sys/class/video4linux'
+NODES = '/sys/class/video4linux'
 off = lambda: os.path.exists('/run/camera-off')
 node = lambda: next('/dev/' + n for n in sorted(os.listdir(NODES)) if open('%s/%s/index' % (NODES, n)).read().strip() == '0')
 used = lambda: subprocess.run(['fuser', '-s', *['/dev/' + n for n in os.listdir(NODES)]]).returncode == 0
@@ -84,7 +84,7 @@ j = Joiner(lambda text, busy: (said.append(text), busy or loop.quit()))
 dev = j.net.default_device(); ap = dev.get_active_access_point(); name = ap.get_ssid().get_data().decode()
 j.join({'name': name, 'password': ''}); GLib.timeout_add_seconds(8, loop.quit)
 said and said[-1].startswith('Connected') or loop.run()
-print(said[-1] == 'Connected to %%s.' %% name)""" % (REAL + '/.local/lib')
+print(said[-1] == 'Connected to %%s.' %% name)""" % LIB
 code2 = """import sys; sys.dont_write_bytecode = True; sys.path.insert(0, %r)
 import gi; gi.require_version('Gtk', '3.0')
 from gi.repository import GLib, Gtk
@@ -96,7 +96,7 @@ share.squares = lambda text: (made.append(text), real(text))[1]
 s = share.Share(lambda *a: Gtk.Button(), None); said = []; box = Gtk.Box(); box.add(s.view)
 s.ask(lambda e: (said.append(e), loop.quit())); GLib.timeout_add_seconds(6, loop.quit); said or loop.run()
 name = s.net.default_device().get_active_access_point().get_ssid().get_data().decode()
-w = wifi_of(made[0]); print(said == [None] and w['name'] == name and len(w['password']) > 7 and len(s.rows) > 20)""" % (REAL + '/.local/lib')
+w = wifi_of(made[0]); print(said == [None] and w['name'] == name and len(w['password']) > 7 and len(s.rows) > 20)""" % LIB
 got = subprocess.run([sys.executable, '-c', code2], capture_output=True, text=True)
 print('ok ' if got.stdout.strip() == 'True' else 'BAD', 't_real - Wi-Fi: a code of the network in use', got.stderr[-300:])
 got = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)

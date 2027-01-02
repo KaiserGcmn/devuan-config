@@ -17,7 +17,7 @@ import gi
 gi.require_version('GstVideo', '1.0')
 from gi.repository import GLib, Gst, GstVideo, Gtk
 
-from bar_panels import colors
+from . import look
 from .direct import open_direct
 
 STAYS, FADES = 1.2, 0.4         # seconds that the sign of a spot can be seen after its light is right
@@ -117,7 +117,7 @@ class Preview(Gtk.DrawingArea):
         cr.set_source_rgba(0, 0, 0, 0.35 * clear)
         cr.set_line_width(4)
         cr.stroke_preserve()
-        cr.set_source_rgba(*colors.LOOK.rgb('#e2e4e8' if self.ready else '#6baaee'), clear)
+        cr.set_source_rgba(*look.LOOK.rgb('#e2e4e8' if self.ready else '#6baaee'), clear)
         cr.set_line_width(2)
         cr.stroke()
         cr.restore()

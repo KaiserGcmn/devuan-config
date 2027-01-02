@@ -13,10 +13,13 @@ wifi.py      joins the network of a QR code
 share.py     shows the network in use as a QR code
 document.py  a photo of a page becomes a page of a PDF
 page.py      the corners of a page, before it is added
+wlan.py      the Wi-Fi of this computer, for wifi.py and share.py
 controls.py  the settings inside the camera, such as the brightness
+look.py      colours and buttons
+check.py     what is missing on this computer
+base.py      small helpers
 
-Tests: ~/.local/src/desktop-patches/camera-test/run.sh
-Colours and buttons come from bar_panels, like the panels of the bar.
+Its home is https://github.com/KaiserGcmn/camera-app, where the tests are too.
 """
 import gi
 

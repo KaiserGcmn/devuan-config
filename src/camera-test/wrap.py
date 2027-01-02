@@ -4,13 +4,9 @@ import json
 import os
 import sys
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, '/home/%s/.local/lib' % os.environ['REAL_USER'])
-if os.environ.get('CAMERA_LIB'):       # a copy to try before it is installed
-    sys.path.insert(0, os.environ['CAMERA_LIB'])
-from camera_app import controls, early, recorder, window
+from where import COMMAND
+from camera_app import controls, early, recorder, window, wlan
 from gi.repository import Gdk, GLib, Gst
-import bar_panels.network
 import spy
 if os.environ.get('CHIP'):
     import shared       # noqa: F401
@@ -139,7 +135,7 @@ class Network:
         done(None)
 
 
-bar_panels.network.Network = Network
+wlan.Network = Network
 
 
 def more(w, found):
@@ -175,7 +171,5 @@ def pinch(w):
 
 run = window.run
 window.run = lambda mark: (GLib.timeout_add(60, spy.write, more), run(mark))[1]
-command = '%s/bin/camera' % os.path.dirname(os.environ['CAMERA_LIB']) if os.environ.get('CAMERA_LIB') else \
-    '/home/%s/.local/bin/camera' % os.environ['REAL_USER']
-with open(command) as f:
-    exec(compile(f.read(), command, 'exec'), {'__name__': '__main__', '__file__': command})
+with open(COMMAND) as f:
+    exec(compile(f.read(), COMMAND, 'exec'), {'__name__': '__main__', '__file__': COMMAND})

@@ -2,8 +2,9 @@
 With the real camera, no picture is kept or shown."""
 import os, signal, time
 from desk import *
-S = '/usr/local/libexec/camera-switch'; off = lambda: os.path.exists('/run/camera-off')
-B = os.path.join(os.environ['CAMERA_LIB'], '../bin/camera') if os.environ.get('CAMERA_LIB') else os.path.expanduser('~/.local/bin/camera')
+S = SWITCH; off = lambda: os.path.exists('/run/camera-off')
+B = COMMAND
+if not os.path.exists(S): sys.exit('t_early: only with the camera switch of devuan-config')
 was_off = off()
 def switch(w): subprocess.run(['sudo', '-n', S, w]); time.sleep(.5)
 def until(f, s=6):

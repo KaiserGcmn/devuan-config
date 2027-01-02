@@ -3,8 +3,8 @@ import ctypes
 
 from gi.repository import GLib, Gtk
 
-from bar_panels import ui
-from bar_panels.network import Network
+from . import look
+from .wlan import Network
 
 MARGIN = 4              # squares of white around the code, as the standard wants
 KINDS = {'wpa-psk': 'WPA', 'sae': 'SAE'}
@@ -44,14 +44,14 @@ class Share:
         self.view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         self.paper = Gtk.DrawingArea()
         self.paper.connect('draw', self.draw)
-        self.name = ui.text_label('', 0.5, 'cam-title')
-        note = ui.text_label('Scan it with the camera of a phone. Everyone who sees it can join.', 0.5, 'cam-name')
+        self.name = look.text_label('', 0.5, 'cam-title')
+        note = look.text_label('Scan it with the camera of a phone. Everyone who sees it can join.', 0.5, 'cam-name')
         self.view.set_valign(Gtk.Align.CENTER)
         self.view.pack_start(self.paper, False, False, 0)
         self.view.pack_start(self.name, False, False, 0)
         self.view.pack_start(note, False, False, 0)
-        ui.margins(self.view, 28, 28, 28, 28)
-        self.bar = ui.styled(Gtk.Box(), 'cam-bar')
+        look.margins(self.view, 28, 28, 28, 28)
+        self.bar = look.styled(Gtk.Box(), 'cam-bar')
         self.bar.set_size_request(-1, 77)       # as high as the bar of the camera
         back = button('Back to the camera', leave, 'cam-mode')
         back.set_valign(Gtk.Align.CENTER)

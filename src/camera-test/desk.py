@@ -13,8 +13,8 @@ import time
 
 from PIL import Image
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REAL = os.path.expanduser('~')
+from where import COMMAND, DESKTOP, HERE, LIB, REAL, SWITCH      # noqa: F401
+
 CHIP = os.environ.get('CHIP', '')      # 1: a hidden X server where the graphics chip draws by itself
 KEEP = os.environ.get('SHOTS')          # a folder for the pictures of the screen, if they are wanted
 PARENT = """import ctypes, time
@@ -33,10 +33,11 @@ class Desk:
         self.home = tempfile.mkdtemp(prefix='camera-test-')
         for d in ('run', 'bin', 'Pictures'):
             os.makedirs(os.path.join(self.home, d), 0o700)
-        shutil.copytree(REAL + '/.themes', self.home + '/.themes', symlinks=True)     # not a link: appearance writes there
+        if os.path.isdir(REAL + '/.themes'):
+            shutil.copytree(REAL + '/.themes', self.home + '/.themes', symlinks=True)     # not a link: appearance writes there
         self.env = {'DISPLAY': ':%d' % number, 'HOME': self.home, 'PATH': self.home + '/bin:/usr/bin:/bin', 'LANG': os.environ.get('ROOM_LANG') or 'en_US.UTF-8',
                     'XDG_RUNTIME_DIR': self.home + '/run', 'NO_AT_BRIDGE': '1', 'XDG_CONFIG_HOME': REAL + '/.config', 'LOGIN_SCREEN_FOLDER': self.home,
-                    'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': os.environ.get('CAMERA_LIB', ''), 'CHIP': CHIP, 'GDK_BACKEND': 'x11', 'REAL_USER': getpass.getuser()}
+                    'GSETTINGS_BACKEND': 'memory', 'CAMERA_LIB': LIB, 'CHIP': CHIP, 'GDK_BACKEND': 'x11', 'REAL_USER': getpass.getuser()}
         if CHIP:                # Xephyr has no DRI3, so the graphics chip could not draw by itself there
             env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
             self.start(['cage', '--', 'Xwayland', self.env['DISPLAY'], '-dpi', '96', '-ac', '-noreset', '-nolisten', 'tcp', '-br'],
@@ -62,7 +63,7 @@ class Desk:
         else:
             self.env.update(PULSE_SERVER='unix:/run/user/%d/pulse/native' % os.getuid(), PULSE_COOKIE=REAL + '/.config/pulse/cookie')
         # with a bar as it is by itself: the places in the tests are those of its usual size
-        self.start([os.environ.get('DWM') or '/usr/local/bin/dwm'], dict(self.env, XDG_CONFIG_HOME=self.home + '/.config'), stderr=subprocess.DEVNULL)
+        self.start([os.environ.get('DWM') or shutil.which('dwm')], dict(self.env, XDG_CONFIG_HOME=self.home + '/.config'), stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.do('xdotool', 'mousemove', '960', '600')
         self.muted('no')

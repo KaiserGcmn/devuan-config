@@ -13,9 +13,8 @@ import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import GLib, Gst
 
-from bar_panels.devices import CAMERA_SWITCH, camera_state
-
 from . import modes
+from .base import CAMERA_SWITCH, camera_state
 
 SOURCE = 'v4l2src name=source device=%s ! image/jpeg,width=1920,height=1080,framerate=30/1'
 # The driver says 16 to 235 for black to white, but the pictures use 0 to 255: they would get too dark.

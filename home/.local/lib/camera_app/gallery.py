@@ -4,8 +4,8 @@ import sys
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, Gtk
 
-from bar_panels import ui
-from bar_panels.common import spawn
+from . import look
+from .base import spawn
 
 PLACES = ((GLib.UserDirectory.DIRECTORY_PICTURES, '~/Pictures', '.jpg'),
           (GLib.UserDirectory.DIRECTORY_VIDEOS, '~/Videos', '.mp4'))
@@ -45,25 +45,25 @@ class Gallery:
         self.photo.connect('draw', self.draw)
         self.video = Gtk.EventBox()
         self.video.connect('button-press-event', lambda *_: self.play())
-        self.trouble = ui.text_label('', 0.5, 'cam-note')
+        self.trouble = look.text_label('', 0.5, 'cam-note')
         self.view = Gtk.Stack()
         for name, w in (('photo', self.photo), ('video', self.video), ('trouble', self.trouble)):
             self.view.add_named(w, name)
 
-        back = ui.styled(Gtk.Button(label='Back to the camera'), 'cam-mode')
+        back = look.styled(Gtk.Button(label='Back to the camera'), 'cam-mode')
         back.connect('clicked', lambda *_: self.leave())
-        self.name = ui.text_label('', 0.0, 'cam-name')
+        self.name = look.text_label('', 0.0, 'cam-name')
         left = Gtk.Box(spacing=14)
         left.pack_start(back, False, False, 0)
         left.pack_start(self.name, False, False, 0)
-        self.older = ui.icon_button('go-previous-symbolic', tip='Older (Left)')
-        self.start = ui.icon_button('media-playback-start-symbolic')
-        self.newer = ui.icon_button('go-next-symbolic', tip='Newer (Right)')
+        self.older = look.icon_button('go-previous-symbolic', tip='Older (Left)')
+        self.start = look.icon_button('media-playback-start-symbolic')
+        self.newer = look.icon_button('go-next-symbolic', tip='Newer (Right)')
         middle = Gtk.Box(spacing=8)
-        self.copy_button = ui.icon_button('edit-copy-symbolic', tip='Copy (C); paste it before this window closes')
-        self.open_button = ui.icon_button('document-open-symbolic', tip='Open in its own program (O)')
-        files = ui.icon_button('folder-symbolic', tip='Show the folder')
-        delete = ui.icon_button('user-trash-symbolic', tip='Move to the trash (Delete)')
+        self.copy_button = look.icon_button('edit-copy-symbolic', tip='Copy (C); paste it before this window closes')
+        self.open_button = look.icon_button('document-open-symbolic', tip='Open in its own program (O)')
+        files = look.icon_button('folder-symbolic', tip='Show the folder')
+        delete = look.icon_button('user-trash-symbolic', tip='Move to the trash (Delete)')
         right = Gtk.Box(spacing=8)
         for box, buttons in ((middle, ((self.older, lambda: self.move(-1)), (self.start, self.play), (self.newer, lambda: self.move(1)))),
                              (right, ((self.copy_button, self.copy), (self.open_button, self.open),
@@ -77,7 +77,7 @@ class Gallery:
         self.start.set_size_request(-1, 56)     # as high as the bar of the camera
         for w in (back, *right.get_children(), *middle.get_children()):
             w.set_valign(Gtk.Align.CENTER)
-        self.bar = ui.styled(Gtk.Box(), 'cam-bar')
+        self.bar = look.styled(Gtk.Box(), 'cam-bar')
         self.bar.pack_start(left, False, False, 0)
         self.bar.set_center_widget(middle)
         self.bar.pack_end(right, False, False, 0)

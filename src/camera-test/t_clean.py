@@ -51,7 +51,7 @@ try:
     time.sleep(0.5)
     desk.check('a shorter time', written()[0]['time'] < 100, written())
     time.sleep(0.6)
-    kept = json.load(open(desk.home + '/.local/state/quick-settings/camera-window.json'))
+    kept = json.load(open(desk.home + '/.local/state/%s/camera-window.json' % ('quick-settings' if DESKTOP else 'camera-app')))
     desk.check('not remembered', kept['picture'] == {} and kept['clean'] is True, kept)
     desk.end(p)
     desk.check('closed: the camera does it by itself again', [0x9A0901, 3] in written()[2] and 'time' not in written()[0], written())

@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""Photos, videos, QR codes and scanned documents with the laptop's camera (2026-12-23).
+"""Photos, videos, QR codes and scanned documents with the camera of this computer.
 
-  camera      open the window; a second start only brings it to the front
+  camera           open the window; a second start only brings it to the front
+  camera --check   say what is missing for it
 
-If the Camera tile of quick settings is off, the camera is turned on for this window and off
-again when it closes, also after a crash. It also rests while nobody can see the window.
+The camera rests while nobody can see the window. On the desktop of devuan-config it is turned on for this window
+if the Camera tile of the quick settings is off, and off again when it closes, also after a crash.
 Photos go to ~/Pictures/Camera (with zoom: only the part that shows, not made larger). A photo is put
 together from 8 pictures, which takes away up to half of the grain; in the dark from 16, and it is made brighter.
 With "Clean photos" off (P) it is one picture, exactly as the camera delivers it. Videos go to ~/Videos/Camera (H.264 and AAC in MP4, coded by the graphics chip), documents as PDF to ~/Documents/Scans.
@@ -26,7 +27,7 @@ With "Clean photos" off (P) it is one picture, exactly as the camera delivers it
   Gallery: Left and Right, Space plays, C copies, O opens, Delete moves to the trash.
   Page: drag the corners, R turns, W white paper, Space adds it, Esc takes it again.
 
-The window is in ~/.local/lib/camera_app; this process only waits for it.
+The window is in ../lib/camera_app; this process only waits for it.
 """
 import os
 import signal
@@ -38,6 +39,12 @@ MARK = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', 'camera-window-
 
 
 def main():
+    if sys.argv[1:] == ['--check']:
+        try:
+            from camera_app.check import check
+        except (ImportError, ValueError) as e:
+            sys.exit('camera: %s (needed: python3-gi, gir1.2-gtk-3.0 and gir1.2-gstreamer-1.0)' % e)
+        sys.exit(check())
     if len(sys.argv) > 1:
         print(__doc__.strip())
         sys.exit(0 if sys.argv[1] in ('-h', '--help') else 2)
@@ -53,7 +60,7 @@ def main():
     status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
     if os.path.exists(MARK % child):
         os.remove(MARK % child)
-        from bar_panels.devices import CAMERA_STATE, CAMERA_SWITCH
+        from camera_app.base import CAMERA_STATE, CAMERA_SWITCH
         try:
             with open(CAMERA_STATE) as f:
                 stay = f.read().strip() == 'on'     # turned on with the tile in the meantime
