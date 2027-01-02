@@ -45,7 +45,7 @@ try:
     r.say(numbers()[1:] == before[1:], 'all others are as before')
     r.beside('Numbers of the workspaces', 358, 67)
     r.beside('Numbers of the workspaces', 472, 105)                 # amber, for number 3
-    r.say(r.until(lambda: wish() == {'1': GREEN, '3': AMBER}) and r.until(lambda: near(numbers()[2][0], AMBER)) and near(numbers()[2][1], AMBER),
+    r.say(r.until(lambda: wish() == {'1': GREEN, '3': AMBER}) and r.until(lambda: all(near(part, AMBER) for part in numbers()[2][:2])),
           'the mark of one with a window: %s' % (numbers()[2],))
     r.picture('tags')
     r.beside('Numbers of the workspaces', 918, 105)

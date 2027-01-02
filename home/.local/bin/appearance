@@ -450,6 +450,7 @@ def wallpaper(where):
     import gi
     gi.require_version('Gtk', '3.0')
     from gi.repository import GLib, Gtk
+    from bar_panels import papers
     GLib.set_prgname('appearance')
     if not Gtk.init_check(sys.argv)[0]:
         sys.exit('appearance: cannot open display')
@@ -464,9 +465,7 @@ def wallpaper(where):
     kinds.add_mime_type('image/*')
     kinds.add_mime_type('video/*')
     dialog.add_filter(kinds)
-    folder = next((p for p in (os.path.join(HOME, 'wallpapers'), os.path.join(HOME, 'Pictures'))
-                   if os.path.isdir(p)), HOME)
-    dialog.set_current_folder(folder)
+    dialog.set_current_folder(papers.first_folder())
     path = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
     dialog.destroy()
     while Gtk.events_pending():
@@ -474,8 +473,12 @@ def wallpaper(where):
     if not path:
         return
     try:
-        done = subprocess.run(['dwm-wallpaper', where, path], stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        error = (done.stderr.strip() or 'exit %d' % done.returncode) if done.returncode else None
+        path = papers.keep(path)            # used from the copy, as in the settings window
+        if path:
+            done = subprocess.run(['dwm-wallpaper', where, path], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            error = (done.stderr.strip() or 'exit %d' % done.returncode) if done.returncode else None
+        else:
+            error = 'This file is no picture and no video.'
     except OSError as e:
         error = str(e)
     if error:

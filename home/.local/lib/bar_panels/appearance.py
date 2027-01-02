@@ -473,14 +473,14 @@ def make_page(panel):
             row.pack_end(self.motion, False, False, 0)
             page.pack_start(row, False, False, 0)
             row = Gtk.Box(spacing=6)
-            row.pack_start(panel.setting_texts('Wallpaper', 'A picture or a video for the desktop. Login and lock screen have one of their own') if big else
-                           text_label('Wallpaper', cls='ap-name'), True, True, 0)
-            for where, label in (('desktop', 'Desktop…'), ('login', 'Login…'), ('lock', 'Lock…')):
+            row.pack_start(text_label('Wallpaper', cls='ap-name'), True, True, 0)
+            for where, label in (('desktop', 'Desktop…'), ('login', 'Login…'), ('lock', 'Lock…')) if not big else ():       # Settings has a page for it
                 b = styled(Gtk.Button(label=label), 'qs-btn')
                 b.set_valign(Gtk.Align.CENTER)
                 b.connect('clicked', lambda _b, w=where: self.wallpaper(w))
                 row.pack_start(b, False, False, 0)
-            page.pack_start(row, False, False, 0)
+            if not big:
+                page.pack_start(row, False, False, 0)
             return page
 
         # -------- themes

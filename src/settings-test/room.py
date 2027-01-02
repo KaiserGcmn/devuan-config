@@ -71,6 +71,8 @@ def look(kind, text):
         for label in shown:
             if kind == 'entry' and isinstance(label, Gtk.Entry) and label.get_placeholder_text() == text:
                 return place(top, label) + [label.get_text()]
+            if kind == 'tip' and isinstance(label, Gtk.Button) and label.get_tooltip_text() == text:      # one with a picture on it
+                return place(top, label)
             if not isinstance(label, Gtk.Label) or label.get_text() != text:
                 continue
             if kind == 'text':

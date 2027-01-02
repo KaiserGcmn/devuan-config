@@ -16,7 +16,7 @@ gi.require_version('Gdk', '3.0')
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import computer, desktop, popups, printers, prompt, ready, ui  # noqa: E402
+from . import computer, desktop, page_wallpaper, popups, printers, prompt, ready, ui  # noqa: E402
 from .clockwork import languages  # noqa: E402
 from .common import DND_LEVEL, HERE, STATE, early, esc, run_async, spawn  # noqa: E402
 from .devices import XRANDR, backlight, camera_state, kbd_light, night_light  # noqa: E402
@@ -35,6 +35,7 @@ from .page_programs import ProgramsPage  # noqa: E402
 from .page_saved import SavedPage  # noqa: E402
 from .page_storage import StoragePage  # noqa: E402
 from .page_terminal import TerminalPage  # noqa: E402
+from .page_wallpaper import WallpaperPage  # noqa: E402
 from .page_windows import WindowsPage  # noqa: E402
 from .pages import Pages  # noqa: E402
 from .power import battery, charge_limit  # noqa: E402
@@ -55,6 +56,7 @@ GROUPS = (              # title of the group, and its pages: name for the comman
         ('sound', 'Sound', 'audio-volume-high-symbolic'))),
     ('Desktop', (
         ('appearance', 'Appearance', 'applications-graphics-symbolic'),
+        ('wallpaper', 'Wallpaper', 'preferences-desktop-wallpaper-symbolic'),
         ('bar', 'Bar', 'bottom-bar-symbolic'),
         ('windows', 'Windows', 'view-grid-symbolic'),
         ('terminal', 'Terminal', 'utilities-terminal-symbolic'),
@@ -80,6 +82,7 @@ ABOUT = {               # below the title of the page: what it is for
     'bluetooth': 'Headphones, speakers, mice, keyboards and gamepads without a cable. Click a device to connect it or to change how it is used.',
     'display': 'Light and colours of the screen, the size of the picture, the text and the pointer, and a second screen.',
     'sound': 'Where sound comes out, which microphone is used, how loud each program is, and the short sounds of the desktop.',
+    'wallpaper': 'Picture, GIF or video behind the windows, and on the login and lock screen.',
     'bar': 'The strip at the edge of the screen: where it is, how big it is and what it shows. It follows every change at once.',
     'windows': 'How windows share the screen. At any time Alt+T, Alt+M and Alt+F change the arrangement of the workspace you are on.',
     'terminal': 'What stands before each command, and how a terminal begins. Open terminals follow with their next line. '
@@ -143,7 +146,10 @@ FIND = (                # page, what is on it, other words for it
     ('keyboard', 'Scroll with the middle button', 'mouse trackball'), ('keyboard', 'Middle button', 'mouse left right both emulation'),
     ('touchpad', 'Touchpad speed', 'pointer scrolling'), ('touchpad', 'Tap to click', ''),
     ('touchpad', 'Rests while you type', 'palm disable'), ('touchpad', 'Right click', 'press two fingers corner'), ('touchpad', 'Scroll at the edge', 'one finger'), ('touchpad', 'Swipes', 'gestures fingers workspace'),
-    ('appearance', 'Themes', 'colour scheme dark look'), ('appearance', 'Wallpaper', 'background picture login lock'),
+    ('appearance', 'Themes', 'colour scheme dark look'), ('wallpaper', 'Pictures, GIFs and videos', 'background desktop change choose file'),
+    ('wallpaper', 'Videos that save energy', 'powersave pause gif battery windows stop'), ('wallpaper', 'Picture of the login screen', 'background blur dark greeter'),
+    ('wallpaper', 'Picture of the lock screen', 'background blur dark'), ('wallpaper', 'Plain black', 'no wallpaper empty'), ('wallpaper', 'Delete a picture', 'remove copy list'),
+   
     ('terminal', 'Prompt of the terminal', 'bash shell ps1 date time name host flag git branch'), ('terminal', 'Mark and lines of the prompt', 'arrow two lines folders path error red'),
     ('terminal', 'My own prompt', 'ps1 bash custom write paste'), ('terminal', 'Logo when a terminal opens', 'fastfetch greeting'),
     ('appearance', 'Terminal colours', ''), ('appearance', 'Corners and motion', 'round square animation shape'),
@@ -181,6 +187,14 @@ CSS = b"""
 .qs .st-side row label.st-where { color: #8a959d; font-size: small; }
 .qs .st-side label.st-group { color: #8a959d; font-size: small; }
 .qs .st-side separator { background-color: #262c32; min-height: 1px; }
+button.st-paper { background-image: none; background-color: transparent; border: 2px solid transparent; border-radius: 6px; padding: 2px; }
+button.st-paper:hover { border-color: #39424c; }
+button.st-paper.on { border-color: #6baaee; }
+.st-paper-ground, .st-paper-black { background-color: #000000; }
+.st-paper-black { border: 1px solid #262c32; }
+.st-paper-kind { background-color: rgba(0, 0, 0, 0.7); color: #dcdfe3; border-radius: 4px; padding: 1px 6px; font-size: 85%; }
+button.qs-icon.st-paper-cross { background-color: rgba(0, 0, 0, 0.7); color: #dcdfe3; border-radius: 4px; padding: 3px; min-width: 0; min-height: 0; }
+button.qs-icon.st-paper-cross:hover { background-color: #1e2430; }
 button.st-pick { background-image: none; background-color: transparent; border: 1px solid transparent; border-radius: 6px;
   box-shadow: none; padding: 0; min-width: 0; min-height: 0; }
 button.st-pick:hover { background-color: #14181d; }
@@ -235,7 +249,7 @@ def programs_seen():
 
 
 class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockPage, MixerPage, PairedPage, PrintersPage, ProgramsPage, SavedPage, StoragePage,
-               TerminalPage, WindowsPage, Pages, Gtk.Window):
+               TerminalPage, WallpaperPage, WindowsPage, Pages, Gtk.Window):
     letter_watch = None                  # what tells of other letters
     BIG = True
     STYLE = CSS                     # for the Appearance page, which gives the window other colours
@@ -397,7 +411,8 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         self.rows, self.row_names, self.group_names = {}, [], []
         self.list.set_header_func(self.group_header)
         for group, (name, title, icon) in ((group, page) for group, pages in GROUPS for page in pages):
-            if name == 'touchpad' and not has_pad or name == 'terminal' and not prompt.is_read() or name == 'printers' and not printers.here():
+            if name == 'touchpad' and not has_pad or name == 'terminal' and not prompt.is_read() or name == 'printers' and not printers.here() \
+                    or name == 'wallpaper' and not page_wallpaper.here():
                 continue
             if name == 'power' and not battery():
                 title, icon = 'Power', 'power-profile-balanced-symbolic'
@@ -552,12 +567,12 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         return Gtk.Box(orientation=VERTICAL, spacing=2)
 
     def make_pages(self):
-        boxes = [self.rows_box() for _ in range(29)]
+        boxes = [self.rows_box() for _ in range(30)]
         (self.main_box, self.wifi_box, self.bt_box, self.sound_box, self.input_box, self.display_box, self.notify_box,
          self.power_box, self.privacy_box, self.touchpad_box, self.about_box, self.session_box, self.keyboard_box,
          self.programs_box, self.storage_box, self.streams_box, self.effects_box, self.warn_box, self.lock_box,
          self.helper_box, self.bar_box, self.finger_box, self.pause_box, self.terminal_box,
-         self.output_box, self.windows_box, self.clock_box, self.printers_box, self.name_box) = boxes
+         self.output_box, self.windows_box, self.clock_box, self.printers_box, self.name_box, self.paper_box) = boxes
         light, volume, mic = self.make_sliders(arrows=False)
         for row in (light, volume, mic):
             margins(row, 4, 12, 4, 8)
@@ -571,6 +586,7 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         self.light_title = self.part('Brightness')
         self.frame('display', 'Display', self.light_title, light, self.display_box)
         self.frame('bar', 'Bar', self.bar_box)
+        self.frame('wallpaper', 'Wallpaper', self.paper_box)
         self.frame('windows', 'Windows', self.windows_box)
         self.frame('terminal', 'Terminal', self.terminal_box)
         self.frame('notifications', 'Notifications', self.notify_box)
@@ -610,7 +626,7 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
             self.streams_seen = None
         for make in {'main': (self.rebuild_main,), 'about': (self.rebuild_name, self.rebuild_about, self.rebuild_helpers), 'power': (self.rebuild_warn,),
                      'sound': (self.rebuild_input, self.rebuild_streams, self.rebuild_pause, self.rebuild_effects), 'session': (self.rebuild_lock, self.look_for_fingers),
-                     'bar': (self.rebuild_bar,), 'terminal': (self.rebuild_terminal,), 'windows': (self.rebuild_windows,),
+                     'bar': (self.rebuild_bar,), 'terminal': (self.rebuild_terminal,), 'windows': (self.rebuild_windows,), 'wallpaper': (self.open_wallpaper,),
                      'clock': (self.rebuild_clock,), 'printers': (self.rebuild_printers,),
                      'programs': (self.rebuild_programs,), 'storage': (self.rebuild_storage,)}.get(name, ()):
             make()

@@ -1,7 +1,7 @@
 """The effect sounds (2027-01-01): which file each one plays and how loud. dwm-sound plays them; it reads the choices from
 ~/.config/effect-sounds.conf and knows the same usual sounds (settings-test/t_effects.py compares them).
 
-To choose from: the files in ~/customsounds, and what the user added in the settings window, kept as copies in ~/.config/effect-sounds.
+To choose from: the files in ~/.config/dwm-desktop/sounds. The usual ones are there, and copies of what the user added in the settings window.
 """
 import itertools
 import os
@@ -12,8 +12,7 @@ from gi.repository import Gio, GLib
 from . import choices
 
 CONF = os.path.join(choices.CONFIG, 'effect-sounds.conf')
-KEPT = os.path.join(choices.CONFIG, 'effect-sounds')
-FOLDER = os.path.expanduser('~/customsounds')
+KEPT = os.path.join(choices.CONFIG, 'dwm-desktop', 'sounds')
 KINDS = ('.aac', '.aif', '.aiff', '.flac', '.m4a', '.mp3', '.oga', '.ogg', '.opus', '.wav', '.wma')
 NONE, USUAL = 'none', '-'
 EFFECTS = {             # the usual file and loudness
@@ -40,7 +39,7 @@ def chosen():
 
 
 def usual(effect):
-    return os.path.join(FOLDER, EFFECTS[effect][0])
+    return os.path.join(KEPT, EFFECTS[effect][0])
 
 
 def playing(effect):
@@ -77,16 +76,19 @@ def title(file):
 
 def sounds():
     """All files that can be chosen, by name."""
-    found = []
-    for folder in (FOLDER, KEPT):
-        if os.path.isdir(folder):
-            found += [e.path for e in os.scandir(folder)
-                      if e.name.lower().endswith(KINDS) and not e.name.startswith('.') and e.name.isprintable() and e.is_file()]
+    found = [e.path for e in os.scandir(KEPT) if e.name.lower().endswith(KINDS) and not e.name.startswith('.') and e.name.isprintable()
+             and e.is_file()] if os.path.isdir(KEPT) else []
     return sorted(found, key=lambda file: title(file).casefold())
 
 
-def added(file):
-    return os.path.dirname(file) == KEPT
+def removable(file):
+    """The usual ones stay: an effect gets its own again when the sound that was chosen for it goes."""
+    return os.path.dirname(file) == KEPT and file not in map(usual, EFFECTS)
+
+
+def users(file):
+    """The effects that have this sound."""
+    return [effect for effect, choice in chosen().items() if choice[1] == file]
 
 
 def keep(file, done):
@@ -133,8 +135,8 @@ def settle(new, name):
 
 
 def remove(file):
-    """Forget a sound that was added. Only the copy: the file it was made from stays. Its effects get their usual sound again."""
-    if added(file) and os.path.exists(file):
+    """Delete a sound for good. Only the copy: the file it was made from stays. Its effects get their usual sound again."""
+    if removable(file) and os.path.exists(file):
         os.remove(file)
     now = chosen()
     for choice in now.values():

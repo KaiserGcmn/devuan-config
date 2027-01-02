@@ -19,6 +19,8 @@
 # The settings window writes what is chosen for an effect into
 # ~/.config/effect-sounds.conf, one line each: EFFECT LOUDNESS FILE. The
 # loudness is in percent; FILE is "-" for the usual sound and "none" for none.
+# The usual sounds, and copies of the chosen ones, are in
+# ~/.config/dwm-desktop/sounds.
 #
 # Usage: dwm-sound EFFECT                  play it
 #        dwm-sound --preload               convert the sounds of all effects
@@ -26,7 +28,9 @@
 set -eu
 export LC_ALL=C
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/dwm-sound"
-conf="${XDG_CONFIG_HOME:-$HOME/.config}/effect-sounds.conf"
+config="${XDG_CONFIG_HOME:-$HOME/.config}"
+conf="$config/effect-sounds.conf"
+sounds="$config/dwm-desktop/sounds"
 effects='volume notification alert timer usb-in usb-out charger-in charger-out'
 # Skip only the leading near-silence; keep internal pauses and a 10 ms onset margin.
 # A song chosen as an effect ends after 10 s.
@@ -59,7 +63,7 @@ find_effect() {
         charger-out) client='USB Sounds' file=NoCharging.mp3 level=80;;
         *) usage;;
     esac
-    file="$HOME/customsounds/$file"
+    file="$sounds/$file"
     if [ -r "$conf" ]; then
         while read -r name number path; do
             [ "$name" = "$1" ] || continue

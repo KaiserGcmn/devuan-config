@@ -46,7 +46,7 @@ class EffectsPage:
         loud, now = effects.playing(effect)
 
         def click():
-            self.opened, self.effect_error = None if is_open else key, None
+            self.opened, self.effect_error, self.sure = None if is_open else key, None, None
             self.rebuild_effects()
         outer = self.row(box, icon, name, effects.title(now) if now else 'No sound', is_open, click,
                          mark='pan-up-symbolic' if is_open else 'pan-down-symbolic', about=about)
@@ -57,17 +57,35 @@ class EffectsPage:
         for i, file in enumerate([*silent, *effects.sounds()]):
             b = self.sound_button(effects.title(file) if file else 'No sound', lambda f=file: self.choose_effect(effect, f))
             set_class(b, 'primary', file == now)
-            if file and effects.added(file):
-                b = self.with_cross(b, 'Remove this sound', lambda f=file: (effects.remove(f), self.after_click(self.rebuild_effects)))
+            if file and effects.removable(file):
+                b = self.with_cross(b, 'Delete this sound', lambda f=file: self.ask_sound(f))
             grid.attach(b, i % 3, i // 3, 1, 1)
         count = len(grid.get_children())
         grid.attach(self.sound_button('Add a sound…', lambda: self.add_effect(effect)), count % 3, count // 3, 1, 1)
         outer.pack_start(grid, False, False, 0)
+        if self.sure in effects.sounds():
+            self.sure_line(outer, self.sure)
         if now:
             self.setting_slider(outer, 'audio-volume-high-symbolic', 'Loudness', (30 if effect == 'alert' else 5, 100), loud, '%d %%',
                                 lambda v: self.later(key, lambda: (effects.choose(effect, loud=v), self.play_effect(effect))), step=5)
         if self.effect_error:
             self.note(outer, self.effect_error)
+
+    def ask_sound(self, file):
+        self.sure = file
+        self.after_click(self.rebuild_effects)
+
+    def sure_line(self, outer, file):
+        """Deleting is for good, so it is asked first, with what else would change."""
+        names = [name for effect, name, _icon, _about in ROWS if effect in effects.users(file)]
+        self.note(outer, 'Delete the sound “%s” for good?%s' % (effects.title(file), ' The usual sound comes back for: %s.' % ', '.join(names) if names else ''))
+
+        def answer(delete):
+            self.sure = None
+            if delete:
+                effects.remove(file)
+            self.after_click(self.rebuild_effects)
+        self.actions(outer, [('Delete', True, lambda: answer(True)), ('Keep', False, lambda: answer(False))])
 
     @staticmethod
     def sound_button(label, act):
@@ -77,7 +95,7 @@ class EffectsPage:
         return b
 
     def choose_effect(self, effect, file):
-        self.effect_error = None
+        self.effect_error = self.sure = None
         effects.choose(effect, file or effects.NONE)
         self.play_effect(effect)
         self.after_click(self.rebuild_effects)

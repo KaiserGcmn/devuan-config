@@ -14,7 +14,7 @@ Black background, dimmed white text, steel grey, blue for what is selected. Red 
 | Icons of programs that do not use the old tray | [snixembed](https://git.sr.ht/~steef/snixembed) 0.3.3 that does not wait for them | `src/snixembed` |
 | Program menu | dmenu 5.4 as a rounded window in the middle | `src/dmenu`, `home/.local/bin/dmenu` |
 | Bar panels: clock, timer, calendar with plans and reminders, top programs, battery | own, Python + GTK 3 | `home/.local/bin/bar-panel` |
-| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance. All of it in a large window too, with everything else that can be set: saved networks and VPN, sound cards and balance, effect sounds (your own too), screens, letters and pointer, bar, windows, prompt, keyboard, mouse and touchpad, printers, programs that start with the session, time zone and language, lock screen, fingerprints | own | `home/.local/bin/quick-settings`, `settings` |
+| Quick settings: Wi-Fi, Bluetooth, sound, night light, power, appearance. All of it in a large window too, with everything else that can be set: saved networks and VPN, sound cards and balance, effect sounds (your own too), screens, letters and pointer, wallpapers of the desktop, login and lock, bar, windows, prompt, keyboard, mouse and touchpad, printers, programs that start with the session, time zone and language, lock screen, fingerprints | own | `home/.local/bin/quick-settings`, `settings` |
 | What these panels share: pages, tray buttons, round corners without a compositor, one process kept ready so that they open at once | own | `home/.local/lib/bar_panels` |
 | Colours and corners of everything at once, from quick settings or a terminal; also taken from the wallpaper | own | `home/.local/bin/appearance` |
 | Camera: photos, videos, QR codes, documents to PDF, a click sets the light for that spot; keeps the camera off while it is closed | own, Python + GTK 3 + GStreamer | `home/.local/bin/camera`, `home/.local/lib/camera_app` |
@@ -166,9 +166,10 @@ and then `dwm-restart` put the new dwm in the place of the running one; all wind
 ## Not included
 
 - Passwords, keys, saved networks, addresses and serial numbers.
-- Wallpapers and sounds, because they are not mine to share. Without other choices the effects use these sounds in `~/customsounds`:
+- Wallpapers and sounds, because they are not mine to share. Without other choices the effects use these sounds in `~/.config/dwm-desktop/sounds`:
   `Notificationrecieved.mp3`, `Soundleveltest.mp3`, `Usbdeviceconnected.mp3`, `Usbdevicedisconnected.mp3`,
   `Charging.mp3` and `NoCharging.mp3`. Put any sounds there, or add them on the Sound page of the settings, and choose one for each effect.
+  Wallpapers added on the Wallpaper page are copied to `~/.config/dwm-desktop/wallpapers`.
 
 Without SpoofDPI, take the proxy lines out of Floorp's `user.js` and
 `http.proxy` out of the VS Code settings.

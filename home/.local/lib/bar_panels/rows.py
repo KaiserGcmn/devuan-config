@@ -232,26 +232,28 @@ class Rows:
         both.add_overlay(cross)
         return both
 
-    def choose_file(self, title, answer, folder, use, kinds=None, shortcut=None):
-        """Ask for a file, then use(path). The folder is one of GLib.UserDirectory."""
+    def choose_file(self, title, answer, folder, use, kinds=None, shortcut=None, start=None, many=False):
+        """Ask for a file, then use(path); with many for one or more, then use([path, ...]). The folder is one of GLib.UserDirectory,
+        start another one to begin in."""
         dialog = Gtk.FileChooserDialog(title=title, transient_for=self, modal=True, action=Gtk.FileChooserAction.OPEN)
         dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, answer, Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.ACCEPT)
         dialog.set_default_size(960, 640)
         if kinds:
             dialog.add_filter(kinds)
-        folder = GLib.get_user_special_dir(folder)
+        dialog.set_select_multiple(many)
+        folder = start or GLib.get_user_special_dir(folder)
         if folder and os.path.isdir(folder):
             dialog.set_current_folder(folder)
         if shortcut and os.path.isdir(shortcut):
             dialog.add_shortcut_folder(shortcut)
 
         def answered(_dialog, response):
-            path = dialog.get_filename() if response == Gtk.ResponseType.ACCEPT else None
+            paths = dialog.get_filenames() if response == Gtk.ResponseType.ACCEPT else []
             dialog.hide()
             GLib.idle_add(dialog.destroy)       # the key that answered it is still on its way through the dialog
-            if path:
-                use(path)
+            if paths:
+                use(paths if many else paths[0])
         dialog.connect('response', answered)
         dialog.show()
 

@@ -49,13 +49,14 @@ for word; do case $word in --client-name=*) c=${word#*=};; --volume=*) v=${word#
     open(HEARD, 'w').close()
     with open(r.config + '/user-dirs.dirs', 'w') as f:
         f.write('XDG_MUSIC_DIR="$HOME/Music"\n')
-    for folder in ('customsounds', 'Music'):
-        os.mkdir(r.home + '/' + folder)
+    os.makedirs(effects.KEPT)
+    os.mkdir(r.home + '/Music')
+    usual = lambda: sorted({file for file, _ in effects.EFFECTS.values()} | {'Extra one.wav', 'notes.txt'})
     r.say(plays('volume') == [] and r.do('dwm-sound', '--preload').returncode == 0, 'without any sound nothing happens')
     for i, name in enumerate(sorted({file for file, _ in effects.EFFECTS.values()})):
-        tone('%s/customsounds/%s' % (r.home, name), 0.2 + i / 10)
-    tone(r.home + '/customsounds/Extra one.wav')
-    open(r.home + '/customsounds/notes.txt', 'w').close()
+        tone('%s/%s' % (effects.KEPT, name), 0.2 + i / 10)
+    tone(effects.KEPT + '/Extra one.wav')
+    open(effects.KEPT + '/notes.txt', 'w').close()
 
     r.do('dwm-sound', '--preload')
     r.say(len(os.listdir(CACHE)) == 6, 'all are converted before they are needed: %d' % len(os.listdir(CACHE)))
@@ -91,7 +92,7 @@ for word; do case $word in --client-name=*) c=${word#*=};; --volume=*) v=${word#
     r.press('row', 'Volume keys')
     r.say(r.shows('Extra one') and 'notes' not in r.texts(), 'a click shows the sounds')
     r.press('button', 'Extra one')
-    r.say(r.until(lambda: conf() == 'volume 100 %s/customsounds/Extra one.wav\n' % r.home), 'another one: %s' % conf())
+    r.say(r.until(lambda: conf() == 'volume 100 %s/Extra one.wav\n' % effects.KEPT), 'another one: %s' % conf())
     r.until(lambda: os.path.getsize(HEARD) or any('Extra' in name for name in os.listdir(CACHE)))
     r.say(r.until(lambda: plays('volume') == [('Volume', 100, 'Extra one.wav')]), 'it is played from now on')
     r.press('scale', 'Loudness', 0.5)
@@ -129,7 +130,7 @@ for word; do case $word in --client-name=*) c=${word#*=};; --volume=*) v=${word#
         return r.until(lambda: not dialog())
     r.press('row', 'End of the timer')
     add('Broken.mp3')
-    r.say(r.shows('There is no sound in this file.') and conf() == '' and os.listdir(effects.KEPT) == [], 'a file without a sound is refused')
+    r.say(r.shows('There is no sound in this file.') and conf() == '' and sorted(os.listdir(effects.KEPT)) == usual(), 'a file without a sound is refused')
     add('My song.mp3')
     kept = effects.KEPT + '/My song.flac'
     r.say(r.until(lambda: conf() == 'timer 100 %s\n' % kept) and effects.seconds(kept) == 10, 'a sound of the user, 10 seconds of it: %s %s' % (conf(), os.listdir(effects.KEPT)))
@@ -138,7 +139,7 @@ for word; do case $word in --client-name=*) c=${word#*=};; --volume=*) v=${word#
     r.say(r.until(lambda: plays('timer')[-1:] == [('Timer', 100, 'My song.flac')]), 'it is played')
     r.picture('own sound')
     add('My song.mp3')
-    r.say(r.until(lambda: not os.path.exists(effects.KEPT + '/.new')) and os.listdir(effects.KEPT) == ['My song.flac'], 'the same one twice is one')
+    r.say(r.until(lambda: not os.path.exists(effects.KEPT + '/.new')) and sorted(os.listdir(effects.KEPT)) == sorted(usual() + ['My song.flac']), 'the same one twice is one')
     r.press('row', 'End of the timer')
     r.press('row', 'Alert')
     r.say(r.shows('it is always heard') and not isinstance(r.ask('button', 'No sound'), list), 'an alert cannot be silent')
@@ -146,9 +147,22 @@ for word; do case $word in --client-name=*) c=${word#*=};; --volume=*) v=${word#
     r.until(lambda: 'alert' in conf())
     r.do('dwm-sound', '--preload')
     r.say(len(os.listdir(CACHE)) == 7, 'sounds that no effect has are forgotten: %d' % len(os.listdir(CACHE)))
-    x, y, w, h = r.ask('button', 'My song')[:4]
-    r.click(x + w - 8, y + 8)
-    r.say(r.until(lambda: conf() == '') and os.listdir(effects.KEPT) == [] and os.path.exists(r.home + '/Music/My song.mp3'), 'the cross takes it away from both effects, the file of the user stays: %r' % conf())
+    def cross(name):
+        x, y, w, h = r.ask('button', name)[:4]
+        r.click(x + w - 8, y + 8)
+    cross('Charging')
+    r.say(r.until(lambda: conf().count('/') and 'alert 100 -' not in conf()) and not r.ask('button', 'Keep'), 'a usual one has no cross')
+    r.press('button', 'My song')
+    r.until(lambda: conf().count('My song') == 2)
+    cross('My song')
+    r.say(r.shows('Delete the sound “My song” for good? The usual sound comes back for: Alert, End of the timer.') and os.path.exists(kept), 'the cross asks first')
+    r.picture('sound-sure')
+    r.press('button', 'Keep')
+    r.say(r.until(lambda: not r.ask('button', 'Keep')) and os.path.exists(kept) and conf().count('My song') == 2, 'no: all stays')
+    cross('My song')
+    r.until(lambda: r.ask('button', 'Delete'))
+    r.press('button', 'Delete')
+    r.say(r.until(lambda: conf() == '') and sorted(os.listdir(effects.KEPT)) == usual() and os.path.exists(r.home + '/Music/My song.mp3'), 'yes: it is gone from both effects, the file of the user stays: %r' % conf())
     r.say(r.until(lambda: 'My song' not in r.texts()), 'and from the page')
     heard()
     with open(CONF, 'w') as f:

@@ -8,7 +8,7 @@
 cd "$(dirname "$0")" || exit 2
 logs=$(mktemp -d) || exit 2
 export PYTHONDONTWRITEBYTECODE=1
-for t in unit look power sound screen files panel ready spare sizes choice fingers keys layouts pertag pins picture signs groups tags place again unplug recover desktop height barsize prompt own paired mixer effects turn windows clock start printers typing words calm; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
+for t in unit look power sound screen files panel ready spare sizes choice fingers keys layouts pertag pins picture signs groups tags place again unplug recover desktop height barsize prompt own paired mixer effects turn windows clock start printers typing words calm wallpaper; do python3 "t_$t.py" >"$logs/$t" 2>&1 & done
 # these change the list of saved networks, and the rows would move under the pointer of the others
 for t in wifi address news network; do python3 "t_$t.py" >"$logs/$t" 2>&1; done &
 wait
