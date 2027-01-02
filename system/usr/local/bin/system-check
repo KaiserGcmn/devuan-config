@@ -971,9 +971,9 @@ def send(p):
 
 def watch():
     time.sleep(WATCH_DELAY)
-    last, root_seen, trigger_seen = 0.0, None, mtime(TRIGGER)
+    last, root_seen, trigger_seen = None, None, mtime(TRIGGER)
     while True:
-        due = time.time() - last >= WATCH_EVERY
+        due = last is None or time.monotonic() - last >= WATCH_EVERY     # the clock may be set back
         root_now, trigger_now = mtime(ROOT_STATE), mtime(TRIGGER)
         if trigger_now != trigger_seen and not package_tools_running():
             trigger_seen, due = trigger_now, True
@@ -984,7 +984,7 @@ def watch():
             except Exception as e:  # noqa: BLE001 - the helper must keep running
                 log(f'check failed: {e!r}')
             if due:
-                last = time.time()
+                last = time.monotonic()
         time.sleep(WATCH_POLL)
 
 

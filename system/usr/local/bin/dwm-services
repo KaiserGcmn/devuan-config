@@ -310,7 +310,10 @@ class Service:
             if again:
                 self.start()
             return
-        signal.pidfd_send_signal(self.handle, signal.SIGTERM)
+        try:
+            signal.pidfd_send_signal(self.handle, signal.SIGTERM)
+        except ProcessLookupError:
+            pass        # it has just ended by itself; step() is told next
         self.set("stopping", STOP_TIMEOUT)
 
     def report(self):

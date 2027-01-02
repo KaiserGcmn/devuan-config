@@ -6,7 +6,7 @@ started on. After a switch to another network (phone hotspot -> campus Wi-Fi)
 every request through it failed with 502 until it was restarted. So this
 launcher stays as a small supervisor: it watches route changes through
 `ip monitor` (netlink events, no polling) and restarts SpoofDPI with the same
-command whenever the default IPv4 route changes or comes back.
+command whenever the default IPv4 route in use changes or comes back.
 If SpoofDPI exits on its own, the launcher exits with its status and
 dwm-services starts it again.
 """
@@ -30,8 +30,9 @@ IP = '/usr/bin/ip'
 SETTLE = 2.0          # seconds without route events before acting on a change
 
 
-def default_routes():
-    """Usable default IPv4 routes as one string; '' when offline, None on error."""
+def default_route():
+    """The default IPv4 route in use; '' when offline, None on error. With two network cards there are
+    two, and the one with the lowest metric is used: the other may come and go."""
     try:
         result = subprocess.run([IP, '-4', 'route', 'show', 'default'],
                                 capture_output=True, text=True, timeout=2)
@@ -39,9 +40,13 @@ def default_routes():
         return None
     if result.returncode != 0:
         return None
-    return '\n'.join(sorted(
-        line.strip() for line in result.stdout.splitlines()
-        if line.startswith('default via ') and ' linkdown' not in line))
+    routes = [line.split() for line in result.stdout.splitlines()
+              if line.startswith('default via ') and ' linkdown' not in line]
+    return ' '.join(min(routes, key=metric, default=[]))
+
+
+def metric(route):
+    return int(route[route.index('metric') + 1]) if 'metric' in route else 0
 
 
 def processes(name):
@@ -50,37 +55,30 @@ def processes(name):
     return result.stdout.split() if result.returncode == 0 else []
 
 
-def wait_for_gateway(wm):
-    """True once a default route exists; False if the session (dwm) ends first.
+def wait_for_gateway():
+    """Return once a default route exists.
 
     No deadline: after an offline login it starts as soon as a network comes up.
-    It sleeps until `ip monitor route` reports a change or dwm exits, instead of
-    asking every 2 s (2026-12-19: offline that was ~30 `ip` runs a minute).
+    It sleeps until `ip monitor route` reports a change, instead of asking every 2 s
+    (2026-12-19: offline that was ~30 `ip` runs a minute).
     """
-    try:
-        wm_fd = os.pidfd_open(int(wm))
-    except ProcessLookupError:
-        return False
     monitor = None
     try:
         while True:
             if monitor is None:
                 monitor = start_monitor()
             # Checked after the monitor runs, so a route added meanwhile is not missed.
-            if default_routes():
-                return True
-            watch = [wm_fd] + ([monitor.stdout.fileno()] if monitor else [])
+            if default_route():
+                return
+            watch = [monitor.stdout.fileno()] if monitor else []
             ready, _, _ = select.select(watch, [], [], None if monitor else 30)
-            if wm_fd in ready:
-                return False
-            if monitor is not None and monitor.stdout.fileno() in ready:
+            if ready:
                 if not drain(monitor.stdout.fileno(), 0.2):   # `ip monitor` ended
                     stop(monitor)
                     monitor = None
                     time.sleep(2)
     finally:
         stop(monitor)
-        os.close(wm_fd)
 
 
 def stop(proc):
@@ -125,7 +123,7 @@ def drain(fd, quiet):
 def supervise():
     proxy = start_proxy()
     proxy_fd = os.pidfd_open(proxy.pid)
-    last = default_routes()
+    last = default_route()
     monitor = None
     try:
         while True:
@@ -144,7 +142,7 @@ def supervise():
                     stop(monitor)
                     monitor = None
                     time.sleep(2)
-                current = default_routes()
+                current = default_route()
                 if current is None or current == last:
                     continue
                 last = current
@@ -174,15 +172,10 @@ def main():
                 continue
             select.select([handle], [], [])
             os.close(handle)
-        wm = processes('dwm')
-        if not wm:
-            return 0
-        if not wait_for_gateway(wm[0]):
-            print('spoofdpi-launch: session ended before a network came up', file=sys.stderr)
-            return 1
-        # Stopping the launcher also stops the proxy.
+        # dwm-services stops the launcher at the end of the session, and that stops the proxy.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+        wait_for_gateway()
         return supervise()
 
 

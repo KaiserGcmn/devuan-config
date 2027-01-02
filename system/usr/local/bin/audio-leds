@@ -249,7 +249,7 @@ def main():
                 subscriber.stdout.close()
             # A subscriber that dies at once (no audio server) is retried less and less often.
             restart=1.0 if time.monotonic()-started>MAX_RETRY_INTERVAL else min(restart*2,MAX_RETRY_INTERVAL)
-            if running: time.sleep(restart)
+            if running: select.select([wakeup],[],[],restart)     # not sleep(): a signal ends it
     return 0
 
 if __name__=='__main__':
