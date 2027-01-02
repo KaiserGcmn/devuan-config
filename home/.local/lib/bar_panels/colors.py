@@ -188,12 +188,15 @@ def to_hex(light, chroma, hue):
     return '#%02x%02x%02x' % tuple(round(255 * min(1.0, max(0.0, v))) for v in rgb)
 
 
+def shine(colour):
+    """How much light a colour gives, from 0 to 1."""
+    r, g, b = (((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92
+               for v in (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def contrast(a, b):
     """WCAG contrast of two colours, from 1 to 21."""
-    def shine(colour):
-        r, g, b = (((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92
-                   for v in (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
     a, b = sorted((shine(a), shine(b)))
     return (b + 0.05) / (a + 0.05)
 
@@ -389,12 +392,13 @@ class Look:
         if light < 0.45:                                                        # backgrounds and lines
             if self.chosen['background'] == GENERAL['background']:
                 return colour
-            shift = lift * between(0.55 - light, 0, 0.25)                      # lines move less than surfaces
-            if shift < 0:
-                shift *= min(1.0, light / 0.17)
             if not self.same_back:
                 chroma, hue = self.back[1] * min(1.1, light / DARK[0]), self.back[2]
-            return to_hex(light + shift, chroma, hue)
+            if lift < 0:                # a card, a line or a button stands out from black as it did from the original
+                part = (shine(self.chosen['background']) + 0.05) / (shine(GENERAL['background']) + 0.05)
+                old = shine(colour)
+                return to_hex(light * (max(0.0, (old + 0.05) * part - 0.05) / old) ** (1 / 3), chroma, hue)
+            return to_hex(light + lift * between(0.55 - light, 0, 0.25), chroma, hue)   # lines move less than surfaces
         shift = (self.fore[0] - PALE[0]) * between(light, 0.45, 0.8)
         shift += max(0.0, lift) * 0.8 * between(0.95 - light, 0, 0.35)          # the dim ones must stay readable
         if self.chosen['text'] != GENERAL['text'] and not self.same_fore:

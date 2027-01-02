@@ -92,6 +92,15 @@ try:
     worst = min((on_fill(c.Look(s), '#3760a3'), name) for name, s in ready.items())
     under = min((on_fill(c.Look(s), '#416cb2'), name) for name, s in ready.items())
     say(worst[0] > 4.4 and under[0] > 3.9, 'the text on a chosen button can be read in every theme; the least: %.1f %s, under the pointer %.1f %s' % (*worst, *under))
+    surfaces = ('#13161c', '#171b21', '#1a1e22', '#1e2430', '#2b3238', '#3a4045')         # cards, buttons, under the pointer, lines
+    flat = []
+    for name, theme in {**ready, 'black': {'background': '#000000'}}.items():
+        look = c.Look(theme)
+        steps = [c.contrast(look.colour(s), look.colour('#0f1216')) / c.contrast(s, '#0f1216') for s in surfaces]
+        light = [c.contrast(look.colour(s), '#000000') for s in surfaces]
+        if min(steps) < 0.96 or light != sorted(light):
+            flat.append('%s %.2f' % (name, min(steps)))
+    say(not flat, 'cards, buttons and lines stand out from the background in every theme as in the original %s' % flat)
 
     # which file btm gets
     script = open(LIB + '/bin/btm').read().replace('exec "$real"', 'printf "%s|"')
