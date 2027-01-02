@@ -36,14 +36,25 @@ def text(entry, key):
         return ''
 
 
+def app_of(path):
+    """The program of this file; None if it is not installed, which PyGObject says with a TypeError."""
+    try:
+        return Gio.DesktopAppInfo.new_from_filename(path)
+    except TypeError:
+        return None
+
+
 def entries():
-    """[(path, name, command, on)] of those that are for this desktop."""
+    """[(path, name, command, on)] of those that are for this desktop; on is None if the program is not installed."""
     found = []
     for name in sorted(os.listdir(FOLDER)) if os.path.isdir(FOLDER) else ():
         path = os.path.join(FOLDER, name)
         entry = read(path) if name.endswith('.desktop') else None
         if entry is not None:
-            on = not truth(entry, 'Hidden', False) and truth(entry, SWITCH, True)
+            app = app_of(path)
+            if app is not None and not app.get_show_in(None):
+                continue
+            on = None if app is None else not truth(entry, 'Hidden', False) and truth(entry, SWITCH, True)
             found.append((path, text(entry, 'Name') or name[:-len('.desktop')], text(entry, 'Exec'), on))
     return found
 
@@ -72,11 +83,13 @@ def add_program(app):
 
 def add_command(words):
     """Anything that can be typed in a terminal. ValueError if it cannot be started."""
+    if words.startswith('~/'):          # a shell knows it, the file does not
+        words = os.path.expanduser('~') + words[1:]
     try:
         first = GLib.shell_parse_argv(words)[1][0]
     except GLib.Error as e:
         raise ValueError(e.message)
-    if not GLib.find_program_in_path(os.path.expanduser(first)):
+    if not GLib.find_program_in_path(first):
         raise ValueError('There is no program %s' % first)
     entry = GLib.KeyFile()
     for key, value in (('Type', 'Application'), ('Name', os.path.basename(first)), ('Exec', words.replace('%', '%%'))):
@@ -118,10 +131,7 @@ def run():
     for path, name, _command, on in entries():
         if not on:
             continue
-        app = Gio.DesktopAppInfo.new_from_filename(path)        # None if its program is not installed
-        if app is None or not app.get_show_in(None):
-            continue
         try:
-            app.launch([], None)
+            app_of(path).launch([], None)
         except GLib.Error as e:
             print('quick-tray: %s does not start: %s' % (name, e.message), file=sys.stderr)

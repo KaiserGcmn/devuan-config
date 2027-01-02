@@ -47,18 +47,16 @@ class Network(Saved, Vpn):
         self.watch()
 
     def watch(self):
-        for dev in self.wired_devices() + self.wired_devices(managed=False):
-            if NM.Object.get_path(dev) not in self.watched:
-                self.watched.add(NM.Object.get_path(dev))
-                for sig in ('state-changed', 'notify::carrier'):
-                    dev.connect(sig, self.queue)
-        for dev in self.wifi_devices():
-            # NM.Device.get_path() is the udev ID_PATH (often None); the D-Bus path is unique.
-            if NM.Object.get_path(dev) not in self.watched:
-                self.watched.add(NM.Object.get_path(dev))
-                for sig in ('access-point-added', 'access-point-removed', 'notify::active-access-point',
-                            'state-changed'):
-                    dev.connect(sig, self.queue)
+        """Listen to what is there now. Not by the D-Bus path: after a restart of NetworkManager others have the same."""
+        there = {dev: ('state-changed', 'notify::carrier') for dev in self.wired_devices() + self.wired_devices(managed=False)}
+        there.update((dev, ('access-point-added', 'access-point-removed', 'notify::active-access-point', 'state-changed'))
+                     for dev in self.wifi_devices())
+        there.update((used, ('state-changed',)) for used in self.client.get_active_connections() if used.get_vpn())
+        for thing, signals in there.items():
+            if thing not in self.watched:
+                for sig in signals:
+                    thing.connect(sig, self.queue)
+        self.watched = set(there)
 
     def queue(self, *_):
         if not self.queued:
@@ -355,10 +353,11 @@ class Network(Saved, Vpn):
     def set_addresses(self, con, wish, done):
         """Save them, and connect again if the profile is in use."""
         address, prefix, router, servers = wish
-        ip4, ip6 = con.get_setting_ip4_config(), con.get_setting_ip6_config()
+        new = NM.SimpleConnection.new_clone(con)
+        ip4, ip6 = new.get_setting_ip4_config(), new.get_setting_ip6_config()
         if ip4 is None:
             ip4 = NM.SettingIP4Config.new()
-            con.add_setting(ip4)
+            new.add_setting(ip4)
         # The gateway must go before the addresses do.
         ip4.set_property(NM.SETTING_IP_CONFIG_GATEWAY, None)
         ip4.clear_addresses()
@@ -376,7 +375,7 @@ class Network(Saved, Vpn):
                     setting.add_dns(server)
             setting.set_property(NM.SETTING_IP_CONFIG_IGNORE_AUTO_DNS, bool(servers))
 
-        self.commit(con, done, again=True)
+        self.commit(con, new, done, again=True)
 
     def disconnect(self, n, done):
         ac = n['dev'].get_active_connection()

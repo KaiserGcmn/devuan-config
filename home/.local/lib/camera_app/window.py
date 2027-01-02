@@ -150,6 +150,7 @@ class Window(Gtk.ApplicationWindow):
         self.wifi = self.joiner = None  # the network of the QR code that is shown
         self.share = None               # shows the network in use as a QR code
         self.sheets, self.saved = [], None      # the pages of the document; where the last one went
+        self.warned = False                     # that they could not be saved
         self.hidden = self.resting = False      # nobody can see the window; the camera is off for that
         self.sleeping = self.fitting = 0
         self.room = 1280, 720           # of the preview
@@ -1148,7 +1149,7 @@ class Window(Gtk.ApplicationWindow):
         except (OSError, ValueError) as e:
             self.show_error('Not saved: %s' % (getattr(e, 'strerror', None) or e))
             return
-        self.sheets, self.saved = [], path
+        self.sheets, self.saved, self.warned = [], path, False
         self.show_document()
 
     # -------- photos and videos
@@ -1409,12 +1410,16 @@ class Window(Gtk.ApplicationWindow):
         return True
 
     def on_close(self, *_):
-        """A video that is running is finished first, and a photo too."""
+        """A video that is running is finished first, and a photo too. Pages that cannot be saved hold it once."""
+        self.save_document()            # pages that were not saved yet would be lost
+        if self.sheets and not self.warned:
+            self.warned = True
+            self.show_error('The pages are not saved. Make room on the disk, or close once more to leave without them')
+            return True
         self.closing = True
         self.gallery.stop()
         self.close_camera()
         self.close_code()
-        self.save_document()            # pages that were not saved yet would be lost
         for name in ('sleeping', 'fitting'):
             if getattr(self, name):
                 GLib.source_remove(getattr(self, name))

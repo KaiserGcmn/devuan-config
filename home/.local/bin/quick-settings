@@ -15,7 +15,7 @@
 Both panels stay open while the pointer moves elsewhere; a click outside, Esc or the
 tray button closes them, as in Windows 11. That behaviour, the look and
 the pages are in the package bar_panels (~/.local/lib), which bar-panel and settings use too.
-quick-tray also keeps one process ready that opens any of these windows at once (ready.py).
+quick-tray also keeps two processes ready that open any of these windows at once (ready.py).
 
 The panel sits on the bar next to the tray, like notif-center's panel. Each
 setting uses this backend:

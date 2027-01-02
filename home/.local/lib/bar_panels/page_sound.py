@@ -45,10 +45,8 @@ class SoundPages:
     def audio_changed(self):
         self.update_audio()
         self.update_tiles()
-        if self.shows('sound'):
-            self.rebuild_sound()
-        if self.shows('input'):
-            self.rebuild_input()
+        self.news('sound', self.rebuild_sound)
+        self.news('input', self.rebuild_input)
 
     def toggle_mic(self):
         spawn(['pactl', 'set-source-mute', '@DEFAULT_SOURCE@', 'toggle'])

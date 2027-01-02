@@ -101,7 +101,7 @@ class ClockPage:
         options = [('', 'As the language'), *known]
         self.setting_choice(box, 'formats', 'x-office-calendar-symbolic', 'Dates, money and paper as in', options, formats,
                             lambda name: clockwork.choose_language(language, name), self.rebuild_clock, 2,
-                            about='How programs write dates, numbers and money, and the size of the paper when they print')
+                            about='How programs write dates and money, and the size of the paper when they print')
         self.note(box, 'Both count from the next login on.')
 
     # ---------------------------------------------------------------- the name of the computer

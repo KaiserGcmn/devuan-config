@@ -88,6 +88,10 @@ try:
                            for k, weight in (('accent', 1), ('background', 2), ('text', 0.5)))
     near = min((far(ready[a], ready[b]), a, b) for a in ready for b in ready if a < b)
     say(near[0] > 50, 'no two themes look alike; the nearest: %.0f %s, %s' % near)
+    on_fill = lambda look, fill: c.contrast(look.colour(fill), look.colour('#e2e4e8'))
+    worst = min((on_fill(c.Look(s), '#3760a3'), name) for name, s in ready.items())
+    under = min((on_fill(c.Look(s), '#416cb2'), name) for name, s in ready.items())
+    say(worst[0] > 4.4 and under[0] > 3.9, 'the text on a chosen button can be read in every theme; the least: %.1f %s, under the pointer %.1f %s' % (*worst, *under))
 
     # which file btm gets
     script = open(LIB + '/bin/btm').read().replace('exec "$real"', 'printf "%s|"')

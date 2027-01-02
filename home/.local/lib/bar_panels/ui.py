@@ -80,14 +80,15 @@ button.qs-adapter.on { background-color: #172335; border-color: #6baaee; }
 button.qs-btn { background-image: none; background-color: #13161c; color: #a9bbc5; border: 1px solid #2b3238;
   border-radius: 6px; padding: 3px 12px; min-height: 0; box-shadow: none; text-shadow: none;
   font-family: "Maple Mono"; font-size: 9pt; }
-button.qs-btn:hover { background-color: #1a1f26; border-color: #394047; color: #e2e4e8; }
+button.qs-btn:hover { background-color: #1a1f26; border-color: #394047; }
 button.qs-btn.st-sign { padding: 3px 9px; }
-button.qs-btn.primary { background-color: #3760a3; border-color: #3760a3; color: #e2e4e8; }
+button.qs-btn.primary { background-color: #3760a3; border-color: #3760a3; }
 button.qs-btn.primary:hover { background-color: #416cb2; border-color: #416cb2; }
+button.qs-btn:hover label, button.qs-btn.primary:not(:disabled) label { color: #e2e4e8; }     /* .qs label would win over the button */
 button.qs-link { background-image: none; background-color: transparent; border: none; box-shadow: none;
   text-shadow: none; padding: 2px 4px; min-height: 0; color: #a9bbc5; font-family: "Maple Mono";
   font-size: 9pt; }
-button.qs-link:hover { color: #6baaee; }
+button.qs-link:hover label { color: #6baaee; }
 .qs-card, button.qs-tile, button.qs-icon, button.qs-btn, button.qs-adapter, button.qs-link, .qs-row,
 .qs-card label.qs-name, .qs-card label.qs-status, .qs scale slider {
   transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out; }

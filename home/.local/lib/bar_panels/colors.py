@@ -312,6 +312,7 @@ def theme_name(text):
 
 COBALT, DARK, PALE = (to_lch(GENERAL[kind]) for kind in ('accent', 'background', 'text'))
 READABLE = 4.5                          # least contrast of the accent on the background
+ON_FILL = '#e2e4e8'         # the text on a button that is chosen
 
 
 def between(value, low, high):
@@ -378,6 +379,10 @@ class Look:
             raised = max(0.0, lift) * between(0.42 - light, 0, 0.15)            # fills on a lighter background
             if raised:
                 new = (new[0] + raised, *new[1:])
+            if light < 0.55:                        # and the text on it stays as readable as it was
+                words = self.colour(ON_FILL)
+                while new[0] > 0.05 and contrast(to_hex(*new), words) < min(READABLE, contrast(colour, ON_FILL)):
+                    new = (new[0] - 0.01, *new[1:])
             return colour if new == (light, chroma, hue) else to_hex(*new)
         if tint >= 0.1:                                                         # colours that mean something
             return colour

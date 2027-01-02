@@ -2,6 +2,7 @@
 the lock screen. To choose from: the copies that papers.py keeps."""
 import os
 import re
+import shlex
 import shutil
 import threading
 
@@ -11,7 +12,7 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import GdkPixbuf, Gio, GLib, Gtk, Pango     # noqa: E402
 
 from . import colors, papers, picture   # noqa: E402
-from .common import esc, run_async     # noqa: E402
+from .common import esc, run_async, spawn     # noqa: E402
 from .ui import margins, set_class, show_if, styled, text_label     # noqa: E402
 
 SCREENS = {'desktop': 'Desktop', 'login': 'Login screen', 'lock': 'Lock screen'}
@@ -45,7 +46,7 @@ class WallpaperPage:
     paper_error = paper_busy = None
     paper_copying = False
     paper_round = 0             # of the thread that brings the small pictures; an older one stops
-    paper_slow = 0
+    paper_slow, paper_waits = 0, {}
 
     def open_wallpaper(self):
         """The page is opened: login and lock are asked for, which takes 0.1 s."""
@@ -101,6 +102,7 @@ class WallpaperPage:
 
             def change(name, value):
                 look[name] = value
+                self.paper_rest = screen, '--blur', '%d' % look['blur'], '--dim', '%d' % look['dim']
                 if self.paper_slow:
                     GLib.source_remove(self.paper_slow)
                 # The picture is drawn anew each time, so not before the slider rests.
@@ -108,7 +110,7 @@ class WallpaperPage:
 
             def draw():
                 self.paper_slow = 0
-                self.set_paper(screen, '--blur', '%d' % look['blur'], '--dim', '%d' % look['dim'], slider=True)
+                self.set_paper(*self.paper_rest, slider=True)
                 return False
             for name, icon, title, top, about in (('blur', 'blur-symbolic', 'Blur', 50, 'At 0 the picture is sharp'),
                                                   ('dim', 'display-brightness-symbolic', 'Darkness', 100, 'So that clock and texts can be read. At 100 it is black')):
@@ -339,6 +341,16 @@ class WallpaperPage:
                 self.read_papers()
                 self.rebuild_wallpaper()
         run_async(['dwm-wallpaper', *words], done)
+
+    def leave_papers(self):
+        """The window closes: what still waits is done without it, one after the other."""
+        waits = [words for words, _slider in self.paper_waits.values()]
+        if self.paper_slow:
+            GLib.source_remove(self.paper_slow)
+            self.paper_slow = 0
+            waits.append(self.paper_rest)
+        if waits:
+            spawn(['sh', '-c', '; '.join(shlex.join(['dwm-wallpaper', *words]) for words in waits)])
 
     def show_busy(self):
         if self.paper_error:

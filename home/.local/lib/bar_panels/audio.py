@@ -45,7 +45,7 @@ class Audio:
         self.has_sink = self.has_mic = self.asked = False
         GLib.idle_add(self.drop)        # not from inside its own call
         if self.listening:
-            GLib.timeout_add_seconds(2, lambda: self.stopped or self.pulse or self.connect())
+            GLib.timeout_add_seconds(2, lambda: (self.stopped or self.pulse or self.connect(), False)[1])
         if self.listening or self.wanted:
             self.on_change()
 

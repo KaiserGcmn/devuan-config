@@ -54,7 +54,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         self.cam_busy = self.cam_error = None   # the camera is being switched; why it failed
         self.care_busy = self.care_error = None    # the same for battery care
         self.session_open = self.session_error = None    # the action that asks first; why it failed
-        self.gesture_open, self.touchpad_wish = None, {}    # the swipe being chosen; what is not saved yet
+        self.touchpad_wish = {}         # what is not saved yet
 
         self.session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.net = Network(self.net_changed)
@@ -203,7 +203,7 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
         elif name == 'power':
             self.rebuild_power()
         elif name == 'touchpad':
-            self.gesture_open = None
+            self.opened = None
             self.rebuild_touchpad()
         elif name == 'session':
             self.session_open = self.session_error = None
@@ -334,21 +334,22 @@ class Pages(WifiPage, BluetoothPage, SoundPages, PowerPages, TouchpadPage, Rows)
             return False
         return bool(window.get_device_position(window.get_display().get_default_seat().get_pointer())[3] & Gdk.ModifierType.BUTTON1_MASK)
 
-    def news(self, page, make, wait=0):
+    def news(self, page, make, wait=0, key=None):
         """Make the list of a page again, if it is shown, because something changed outside. Not while the mouse
         button is down, nor before a click that is on its way: what it was meant for would be gone, and the click lost."""
-        if page in self.pending or not self.running or not self.shows(page):
+        key = key or page               # a page can have lists that change apart from each other
+        if key in self.pending or not self.running or not self.shows(page):
             return
 
         def look():
-            del self.pending[page]
+            del self.pending[key]
             if self.held() or Gdk.events_pending():     # in this order: asking for the button brings the events
-                self.news(page, make, 50)
+                self.news(page, make, 50, key)
             elif self.running and self.shows(page):
                 make()
                 self.check_resize()         # now, not with the next picture: until then a click meets nothing
             return False
-        self.pending[page] = GLib.timeout_add(wait, look, priority=GLib.PRIORITY_DEFAULT_IDLE)
+        self.pending[key] = GLib.timeout_add(wait, look, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def bt_changed(self):
         if not self.running:

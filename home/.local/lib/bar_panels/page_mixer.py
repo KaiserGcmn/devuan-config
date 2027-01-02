@@ -55,7 +55,7 @@ class MixerPage:
     # ---------------------------------------------------------------- programs
     def streams_changed(self):
         if self.shows('sound'):
-            self.later('streams', lambda: self.news('sound', self.rebuild_streams))
+            self.later('streams', lambda: self.news('sound', self.rebuild_streams, key='programs'))
 
     def rebuild_streams(self):
         """The programs that play or record. A slider that is being moved must not be replaced."""

@@ -26,7 +26,8 @@ CSS = """
 button.ap-swatch, button.ap-theme { background-image: none; background-color: transparent; border: none;
   box-shadow: none; padding: 0; min-width: 0; min-height: 0; }
 button.qs-btn.ap-choice { padding: 5px 0; }
-button.qs-btn.ap-choice.on { background-color: #284672; border-color: #284672; color: #e2e4e8; }
+button.qs-btn.ap-choice.on { background-color: #284672; border-color: #284672; }
+button.qs-btn.ap-choice.on label { color: #e2e4e8; }
 .qs scale.ap-scale highlight { background-color: transparent; }
 button.qs-btn:disabled, button.qs-btn:disabled label, button.qs-link:disabled, button.qs-link:disabled label {
   color: #5e6a73; }
@@ -322,7 +323,7 @@ def make_page(panel):
 
             body = margins(Gtk.Box(orientation=vertical, spacing=12), 12, 17, 14, 17)
             if big:
-                margins(body, 4, 28, 14, 28)
+                margins(body, 4, 18, 14, 28)        # the scroll bar stands in the 10 px beside what it moves
             self.pack_start(panel.clamp(body) if big else body, big, big, 0)
             self.picture = Gtk.DrawingArea()
             self.picture.set_size_request(WIDTH, 115)
@@ -339,6 +340,8 @@ def make_page(panel):
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(120)
             if big:
+                for part in (self.picture, tabs, self.about, self.stack):
+                    part.set_margin_end(10)
                 scroll = Gtk.ScrolledWindow()
                 scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
                 self.stack.set_valign(Gtk.Align.START)
@@ -494,6 +497,7 @@ def make_page(panel):
                 scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
                 scroll.set_propagate_natural_height(True)
                 scroll.set_max_content_height(300)
+                self.cards.set_margin_end(8)        # for the scroll bar
                 scroll.add(self.cards)
                 page.pack_start(scroll, True, True, 0)
             row = Gtk.Box(spacing=6)

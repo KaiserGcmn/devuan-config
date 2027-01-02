@@ -22,6 +22,14 @@ def inside(hours, hour):
     return start <= hour < end if start < end else hour >= start or hour < end
 
 
+def this_session():
+    try:
+        with open(os.path.join(os.path.dirname(DONE), 'dwm-session.pid')) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
 class Hours:
     def __init__(self):
         self.source = 0
@@ -30,6 +38,10 @@ class Hours:
                 self.done = json.load(f)
         except (OSError, ValueError):
             self.done = {}
+        session = this_session()
+        if self.done.get('session') != session:         # a new X server begins without night light
+            self.done.pop('night', None)
+            self.done['session'] = session
         self.lid = Lid()
         self.look()
 

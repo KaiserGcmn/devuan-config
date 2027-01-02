@@ -72,17 +72,8 @@ class TouchpadPage:
                             long.get('right_is_next', 'Off: right goes back to the one before'), now['right_is_next'],
                             lambda on: self.set_touchpad(right_is_next=on))
         for key, name, icon in GESTURES:
-            opened = key == self.gesture_open
-            outer = self.row(box, icon, name, touchpad.ACTIONS[now[key]], opened, lambda k=key: self.open_gesture(k))
-            if opened:
-                grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
-                for i, (action, label) in enumerate(touchpad.ACTIONS.items()):
-                    b = styled(Gtk.Button(label=label), 'qs-btn')
-                    if action == now[key]:
-                        styled(b, 'primary')
-                    b.connect('clicked', lambda *_a, k=key, a=action: self.choose_gesture(k, a))
-                    grid.attach(b, i % 2, i // 2, 1, 1)
-                outer.pack_start(grid, False, False, 0)
+            self.setting_choice(box, key, icon, name, list(touchpad.ACTIONS.items()), now[key],
+                                lambda action, k=key: self.touchpad_wish.update({k: action}), self.rebuild_gestures, 2)
         if not self.BIG:
             self.note(box, 'Three fingers to the side change the workspace, four take the window along.')
         self.touchpad_reset = margins(styled(Gtk.Button(label='Back to the defaults'), 'qs-link'), 6, 8, 4, 8)
@@ -109,16 +100,10 @@ class TouchpadPage:
             touchpad.save(**wish)
 
     def reset_touchpad(self):
-        self.touchpad_wish, self.gesture_open = {}, None
+        self.touchpad_wish, self.opened = {}, None
         touchpad.reset()
         self.rebuild_touchpad()
 
-    def open_gesture(self, key):
-        self.gesture_open = None if self.gesture_open == key else key
-        self.save_touchpad()
-        self.rebuild_touchpad()
-
-    def choose_gesture(self, key, action):
-        self.touchpad_wish[key], self.gesture_open = action, None
+    def rebuild_gestures(self):
         self.save_touchpad()
         self.rebuild_touchpad()

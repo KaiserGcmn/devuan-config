@@ -117,8 +117,8 @@ def packages():
 HEAT = (('coretemp', 'Processor'), ('k10temp', 'Processor'), ('amdgpu', 'Graphics'), ('nouveau', 'Graphics'), ('nvme', 'SSD'), ('spd5118', 'Memory'), ('iwlwifi_1', 'Wi-Fi'))
 
 
-def heat():
-    """[(name, degrees Celsius)] of the parts that tell it."""
+def heat(slow=True):
+    """[(name, degrees Celsius)] of the parts that tell it. An SSD needs 40 ms for the answer: not slow leaves it out."""
     found = {}
     base = '/sys/class/hwmon'
     try:
@@ -127,7 +127,8 @@ def heat():
         return []
     names = dict(HEAT)
     for place in places:
-        part = names.get(first_line(os.path.join(base, place, 'name')))
+        kind = first_line(os.path.join(base, place, 'name'))
+        part = names.get(kind) if slow or kind != 'nvme' else None
         value = first_line(os.path.join(base, place, 'temp1_input')) if part else ''
         if value.lstrip('-').isdigit():
             found.setdefault(part, int(value) / 1000)

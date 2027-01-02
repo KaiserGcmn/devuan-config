@@ -1,5 +1,6 @@
 """What a saved network can be told besides its address, and networks that no list shows: hidden ones, and those of a
 school or a company, which ask for a user name too."""
+import sys
 import uuid
 
 from gi.repository import GLib, NM
@@ -8,6 +9,13 @@ FIRST = 10              # the priority of a network that comes before the others
 AGAIN = 'band', 'card', 'ipv6'      # these count only for a new connection
 REASON = NM.ActiveConnectionStateReason
 REFUSED = REASON.NO_SECRETS, REASON.LOGIN_FAILED, REASON.CONNECT_TIMEOUT
+
+
+def gone(con, res):
+    try:
+        con.delete_finish(res)
+    except GLib.Error as e:             # it was taken away elsewhere
+        print('quick-settings: %s' % e.message, file=sys.stderr)
 
 
 class Saved:
@@ -27,7 +35,8 @@ class Saved:
 
     def choose(self, con, key, value, done):
         """Keep it, and connect again if it is about the connection itself and this one is in use."""
-        about = con.get_setting_connection()
+        new = NM.SimpleConnection.new_clone(con)        # con stays as it is saved, also if NetworkManager refuses this
+        about = new.get_setting_connection()
         if key == 'auto':
             about.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, value)
         elif key == 'first':
@@ -35,32 +44,36 @@ class Saved:
         elif key == 'limited':
             about.set_property(NM.SETTING_CONNECTION_METERED, NM.Metered.YES if value else NM.Metered.UNKNOWN)
         elif key == 'ipv6':
-            ip6 = con.get_setting_ip6_config()
+            ip6 = new.get_setting_ip6_config()
             if ip6 is None:
                 ip6 = NM.SettingIP6Config.new()
-                con.add_setting(ip6)
-            if not value:               # name servers for it would not be allowed any more
+                new.add_setting(ip6)
+            if not value:               # addresses and name servers for it would not be allowed any more
+                ip6.set_property(NM.SETTING_IP_CONFIG_GATEWAY, None)
+                ip6.clear_addresses()
+                ip6.clear_routes()
                 ip6.clear_dns()
                 ip6.set_property(NM.SETTING_IP_CONFIG_IGNORE_AUTO_DNS, False)
             ip6.set_property(NM.SETTING_IP_CONFIG_METHOD, 'auto' if value else 'disabled')
         elif key == 'band':
-            con.get_setting_wireless().set_property(NM.SETTING_WIRELESS_BAND, value or None)
+            new.get_setting_wireless().set_property(NM.SETTING_WIRELESS_BAND, value or None)
         elif key == 'card':
-            card = con.get_setting_wireless() or con.get_setting_wired()
+            card = new.get_setting_wireless() or new.get_setting_wired()
             card.set_property(NM.SETTING_WIRELESS_CLONED_MAC_ADDRESS, value or None)
-        self.commit(con, done, key in AGAIN)
+        self.commit(con, new, done, key in AGAIN)
 
     def in_use(self, con):
         return next((a for a in self.client.get_active_connections() if a.get_uuid() == con.get_uuid()), None)
 
-    def commit(self, con, done, again=False):
-        """Save the profile; again: connect anew if it is in use."""
+    def commit(self, con, new, done, again=False):
+        """Save the profile as it is in new; again: connect anew if it is in use."""
         def saved(c, res):
             try:
-                c.commit_changes_finish(res)
+                c.update2_finish(res)
             except GLib.Error as e:
                 done(e.message)
                 return
+            c.replace_settings_from_connection(new)     # libnm asks for them only now, and the page is made before the answer
             used = self.in_use(c) if again else None
             if used is None or not used.get_devices():
                 done(None)
@@ -73,7 +86,7 @@ class Saved:
                 done(None)
             except GLib.Error as e:
                 done(e.message)
-        con.commit_changes_async(True, None, saved)
+        con.update2(new.to_dbus(NM.ConnectionSerializationFlags.ALL), NM.SettingsUpdate2Flags.TO_DISK, None, None, saved)
 
     def switch(self, con, dev, done):
         """Connect it through dev, or end it if that is None."""
@@ -167,7 +180,12 @@ class Saved:
         return con
 
     def add(self, dev, form, done):
-        """done(None) when it is connected, or done(message)."""
+        """done(None) when it is connected, or done(message). One that did not connect stays saved, for a network that is
+        not in reach now; the next try with the same form takes its place."""
+        failed = form.pop('failed', None)
+        if failed is not None:
+            failed.delete_async(None, gone)
+
         def added(client, res):
             try:
                 used = client.add_and_activate_connection_finish(res)
@@ -181,6 +199,7 @@ class Saved:
             if state == NM.ActiveConnectionState.ACTIVATED:
                 end(None)
             elif state == NM.ActiveConnectionState.DEACTIVATED:
+                form['failed'] = used.get_connection()
                 end('It is saved, but %s' % ('the password was not accepted.' if reason in REFUSED else
                                              'it did not connect. Is the name right, and is it in reach?'))
 

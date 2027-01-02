@@ -79,12 +79,14 @@ class ProgramsPage:
         found = autostart.entries()
         for path, name, command, on in found:
             opened = self.opened == path
-            outer = self.row(box, 'media-playback-start-symbolic', name, 'Starts after the login' if on else 'Does not start', opened,
+            outer = self.row(box, 'media-playback-start-symbolic', name, 'Starts after the login' if on else 'Does not start' if on is False else 'Its program is not installed', opened,
                              lambda p=path: self.open_start(p))
             if opened:
                 self.fact(outer, 'Command', command)
-                self.actions(outer, [('Take it away', False, lambda p=path: self.change_start(autostart.remove, p)),
-                                     ('Do not start it' if on else 'Start it', not on, lambda p=path, v=not on: self.change_start(autostart.switch, p, v))])
+                buttons = [('Take it away', False, lambda p=path: self.change_start(autostart.remove, p))]
+                if on is not None:
+                    buttons.append(('Do not start it' if on else 'Start it', not on, lambda p=path, v=not on: self.change_start(autostart.switch, p, v)))
+                self.actions(outer, buttons, error=self.start_error)
         is_open = self.opened == 'start'
         outer = self.row(box, 'list-add-symbolic', 'Add a program', None if found or is_open else 'None yet', is_open,
                          lambda: self.open_start('start'), about='Search one by its name, or type a command')
@@ -128,7 +130,7 @@ class ProgramsPage:
             act(*args)
             self.opened = self.start_error = None
         except (OSError, ValueError, GLib.Error) as e:
-            self.start_error = 'Not added: %s' % (getattr(e, 'message', None) or e)
+            self.start_error = 'Not done: %s' % (getattr(e, 'message', None) or e)
         self.set_focus(None)
         self.rebuild_start()
 

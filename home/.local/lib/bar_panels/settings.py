@@ -10,6 +10,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 
 import gi
 gi.require_version('Gdk', '3.0')
@@ -150,7 +151,7 @@ FIND = (                # page, what is on it, other words for it
     ('wallpaper', 'Videos that save energy', 'powersave pause gif battery windows stop'), ('wallpaper', 'Picture of the login screen', 'background blur dark greeter'),
     ('wallpaper', 'Picture of the lock screen', 'background blur dark'), ('wallpaper', 'Plain black', 'no wallpaper empty'), ('wallpaper', 'Delete a picture', 'remove copy list'),
    
-    ('terminal', 'Prompt of the terminal', 'bash shell ps1 date time name host flag git branch'), ('terminal', 'Mark and lines of the prompt', 'arrow two lines folders path error red'),
+    ('terminal', 'Prompt of the terminal', 'bash shell ps1 date time name host git branch'), ('terminal', 'Mark and lines of the prompt', 'arrow two lines folders path error red'),
     ('terminal', 'My own prompt', 'ps1 bash custom write paste'), ('terminal', 'Logo when a terminal opens', 'fastfetch greeting'),
     ('appearance', 'Terminal colours', ''), ('appearance', 'Corners and motion', 'round square animation shape'),
     ('programs', 'Browser', 'web links http'), ('programs', 'PDF, pictures, videos, music, text', 'open with viewer player editor'),
@@ -167,7 +168,7 @@ FIND = (                # page, what is on it, other words for it
 )
 ONLY_WITH = {           # found only on a computer that has it
     'Battery care': lambda: charge_limit() is not None, 'Low battery warning': battery, 'Battery health': battery,
-    'When the lid closes': has_lid, 'Night light by the clock': lambda: night_light() is not None, 'Language': lambda: len(languages()) > 1,
+    'When the lid closes': has_lid, 'Night light by the clock': lambda: night_light() is not None, 'Night light': lambda: night_light() is not None, 'Language': lambda: len(languages()) > 1,
     'Dates, money, paper': lambda: len(languages()) > 1, 'Brightness': lambda: backlight()[1], 'Keyboard light': kbd_light, 'Temperature': computer.heat}
 HISTORY = os.path.join(os.path.dirname(STATE), 'notification-center', 'history.json')      # notif-recorder writes it
 OTHER_NAMES = {'input': 'sound'}        # pages that are one here and two in quick settings
@@ -462,10 +463,10 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         words = self.find.get_text().lower().split()
         self.clear(self.found)
         titles = {name: row.about for name, row in self.rows.items()}
-        things = [(name, title, '') for name, title in titles.items()] + [
-            f for f in FIND if f[0] in titles and (f[1] not in ONLY_WITH or ONLY_WITH[f[1]]())]
+        things = [(name, title, '') for name, title in titles.items()] + [f for f in FIND if f[0] in titles]
         hits = [(name, title) for name, title, more in things
-                if words and all(w in ('%s %s %s' % (title, more, titles[name])).lower() for w in words)]
+                if words and all(w in ('%s %s %s' % (title, more, titles[name])).lower() for w in words)
+                and (title not in ONLY_WITH or ONLY_WITH[title]())]        # last: it may ask the hardware
         for name, title in hits[:14]:
             row = Gtk.ListBoxRow()
             row.page = name
@@ -770,7 +771,7 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
         disks = computer.storage()
         if disks:
             facts.append(('drive-harddisk-symbolic', 'Storage', '%s free of %s' % (
-                computer.size(disks[0][2] - disks[0][1]), computer.size(disks[0][2])), lambda: self.go('about')))
+                computer.size(disks[0][2] - disks[0][1]), computer.size(disks[0][2])), lambda: self.go('storage')))
         if both:
             facts.append(('media-flash-symbolic', 'Memory', '%s in use of %s' % (
                 computer.size(used), computer.size(both)), lambda: self.go('about')))
@@ -807,17 +808,18 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
                      lambda: spawn([os.path.join(HERE, 'bar-panel'), 'check']),
                      about='It looks at everything that was repaired or added on this computer, and tells you when something is no longer as it '
                            'should be, for example after an update. A click shows the list')
-        self.show_use()
+        self.show_use(heat)
         box.show_all()
 
-    def show_use(self):
+    def show_use(self, heat=None):
         self.time.set_text(computer.running())
         for (label, bar), (used, both) in zip(self.uses, [computer.memory()] + [disk[1:] for disk in computer.storage()]):
             share = used / both if both else 0
             label.set_text('%s of %s' % (computer.size(used), computer.size(both)))
             bar.set_fraction(share)
             set_class(bar, 'full', share > 0.9)
-        for name, degrees in computer.heat():
+        self.looks = 0 if heat is not None else self.looks + 1
+        for name, degrees in computer.heat(slow=self.looks % 5 == 0) if heat is None else heat:
             if name in self.heat:
                 self.heat[name].set_text('%.0f °C' % degrees)
 
@@ -875,6 +877,7 @@ class Settings(BarPage, ClockPage, DisplayPage, EffectsPage, KeyboardPage, LockP
             self.letter_watch[0].disconnect(self.letter_watch[1])
         super().on_destroy()
         self.leave_fingers()
+        self.leave_papers()
         self.stop_counting()
         if self.trial:              # the window went away before the new picture was kept
             subprocess.run(['xrandr', *self.trial[0]], timeout=10)
@@ -933,7 +936,11 @@ def run(page):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number,
                              lambda: ((app.window.close() if app.window else app.quit()), True)[1])
     status = app.run([])
-    if app.again:                   # start again, then the window is on top, on the workspace that is seen
+    if app.again:
+        for thread in threading.enumerate():        # a picture or a video is still being copied
+            if thread is not threading.main_thread() and not thread.daemon:
+                thread.join()
+        # start again, then the window is on top, on the workspace that is seen
         os.execv(sys.executable, [sys.executable, sys.argv[0], app.again])
     return status
 

@@ -76,7 +76,10 @@ class TimerAlarm:
         if time.time() - timer['end'] > 60:     # it ended while nobody was logged in
             text += ', ended at ' + time.strftime('%H:%M', time.localtime(timer['end']))
         timer.update(end=None, left=timer['length'])
-        write_clock(data)
+        try:
+            write_clock(data)
+        except OSError as e:    # a full disk: it rings all the same
+            print('quick-tray: the timer: %s' % e.strerror, file=sys.stderr)
         spawn(['dunstify', '-a', 'clock-timer', 'Timer finished', text])
         spawn(['sh', '-c', 'for i in 1 2 3; do dwm-sound timer; done'])
         return False

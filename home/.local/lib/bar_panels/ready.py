@@ -307,6 +307,7 @@ def serve(fds):
         sys.argv = [os.path.join(folder, name), *args]
         GLib.set_prgname(name)          # the window class
         Gdk.set_program_class(name.capitalize())
+        time.tzset()                    # the time zone may have been changed while it waited
         if opener(name)(args) is not False:
             return
 
@@ -342,6 +343,7 @@ class Keeper:
         except self.GLib.Error as e:
             print('quick-tray: no panel is kept ready: %s' % e.message, file=sys.stderr)
             os.close(turn)
+            self.again()
             return
         finally:
             launcher.close()
@@ -377,5 +379,9 @@ class Keeper:
             self.failed = 0
             self.fill()
         else:
-            self.failed += 1
-            self.GLib.timeout_add_seconds(min(300, 2 ** self.failed), self.fill)
+            self.again()
+
+    def again(self):
+        """Later, and less and less often."""
+        self.failed += 1
+        self.GLib.timeout_add_seconds(min(300, 2 ** self.failed), self.fill)

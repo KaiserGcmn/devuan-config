@@ -38,7 +38,7 @@ def typed(hint, text):
 try:
     before = active()
     subprocess.run(['nmcli', 'connection', 'add', 'type', 'wifi', 'con-name', WIFI, 'ssid', WIFI, 'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', SECRET,
-                    'autoconnect', 'no'], check=True, stdout=subprocess.DEVNULL)
+                    'autoconnect', 'no', 'ipv6.method', 'manual', 'ipv6.addresses', 'fd00:5::5/64', 'ipv6.gateway', 'fd00:5::1'], check=True, stdout=subprocess.DEVNULL)
     os.mkdir(r.home + '/vpn')
     with open(r.config + '/user-dirs.dirs', 'w') as f:
         f.write('XDG_DOWNLOAD_DIR="$HOME/vpn"\n')

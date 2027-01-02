@@ -41,6 +41,9 @@ try:
     usual = place('b'), place('a')
     key('alt+9')
     page = r.page('windows')
+    spots = [[int(v) for v in r.ask('button', name)[:4]] for name in ('Beside each other', 'One at a time')]
+    ink = [max(r.screen('ink').convert('L').crop((x + 4, y + 4, x + w - 4, y + h - 4)).getdata()) for x, y, w, h in spots]
+    r.say(ink[0] > ink[1] + 15, 'the text of the chosen button is the lighter one: %s' % ink)
     r.press('scale', 'Gap between', 0.5)
     key('alt+1')
     gap = r.chosen()['window_gap']

@@ -6,6 +6,7 @@ described in lock_column.h of the lock screen (~/.local/src/desktop-patches/lock
 import calendar
 import datetime
 import os
+import sys
 import time
 
 from gi.repository import Gio, GLib
@@ -101,7 +102,7 @@ class LockInfo:
                 f.writelines(line + '\n' for line in self.shown())
             os.replace(FILE + '.new', FILE)
         except OSError as e:
-            print('quick-tray: %s: %s' % (FILE, e.strerror))
+            print('quick-tray: %s: %s' % (FILE, e.strerror), file=sys.stderr)
         return False
 
     def close(self):
@@ -124,6 +125,7 @@ class LockInfo:
         if self.source:
             GLib.source_remove(self.source)
             self.source = 0
+        time.tzset()
         try:
             items, now = plans.read_plans(), datetime.datetime.now()
             texts, until = next_plans(items, now, self.choice[0] == 'all')

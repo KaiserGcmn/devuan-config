@@ -3,11 +3,14 @@ They are used from there, so the file that was chosen may be moved or deleted. A
 import filecmp
 import hashlib
 import itertools
+import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 from gi.repository import Gio, GLib
 
@@ -25,6 +28,16 @@ def kind(path):
         'Picture' if guess.startswith('image/') and 'svg' not in guess else None
 
 
+def ending(path):
+    """What its name should end with, by what is in it; '' if that is no picture and no video."""
+    try:
+        about = Gio.File.new_for_path(path).query_info('standard::content-type', Gio.FileQueryInfoFlags.NONE, None).get_content_type()
+    except GLib.Error:
+        return ''
+    found = mimetypes.guess_extension(about or '') or ''
+    return found if kind('x' + found) else ''
+
+
 def kept():
     """The copies by name."""
     found = [e for e in os.scandir(KEPT) if not e.name.startswith('.') and e.is_file() and kind(e.name)] if os.path.isdir(KEPT) else []
@@ -35,10 +48,16 @@ def keep(path):
     """Copy this file to the others; gives the copy, or None if it cannot be shown. The same file twice is one."""
     if os.path.dirname(os.path.realpath(path)) == os.path.realpath(KEPT):
         return path
-    if not kind(path):
-        return None
-    os.makedirs(KEPT, exist_ok=True)
     name, end = os.path.splitext(os.path.basename(path).lstrip('.'))
+    if not kind(path):                  # such as one from a web page, without an ending
+        name, end = name + end, ending(path)
+        if not end:
+            return None
+    name = re.sub(r'%(?=\d*d)', '_', name)      # ffmpeg takes %20d for the number of a picture
+    os.makedirs(KEPT, exist_ok=True)
+    for old in os.scandir(KEPT):        # cut off by a shutdown
+        if old.name.startswith('.new-') and time.time() - old.stat().st_ctime > 3600:
+            os.remove(old.path)
     for number in itertools.count(1):
         target = os.path.join(KEPT, '%s%s%s' % (name, ' %d' % number if number > 1 else '', end))
         if not os.path.lexists(target):

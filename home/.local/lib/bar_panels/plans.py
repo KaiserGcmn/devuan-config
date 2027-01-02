@@ -205,6 +205,7 @@ class PlanAlarm:
             return
         if not plans:
             return
+        time.tzset()            # the time zone may have been changed
         now = time.time()
         due = reminders(plans, max(self.last_look(now), self.looked, now - MISSED), now)
         self.looked = now

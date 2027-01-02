@@ -700,6 +700,8 @@ def make_windows():
             if self.plans.changed_since():
                 self.plans.load()
                 self.pick(self.today)
+            else:
+                self.plans.show_day(self.plans.day)     # some of them are over since it was made
             self.new_day()
             GLib.timeout_add_seconds(5, self.new_day)
             super().start(middle)
